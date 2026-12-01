@@ -1,0 +1,437 @@
+package com.example.playback
+
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.view.TextureView
+import com.example.data.model.TrackOption
+import com.example.data.model.VideoDecoderMode
+import com.example.util.CrashLogManager
+import org.videolan.libvlc.LibVLC
+import org.videolan.libvlc.Media
+import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.interfaces.IMedia
+import org.videolan.libvlc.interfaces.IVLCVout
+import java.io.File
+import java.util.Locale
+import kotlin.math.roundToInt
+
+class CompatVlcPlayerController(
+    private val appContext: Context,
+    private val callbacks: Callbacks
+) {
+    interface Callbacks {
+        fun onPlayingChanged(isPlaying: Boolean)
+        fun onPositionChanged(positionMs: Long, durationMs: Long)
+        fun onTracksUpdated(audioTracks: List<TrackOption>, subtitleTracks: List<TrackOption>)
+        fun onVideoSizeChanged(width: Int, height: Int)
+        fun onEndReached()
+        fun onError(message: String)
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var libVlc: LibVLC? = null
+    private var mediaPlayer: MediaPlayer? = null
+    private var activePfd: ParcelFileDescriptor? = null
+    private var attachedTextureView: TextureView? = null
+    private var cachedVideoTracks: List<Int> = emptyList()
+    private var pendingSeekPositionMs: Long = 0L
+    private var appliedInitialSeek: Boolean = false
+    private var currentSpeed: Float = 1.0f
+    private var currentAudioDelayMs: Long = 0L
+    private var currentSpuDelayMs: Long = 0L
+    private var currentVolumePercent: Int = 100
+    private var lastReportedPlaying: Boolean = false
+    private var audioOnlyDisabledVideo: Boolean = false
+    @Volatile
+    private var lastUserSeekTargetMs: Long = 0L
+    @Volatile
+    private var recentUserSeekUntilElapsedMs: Long = 0L
+
+    private val voutCallback = object : IVLCVout.Callback {
+        override fun onSurfacesCreated(vlcVout: IVLCVout) {
+            val tv = attachedTextureView
+            if (tv != null && tv.width > 0 && tv.height > 0) {
+                vlcVout.setWindowSize(tv.width, tv.height)
+            }
+        }
+
+        override fun onSurfacesDestroyed(vlcVout: IVLCVout) = Unit
+    }
+
+    private fun ensurePlayer(decoderMode: VideoDecoderMode): MediaPlayer {
+        mediaPlayer?.let { return it }
+        val options = arrayListOf(
+            "--aout=opensles",
+            "--audio-time-stretch",
+            "--network-caching=1500",
+            "--file-caching=600"
+        )
+        if (decoderMode == VideoDecoderMode.SOFTWARE) {
+            options.add("--avcodec-hw=none")
+        } else {
+            options.add("--avcodec-hw=any")
+        }
+
+        val vlc = LibVLC(appContext, options)
+        val mp = MediaPlayer(vlc)
+        mp.setEventListener { event ->
+            mainHandler.post { handleVlcEvent(event) }
+        }
+        libVlc = vlc
+        mediaPlayer = mp
+        CrashLogManager.logEvent(appContext, "CompatEngine", "Created libVLC MediaPlayer decoder=${decoderMode.label}")
+        return mp
+    }
+
+    private fun handleVlcEvent(event: MediaPlayer.Event) {
+        val mp = mediaPlayer ?: return
+        when (event.type) {
+            MediaPlayer.Event.Playing -> {
+                if (!appliedInitialSeek && pendingSeekPositionMs > 0L) {
+                    appliedInitialSeek = true
+                    val target = pendingSeekPositionMs
+                    pendingSeekPositionMs = 0L
+                    runCatching { mp.time = target }
+                }
+                if (currentSpeed != 1.0f) {
+                    runCatching { mp.rate = currentSpeed }
+                }
+                if (currentAudioDelayMs != 0L) {
+                    runCatching { mp.setAudioDelay(currentAudioDelayMs * 1000L) }
+                }
+                if (currentSpuDelayMs != 0L) {
+                    runCatching { mp.setSpuDelay(currentSpuDelayMs * 1000L) }
+                }
+                if (currentVolumePercent != 100) {
+                    runCatching { mp.volume = currentVolumePercent.coerceIn(0, 300) }
+                }
+                if (!lastReportedPlaying) {
+                    lastReportedPlaying = true
+                    callbacks.onPlayingChanged(true)
+                }
+                syncTracks()
+            }
+            MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped -> {
+                if (lastReportedPlaying) {
+                    lastReportedPlaying = false
+                    callbacks.onPlayingChanged(false)
+                }
+            }
+            MediaPlayer.Event.TimeChanged -> {
+                val pos = event.timeChanged.coerceAtLeast(0L)
+                if (!appliedInitialSeek && pendingSeekPositionMs > 0L && pos < 500L) {
+                    return
+                }
+                if (SystemClock.elapsedRealtime() < recentUserSeekUntilElapsedMs &&
+                    pos < 1_000L && lastUserSeekTargetMs > 3_000L
+                ) {
+                    return
+                }
+                val dur = mp.length.coerceAtLeast(0L)
+                callbacks.onPositionChanged(pos, dur)
+            }
+            MediaPlayer.Event.LengthChanged -> {
+                val pos = mp.time.coerceAtLeast(0L)
+                val dur = event.lengthChanged.coerceAtLeast(0L)
+                callbacks.onPositionChanged(pos, dur)
+                syncTracks()
+            }
+            MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted, MediaPlayer.Event.ESSelected -> {
+                syncTracks()
+            }
+            MediaPlayer.Event.Vout -> {
+                val vTrack = mp.currentVideoTrack
+                if (vTrack != null && vTrack.width > 0 && vTrack.height > 0) {
+                    callbacks.onVideoSizeChanged(vTrack.width, vTrack.height)
+                }
+                syncTracks()
+            }
+            MediaPlayer.Event.EndReached -> {
+                lastReportedPlaying = false
+                callbacks.onPlayingChanged(false)
+                callbacks.onEndReached()
+            }
+            MediaPlayer.Event.EncounteredError -> {
+                lastReportedPlaying = false
+                callbacks.onPlayingChanged(false)
+                callbacks.onError("Compatibility engine (libVLC) encountered a playback error")
+            }
+        }
+    }
+
+    fun attachTextureView(textureView: TextureView) {
+        if (attachedTextureView === textureView) {
+            val vout = mediaPlayer?.vlcVout ?: return
+            if (textureView.width > 0 && textureView.height > 0) {
+                vout.setWindowSize(textureView.width, textureView.height)
+            }
+            return
+        }
+        attachedTextureView = textureView
+        val mp = mediaPlayer ?: return
+        runCatching {
+            val vout = mp.vlcVout
+            if (vout.areViewsAttached()) {
+                vout.detachViews()
+            }
+            vout.removeCallback(voutCallback)
+            vout.addCallback(voutCallback)
+            vout.setVideoView(textureView)
+            if (textureView.width > 0 && textureView.height > 0) {
+                vout.setWindowSize(textureView.width, textureView.height)
+            }
+            vout.attachViews { _, width, height, _, _, _, _ ->
+                if (width > 0 && height > 0) {
+                    mainHandler.post { callbacks.onVideoSizeChanged(width, height) }
+                }
+            }
+        }.onFailure { err ->
+            CrashLogManager.logError(appContext, "CompatEngine", "Failed attaching TextureView", err)
+        }
+    }
+
+    fun updateWindowSize(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        runCatching {
+            mediaPlayer?.vlcVout?.setWindowSize(width, height)
+        }
+    }
+
+    fun detachTextureView() {
+        attachedTextureView = null
+        runCatching {
+            val vout = mediaPlayer?.vlcVout ?: return
+            vout.removeCallback(voutCallback)
+            if (vout.areViewsAttached()) {
+                vout.detachViews()
+            }
+        }
+    }
+
+    fun prepareAndPlay(
+        rawUri: String,
+        startPositionMs: Long,
+        decoderMode: VideoDecoderMode,
+        speed: Float = 1.0f,
+        volumePercent: Int = 100,
+        audioDelayMs: Long = 0L,
+        subtitleDelayMs: Long = 0L,
+        audioOnlyMode: Boolean = false
+    ) {
+        val mp = ensurePlayer(decoderMode)
+        closeActiveDescriptor()
+        pendingSeekPositionMs = startPositionMs.coerceAtLeast(0L)
+        appliedInitialSeek = false
+        currentSpeed = speed.coerceIn(0.25f, 4.0f)
+        currentAudioDelayMs = audioDelayMs
+        currentSpuDelayMs = subtitleDelayMs
+        currentVolumePercent = volumePercent.coerceIn(0, 300)
+        audioOnlyDisabledVideo = audioOnlyMode
+
+        attachedTextureView?.let { attachTextureView(it) }
+
+        val parsedUri = Uri.parse(rawUri.trim())
+        val scheme = parsedUri.scheme?.lowercase(Locale.US)
+        val media: IMedia = when {
+            scheme == "content" -> {
+                val pfd = appContext.contentResolver.openFileDescriptor(parsedUri, "r")
+                    ?: throw IllegalStateException("ContentResolver returned null FileDescriptor for $rawUri")
+                activePfd = pfd
+                Media(libVlc!!, pfd.fileDescriptor)
+            }
+            scheme == "file" -> Media(libVlc!!, parsedUri.path ?: rawUri)
+            !rawUri.contains("://") && rawUri.startsWith("/") -> Media(libVlc!!, File(rawUri).path)
+            else -> Media(libVlc!!, parsedUri)
+        }
+
+        if (decoderMode == VideoDecoderMode.SOFTWARE) {
+            media.setHWDecoderEnabled(false, false)
+        } else {
+            media.setHWDecoderEnabled(true, true)
+        }
+        if (audioOnlyMode) {
+            media.addOption(":no-video")
+        }
+
+        mp.media = media
+        media.release()
+        mp.play()
+        CrashLogManager.logEvent(
+            appContext,
+            "CompatEngine",
+            "Prepared libVLC uri=$rawUri startPos=${pendingSeekPositionMs}ms decoder=${decoderMode.label}"
+        )
+    }
+
+    fun play() {
+        val mp = mediaPlayer ?: return
+        if (!mp.isPlaying) {
+            mp.play()
+        }
+    }
+
+    fun pause() {
+        val mp = mediaPlayer ?: return
+        if (mp.isPlaying) {
+            mp.pause()
+        }
+    }
+
+    fun isPlaying(): Boolean = mediaPlayer?.isPlaying == true
+
+    fun currentPositionMs(): Long {
+        val raw = mediaPlayer?.time?.coerceAtLeast(0L) ?: 0L
+        if (!appliedInitialSeek && pendingSeekPositionMs > 0L && raw < 500L) {
+            return pendingSeekPositionMs
+        }
+        if (SystemClock.elapsedRealtime() < recentUserSeekUntilElapsedMs &&
+            raw < 1_000L && lastUserSeekTargetMs > 3_000L
+        ) {
+            return lastUserSeekTargetMs
+        }
+        return raw
+    }
+
+    fun durationMs(): Long = mediaPlayer?.length?.coerceAtLeast(0L) ?: 0L
+
+    fun seekTo(positionMs: Long) {
+        val mp = mediaPlayer ?: return
+        val dur = mp.length
+        val clamped = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
+        lastUserSeekTargetMs = clamped
+        recentUserSeekUntilElapsedMs = SystemClock.elapsedRealtime() + 1_800L
+        if (!appliedInitialSeek && dur <= 0L && !mp.isPlaying) {
+            pendingSeekPositionMs = clamped
+            CrashLogManager.logEvent(appContext, "Seek", "CompatSeek queued target=${clamped}ms (dur=$dur)")
+            return
+        }
+        appliedInitialSeek = true
+        pendingSeekPositionMs = 0L
+        runCatching { mp.time = clamped }
+        val resultingTime = runCatching { mp.time }.getOrDefault(-1L)
+        if (dur > 0L && mp.isSeekable && kotlin.math.abs(resultingTime - clamped) > 3_000L) {
+            val posFrac = (clamped.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+            runCatching { mp.position = posFrac }
+        }
+        CrashLogManager.logEvent(
+            appContext,
+            "Seek",
+            "CompatSeek target=${clamped}ms resulting=${mp.time}ms dur=${dur}ms seekable=${mp.isSeekable}"
+        )
+    }
+
+    fun setRate(speed: Float) {
+        currentSpeed = speed.coerceIn(0.25f, 4.0f)
+        runCatching { mediaPlayer?.rate = currentSpeed }
+    }
+
+    fun setAudioDelayMs(delayMs: Long) {
+        currentAudioDelayMs = delayMs
+        runCatching { mediaPlayer?.setAudioDelay(delayMs * 1000L) }
+    }
+
+    fun setSubtitleDelayMs(delayMs: Long) {
+        currentSpuDelayMs = delayMs
+        runCatching { mediaPlayer?.setSpuDelay(delayMs * 1000L) }
+    }
+
+    fun setVolumePercent(percent: Int) {
+        currentVolumePercent = percent.coerceIn(0, 300)
+        runCatching { mediaPlayer?.volume = currentVolumePercent }
+    }
+
+    fun setVideoOutputDisabled(disabled: Boolean) {
+        audioOnlyDisabledVideo = disabled
+        val mp = mediaPlayer ?: return
+        runCatching {
+            if (disabled) {
+                cachedVideoTracks = mp.videoTracks?.map { it.id }?.filter { it >= 0 } ?: cachedVideoTracks
+                mp.videoTrack = -1
+            } else {
+                val restoreId = cachedVideoTracks.firstOrNull()
+                    ?: mp.videoTracks?.firstOrNull { it.id >= 0 }?.id
+                if (restoreId != null) {
+                    mp.videoTrack = restoreId
+                }
+            }
+        }
+    }
+
+    fun selectAudioTrack(trackId: Int) {
+        runCatching {
+            mediaPlayer?.audioTrack = trackId
+            syncTracks()
+        }
+    }
+
+    fun selectSubtitleTrack(trackId: Int?) {
+        runCatching {
+            mediaPlayer?.spuTrack = trackId ?: -1
+            syncTracks()
+        }
+    }
+
+    fun setAspectRatioTag(ratio: String?) {
+        runCatching {
+            mediaPlayer?.aspectRatio = ratio
+            mediaPlayer?.scale = 0f
+        }
+    }
+
+    private fun syncTracks() {
+        val mp = mediaPlayer ?: return
+        val selectedAudio = mp.audioTrack
+        val selectedSpu = mp.spuTrack
+
+        val audioOptions = mp.audioTracks
+            ?.filter { it.id >= 0 }
+            ?.mapIndexed { idx, desc ->
+                TrackOption(
+                    groupIndex = desc.id,
+                    trackIndex = idx,
+                    label = desc.name?.takeIf { it.isNotBlank() } ?: "Audio Track ${idx + 1}",
+                    language = null,
+                    isSelected = desc.id == selectedAudio
+                )
+            }
+            .orEmpty()
+
+        val spuOptions = mp.spuTracks
+            ?.filter { it.id >= 0 }
+            ?.mapIndexed { idx, desc ->
+                TrackOption(
+                    groupIndex = desc.id,
+                    trackIndex = idx,
+                    label = desc.name?.takeIf { it.isNotBlank() } ?: "Subtitle ${idx + 1}",
+                    language = null,
+                    isSelected = desc.id == selectedSpu
+                )
+            }
+            .orEmpty()
+
+        cachedVideoTracks = mp.videoTracks?.map { it.id }?.filter { it >= 0 } ?: cachedVideoTracks
+        callbacks.onTracksUpdated(audioOptions, spuOptions)
+    }
+
+    private fun closeActiveDescriptor() {
+        runCatching { activePfd?.close() }
+        activePfd = null
+    }
+
+    fun release() {
+        lastReportedPlaying = false
+        detachTextureView()
+        runCatching { mediaPlayer?.stop() }
+        runCatching { mediaPlayer?.setEventListener(null) }
+        runCatching { mediaPlayer?.release() }
+        mediaPlayer = null
+        runCatching { libVlc?.release() }
+        libVlc = null
+        closeActiveDescriptor()
+        CrashLogManager.logEvent(appContext, "CompatEngine", "Released libVLC engine")
+    }
+}

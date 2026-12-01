@@ -1,0 +1,471 @@
+package com.example.data.telegram
+
+import android.content.Context
+import android.os.Build
+import com.example.BuildConfig
+import com.example.util.CrashLogManager
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import org.drinkless.tdlib.Client
+import org.drinkless.tdlib.TdApi
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+
+sealed interface TelegramAuthState {
+    data object Idle : TelegramAuthState
+    data object NeedsApiCredentials : TelegramAuthState
+    data object Connecting : TelegramAuthState
+    data object WaitPhoneNumber : TelegramAuthState
+    data class WaitCode(val hint: String = "") : TelegramAuthState
+    data class WaitPassword(val passwordHint: String = "") : TelegramAuthState
+    data class Ready(val userId: Long = 0L, val displayName: String = "") : TelegramAuthState
+    data object LoggingOut : TelegramAuthState
+}
+
+sealed interface TelegramLiveEvent {
+    data class NewMessage(val message: TdApi.Message) : TelegramLiveEvent
+    data class MessageContentChanged(
+        val chatId: Long,
+        val messageId: Long,
+        val newContent: TdApi.MessageContent?
+    ) : TelegramLiveEvent
+    data class MessagesDeleted(val chatId: Long, val messageIds: LongArray) : TelegramLiveEvent
+    data class FileUpdated(val file: TdApi.File) : TelegramLiveEvent
+    data class ChatTitleOrPhotoUpdated(val chatId: Long) : TelegramLiveEvent
+}
+
+class TdApiException(
+    val code: Int,
+    override val message: String,
+    val floodWaitSeconds: Int? = parseFloodWaitSeconds(message),
+    val isNetworkError: Boolean = isNetworkTdError(code, message)
+) : Exception(message)
+
+class TelegramClientManager(
+    private val appContext: Context,
+    private val credentialsStore: TelegramCredentialsStore
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var client: Client? = null
+
+    @Volatile
+    private var recreateOnClose: Boolean = false
+
+    @Volatile
+    private var activeUiCount: Int = 0
+
+    private val clientLock = Any()
+    private val loggingConfigured = AtomicBoolean(false)
+
+    private val _authState = MutableStateFlow<TelegramAuthState>(TelegramAuthState.Idle)
+    val authState: StateFlow<TelegramAuthState> = _authState.asStateFlow()
+
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
+    private val _liveEvents = MutableSharedFlow<TelegramLiveEvent>(extraBufferCapacity = 256)
+    val liveEvents: SharedFlow<TelegramLiveEvent> = _liveEvents.asSharedFlow()
+
+    private val _fileUpdates = MutableSharedFlow<TdApi.File>(extraBufferCapacity = 256)
+    val fileUpdates: SharedFlow<TdApi.File> = _fileUpdates.asSharedFlow()
+
+    fun hasPersistedSession(): Boolean {
+        val dbDir = File(appContext.filesDir, "tdlib_db")
+        return credentialsStore.hasCredentials() &&
+            (File(dbDir, "td.binlog").exists() || File(dbDir, "db.sqlite").exists())
+    }
+
+    fun acquireUi() {
+        activeUiCount++
+    }
+
+    fun releaseUi() {
+        activeUiCount = (activeUiCount - 1).coerceAtLeast(0)
+    }
+
+    fun clearError() {
+        _lastError.value = null
+    }
+
+    fun ensureStarted(): Boolean {
+        val creds = credentialsStore.loadCredentials()
+        if (creds == null) {
+            _authState.value = TelegramAuthState.NeedsApiCredentials
+            return false
+        }
+
+        synchronized(clientLock) {
+            if (client != null) {
+                if (_authState.value == TelegramAuthState.NeedsApiCredentials ||
+                    _authState.value == TelegramAuthState.Idle
+                ) {
+                    _authState.value = TelegramAuthState.Connecting
+                }
+                return true
+            }
+            if (loggingConfigured.compareAndSet(false, true)) {
+                runCatching {
+                    Client.setLogMessageHandler(1) { _, _ -> }
+                    Client.execute(TdApi.SetLogVerbosityLevel(1))
+                }
+            }
+            _authState.value = TelegramAuthState.Connecting
+            recreateOnClose = false
+            client = Client.create(
+                { obj -> handleUpdate(obj) },
+                { err ->
+                    CrashLogManager.logError(appContext, "Telegram", "TDLib update exception", err)
+                },
+                { err ->
+                    CrashLogManager.logError(appContext, "Telegram", "TDLib default exception", err)
+                }
+            )
+            CrashLogManager.logEvent(appContext, "Telegram", "TDLib client lazily initialized")
+            return true
+        }
+    }
+
+    fun onCredentialsUpdated() {
+        val hasCreds = credentialsStore.hasCredentials()
+        if (!hasCreds) {
+            _authState.value = TelegramAuthState.NeedsApiCredentials
+            closeClient(recreate = false)
+            return
+        }
+        if (client != null && _authState.value is TelegramAuthState.NeedsApiCredentials) {
+            sendTdlibParameters()
+        } else if (client == null && activeUiCount > 0) {
+            ensureStarted()
+        }
+    }
+
+    fun closeIfUiInactive() {
+        if (activeUiCount <= 0) {
+            closeClient(recreate = false)
+        }
+    }
+
+    fun closeClient(recreate: Boolean = false) {
+        val existing = synchronized(clientLock) {
+            val c = client
+            if (c != null) {
+                recreateOnClose = recreate
+            }
+            c
+        } ?: return
+        runCatching {
+            existing.send(TdApi.Close()) { }
+        }
+    }
+
+    private fun handleUpdate(obj: TdApi.Object) {
+        when (obj) {
+            is TdApi.UpdateAuthorizationState -> handleAuthorizationState(obj.authorizationState)
+            is TdApi.UpdateNewMessage -> {
+                _liveEvents.tryEmit(TelegramLiveEvent.NewMessage(obj.message))
+            }
+            is TdApi.UpdateMessageContent -> {
+                _liveEvents.tryEmit(
+                    TelegramLiveEvent.MessageContentChanged(
+                        chatId = obj.chatId,
+                        messageId = obj.messageId,
+                        newContent = obj.newContent
+                    )
+                )
+            }
+            is TdApi.UpdateDeleteMessages -> {
+                if (!obj.fromCache && obj.messageIds != null && obj.messageIds.isNotEmpty()) {
+                    _liveEvents.tryEmit(
+                        TelegramLiveEvent.MessagesDeleted(obj.chatId, obj.messageIds)
+                    )
+                }
+            }
+            is TdApi.UpdateFile -> {
+                val file = obj.file
+                if (file != null) {
+                    _fileUpdates.tryEmit(file)
+                    _liveEvents.tryEmit(TelegramLiveEvent.FileUpdated(file))
+                }
+            }
+            is TdApi.UpdateChatTitle -> {
+                _liveEvents.tryEmit(TelegramLiveEvent.ChatTitleOrPhotoUpdated(obj.chatId))
+            }
+            is TdApi.UpdateChatPhoto -> {
+                _liveEvents.tryEmit(TelegramLiveEvent.ChatTitleOrPhotoUpdated(obj.chatId))
+            }
+        }
+    }
+
+    private fun handleAuthorizationState(state: TdApi.AuthorizationState?) {
+        when (state) {
+            is TdApi.AuthorizationStateWaitTdlibParameters -> {
+                sendTdlibParameters()
+            }
+            is TdApi.AuthorizationStateWaitPhoneNumber -> {
+                _authState.value = TelegramAuthState.WaitPhoneNumber
+            }
+            is TdApi.AuthorizationStateWaitCode -> {
+                val hint = state.codeInfo?.type?.let { type ->
+                    when (type) {
+                        is TdApi.AuthenticationCodeTypeTelegramMessage -> "Sent via Telegram app"
+                        is TdApi.AuthenticationCodeTypeSms -> "Sent via SMS"
+                        is TdApi.AuthenticationCodeTypeCall -> "Phone call code"
+                        else -> "Verification code sent"
+                    }
+                }.orEmpty()
+                _authState.value = TelegramAuthState.WaitCode(hint)
+            }
+            is TdApi.AuthorizationStateWaitPassword -> {
+                _authState.value = TelegramAuthState.WaitPassword(state.passwordHint.orEmpty())
+            }
+            is TdApi.AuthorizationStateReady -> {
+                _lastError.value = null
+                _authState.value = TelegramAuthState.Ready()
+                scope.launch {
+                    val meResult = send(TdApi.GetMe())
+                    meResult.onSuccess { user ->
+                        val name = listOfNotNull(user.firstName, user.lastName)
+                            .joinToString(" ")
+                            .trim()
+                            .ifBlank { user.phoneNumber.orEmpty() }
+                        _authState.value = TelegramAuthState.Ready(
+                            userId = user.id,
+                            displayName = name
+                        )
+                    }
+                }
+            }
+            is TdApi.AuthorizationStateLoggingOut -> {
+                _authState.value = TelegramAuthState.LoggingOut
+            }
+            is TdApi.AuthorizationStateClosing -> Unit
+            is TdApi.AuthorizationStateClosed -> {
+                val shouldRecreate = synchronized(clientLock) {
+                    client = null
+                    val flag = recreateOnClose
+                    recreateOnClose = false
+                    flag
+                }
+                _authState.value = if (credentialsStore.hasCredentials()) {
+                    TelegramAuthState.Idle
+                } else {
+                    TelegramAuthState.NeedsApiCredentials
+                }
+                if (shouldRecreate && activeUiCount > 0) {
+                    ensureStarted()
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    private fun sendTdlibParameters() {
+        val creds = credentialsStore.loadCredentials()
+        if (creds == null) {
+            _authState.value = TelegramAuthState.NeedsApiCredentials
+            return
+        }
+        val dbDir = File(appContext.filesDir, "tdlib_db").apply { mkdirs() }
+        val filesDir = File(appContext.filesDir, "tdlib_files").apply { mkdirs() }
+        val params = TdApi.SetTdlibParameters(
+            false,
+            dbDir.absolutePath,
+            filesDir.absolutePath,
+            ByteArray(0),
+            true,
+            true,
+            true,
+            false,
+            creds.apiId,
+            creds.apiHash,
+            Locale.getDefault().language.ifBlank { "en" },
+            "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
+            "Android ${Build.VERSION.RELEASE}",
+            BuildConfig.VERSION_NAME
+        )
+        scope.launch {
+            val res = send(params)
+            res.onFailure { err ->
+                _lastError.value = err.message ?: "Failed to initialize TDLib parameters."
+            }
+        }
+    }
+
+    suspend fun <T : TdApi.Object> send(function: TdApi.Function<T>): Result<T> {
+        val activeClient = synchronized(clientLock) { client }
+            ?: return Result.failure(TdApiException(-1, "Telegram client is not started."))
+
+        return kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            activeClient.send(function) { result ->
+                if (!cont.isActive) return@send
+                when (result) {
+                    is TdApi.Error -> {
+                        val msg = formatTdErrorMessage(result.code, result.message)
+                        cont.resumeWith(
+                            Result.success(
+                                Result.failure(
+                                    TdApiException(
+                                        code = result.code,
+                                        message = msg
+                                    )
+                                )
+                            )
+                        )
+                    }
+                    else -> {
+                        @Suppress("UNCHECKED_CAST")
+                        cont.resumeWith(Result.success(Result.success(result as T)))
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun submitPhoneNumber(phone: String): Result<Unit> {
+        val clean = phone.trim()
+        if (clean.length < 5) {
+            return Result.failure(IllegalArgumentException("Enter a valid phone number with country code."))
+        }
+        if (!ensureStarted()) {
+            return Result.failure(IllegalStateException("Configure api_id and api_hash in Settings > Telegram first."))
+        }
+        val settings = TdApi.PhoneNumberAuthenticationSettings(false, false, false, false, false, null, null)
+        return send(TdApi.SetAuthenticationPhoneNumber(clean, settings)).map { Unit }
+    }
+
+    suspend fun submitAuthCode(code: String): Result<Unit> {
+        val clean = code.trim()
+        if (clean.isBlank()) {
+            return Result.failure(IllegalArgumentException("Enter the verification code."))
+        }
+        return send(TdApi.CheckAuthenticationCode(clean)).map { Unit }
+    }
+
+    suspend fun submitPassword(password: String): Result<Unit> {
+        if (password.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Enter your two-step verification password."))
+        }
+        return send(TdApi.CheckAuthenticationPassword(password)).map { Unit }
+    }
+
+    suspend fun logOut(): Result<Unit> {
+        val activeClient = synchronized(clientLock) { client }
+        if (activeClient == null) {
+            runCatching { File(appContext.filesDir, "tdlib_db").deleteRecursively() }
+            runCatching { File(appContext.filesDir, "tdlib_files").deleteRecursively() }
+            _authState.value = if (credentialsStore.hasCredentials()) {
+                TelegramAuthState.Idle
+            } else {
+                TelegramAuthState.NeedsApiCredentials
+            }
+            return Result.success(Unit)
+        }
+        synchronized(clientLock) {
+            recreateOnClose = true
+        }
+        return send(TdApi.LogOut()).map { Unit }
+    }
+
+    suspend fun awaitReady(timeoutMs: Long = 15_000L): TelegramAuthState {
+        if (!ensureStarted()) return _authState.value
+        val cur = _authState.value
+        if (cur is TelegramAuthState.Ready) return cur
+        return withTimeoutOrNull(timeoutMs) {
+            authState.first {
+                it is TelegramAuthState.Ready ||
+                    it is TelegramAuthState.WaitPhoneNumber ||
+                    it is TelegramAuthState.WaitCode ||
+                    it is TelegramAuthState.WaitPassword ||
+                    it is TelegramAuthState.NeedsApiCredentials
+            }
+        } ?: _authState.value
+    }
+
+    fun requestSmallFileDownload(fileId: Int, priority: Int = 2) {
+        if (fileId <= 0) return
+        val activeClient = synchronized(clientLock) { client } ?: return
+        activeClient.send(TdApi.DownloadFile(fileId, priority.coerceIn(1, 32), 0L, 0L, false)) { }
+    }
+
+    suspend fun ensureFileAvailableForStreaming(
+        fileId: Int,
+        offset: Long,
+        minBytesNeeded: Long,
+        timeoutMs: Long = 20_000L
+    ): TdApi.File? {
+        if (fileId <= 0) return null
+        if (!ensureStarted()) return null
+
+        val readyState = awaitReady(timeoutMs = 10_000L)
+        if (readyState !is TelegramAuthState.Ready) return null
+
+        val initial = send(TdApi.GetFile(fileId)).getOrNull()
+        if (initial != null && hasBytesAvailable(initial, offset, minBytesNeeded)) {
+            return initial
+        }
+
+        val safeOffset = offset.coerceAtLeast(0L)
+        send(TdApi.DownloadFile(fileId, 32, safeOffset, 0L, false))
+
+        return withTimeoutOrNull(timeoutMs) {
+            fileUpdates.first { updated ->
+                updated.id == fileId && hasBytesAvailable(updated, safeOffset, minBytesNeeded)
+            }
+        } ?: send(TdApi.GetFile(fileId)).getOrNull()?.takeIf {
+            hasBytesAvailable(it, safeOffset, 1L)
+        }
+    }
+
+    fun hasBytesAvailable(file: TdApi.File, offset: Long, minBytesNeeded: Long): Boolean {
+        val local = file.local ?: return false
+        val path = local.path
+        if (path.isNullOrBlank()) return false
+        val diskFile = File(path)
+        if (!diskFile.exists()) return false
+        if (local.isDownloadingCompleted) return true
+        val start = local.downloadOffset
+        val endExclusive = start + local.downloadedPrefixSize
+        val targetEnd = offset + minBytesNeeded.coerceAtLeast(1L)
+        return offset >= start && endExclusive >= targetEnd
+    }
+
+    private fun formatTdErrorMessage(code: Int, rawMessage: String?): String {
+        val msg = rawMessage.orEmpty().trim()
+        val floodSec = parseFloodWaitSeconds(msg)
+        if (floodSec != null) {
+            return "Telegram rate limit (flood wait). Please wait ${floodSec}s and try again."
+        }
+        if (isNetworkTdError(code, msg)) {
+            return "No network connection to Telegram. Showing cached media."
+        }
+        return when {
+            msg.contains("PHONE_NUMBER_INVALID", ignoreCase = true) ->
+                "Invalid phone number. Include country code (e.g. +1...)."
+            msg.contains("PHONE_CODE_INVALID", ignoreCase = true) ->
+                "Invalid verification code. Please check and try again."
+            msg.contains("PHONE_CODE_EXPIRED", ignoreCase = true) ->
+                "Verification code expired. Request a new code."
+            msg.contains("PASSWORD_HASH_INVALID", ignoreCase = true) ->
+                "Incorrect two-step verification password."
+            msg.contains("API_ID_INVALID", ignoreCase = true) ||
+                msg.contains("API_ID_PUBLISHED_FLOOD", ignoreCase = true) ->
+                "Invalid Telegram api_id or api_hash. Check Settings > Telegram."
+            msg.isNotBlank() -> msg
+            else -> "Telegram request failed (code $code)."
+        }
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Pixash Play",
+  "description": "Liquid glass audio and video player powered by Jetpack Media3 ExoPlayer with background MediaSession playback, equalizer, gesture-driven video player, subtitles, PiP, and local Room playlists.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

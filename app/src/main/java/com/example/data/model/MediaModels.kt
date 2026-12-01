@@ -1,0 +1,430 @@
+package com.example.data.model
+
+import androidx.compose.runtime.Immutable
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
+
+enum class MediaTab {
+    SONGS,
+    VIDEOS,
+    PLAYLISTS,
+    SEARCH,
+    SETTINGS
+}
+
+enum class SortOption {
+    NAME,
+    DATE,
+    DURATION,
+    SIZE
+}
+
+enum class SortOrder {
+    ASC,
+    DESC
+}
+
+enum class ThemeMode {
+    SYSTEM,
+    DARK,
+    LIGHT
+}
+
+enum class AspectRatioMode(val label: String) {
+    FIT("Fit"),
+    FILL("Fill"),
+    STRETCH("Stretch"),
+    RATIO_16_9("16:9"),
+    RATIO_4_3("4:3"),
+    RATIO_21_9("21:9"),
+    ORIGINAL("Original")
+}
+
+enum class VideoDecoderMode(val label: String, val description: String) {
+    HARDWARE("Hardware", "GPU-accelerated decoding for smooth 4K & better battery"),
+    SOFTWARE("Software", "CPU decoding fallback when hardware codecs glitch")
+}
+
+enum class DamagedVideoAction(val label: String, val description: String) {
+    SKIP_AUTO(
+        "Skip damaged part automatically",
+        "Jump forward past corrupted sections and continue playing"
+    ),
+    ASK_ME(
+        "Ask me",
+        "Pause and show skip or engine choices when a video has damaged data"
+    ),
+    USE_COMPAT_ENGINE(
+        "Use compatibility engine (VLC)",
+        "Hand over directly to libVLC when corrupted video data is hit"
+    )
+}
+
+enum class VideoRepeatMode(val label: String) {
+    OFF("Repeat Off"),
+    ONE("Repeat One"),
+    ALL("Repeat All")
+}
+
+enum class SubtitleSizeOption(val label: String, val fontSizeSp: Float) {
+    SMALL("Small", 14f),
+    MEDIUM("Medium", 18f),
+    LARGE("Large", 22f),
+    EXTRA_LARGE("XL", 26f)
+}
+
+enum class SubtitleColorOption(val label: String, val argb: Long) {
+    WHITE("White", 0xFFFFFFFF),
+    YELLOW("Yellow", 0xFFFFE066),
+    CYAN("Cyan", 0xFF38BDF8),
+    MINT("Mint", 0xFF4ADE80),
+    ORANGE("Orange", 0xFFFB923C),
+    PINK("Pink", 0xFFF472B6)
+}
+
+enum class SubtitleBackgroundOption(val label: String, val alpha: Float) {
+    NONE("None", 0f),
+    SOFT("Soft", 0.42f),
+    SCRIM("Dark", 0.72f),
+    SOLID("Solid", 0.94f)
+}
+
+@Immutable
+data class SubtitleStyleConfig(
+    val fontSizeSp: Float = 18f,
+    val textColor: SubtitleColorOption = SubtitleColorOption.WHITE,
+    val background: SubtitleBackgroundOption = SubtitleBackgroundOption.SCRIM,
+    val outlineEnabled: Boolean = true,
+    val isBold: Boolean = false,
+    val bottomMarginFraction: Float = 0.08f
+)
+
+enum class VideoFilterPreset(val label: String) {
+    NORMAL("Normal"),
+    CINEMA("Cinema"),
+    VIVID("Vivid"),
+    BLACK_AND_WHITE("B&W")
+}
+
+@Immutable
+data class VideoEffectsConfig(
+    val brightness: Float = 0f,         // -0.5f..0.5f
+    val contrast: Float = 1f,           // 0.5f..2.0f
+    val saturation: Float = 1f,         // 0.0f..2.5f
+    val hueDegrees: Float = 0f,         // -180f..180f
+    val gamma: Float = 1f,              // 0.4f..2.2f
+    val sharpness: Float = 0f,          // 0.0f..1.0f
+    val rotationDegrees: Int = 0,       // 0, 90, 180, 270
+    val flipHorizontal: Boolean = false,
+    val flipVertical: Boolean = false,
+    val preset: VideoFilterPreset = VideoFilterPreset.NORMAL
+) {
+    val isActive: Boolean
+        get() = brightness != 0f ||
+            contrast != 1f ||
+            saturation != 1f ||
+            hueDegrees != 0f ||
+            gamma != 1f ||
+            sharpness != 0f ||
+            rotationDegrees != 0 ||
+            flipHorizontal ||
+            flipVertical ||
+            preset != VideoFilterPreset.NORMAL
+
+    companion object {
+        fun fromPreset(preset: VideoFilterPreset, current: VideoEffectsConfig = VideoEffectsConfig()): VideoEffectsConfig {
+            val base = when (preset) {
+                VideoFilterPreset.NORMAL -> VideoEffectsConfig(preset = VideoFilterPreset.NORMAL)
+                VideoFilterPreset.CINEMA -> VideoEffectsConfig(
+                    brightness = -0.04f,
+                    contrast = 1.18f,
+                    saturation = 0.88f,
+                    hueDegrees = -6f,
+                    gamma = 1.12f,
+                    sharpness = 0.15f,
+                    preset = VideoFilterPreset.CINEMA
+                )
+                VideoFilterPreset.VIVID -> VideoEffectsConfig(
+                    brightness = 0.04f,
+                    contrast = 1.24f,
+                    saturation = 1.48f,
+                    hueDegrees = 0f,
+                    gamma = 0.94f,
+                    sharpness = 0.35f,
+                    preset = VideoFilterPreset.VIVID
+                )
+                VideoFilterPreset.BLACK_AND_WHITE -> VideoEffectsConfig(
+                    brightness = 0.02f,
+                    contrast = 1.28f,
+                    saturation = 0f,
+                    hueDegrees = 0f,
+                    gamma = 1.05f,
+                    sharpness = 0.25f,
+                    preset = VideoFilterPreset.BLACK_AND_WHITE
+                )
+            }
+            return base.copy(
+                rotationDegrees = current.rotationDegrees,
+                flipHorizontal = current.flipHorizontal,
+                flipVertical = current.flipVertical
+            )
+        }
+    }
+}
+
+@Immutable
+@Serializable
+data class MediaItemModel(
+    val id: Long,
+    val uri: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val albumArtUri: String?,
+    val durationMs: Long,
+    val sizeBytes: Long,
+    val dateAddedSec: Long,
+    val folderName: String,
+    val folderPath: String,
+    val mimeType: String,
+    val width: Int = 0,
+    val height: Int = 0,
+    val isVideo: Boolean,
+    val formatLabel: String,
+    val filePath: String = "",
+    val displayName: String = "",
+    val genre: String = "",
+    val year: Int = 0,
+    val bitrateKbps: Int = 0
+) {
+    @Transient
+    val formattedDuration: String = formatDuration(durationMs)
+
+    @Transient
+    val formattedSize: String = formatFileSize(sizeBytes)
+
+    @Transient
+    val audioRowSubtitle: String = "$artist • $formattedDuration"
+
+    @Transient
+    val videoGridSubtitle: String = "$folderName • $formattedSize"
+
+    @Transient
+    val videoListSubtitle: String = buildString {
+        if (formatLabel.isNotBlank()) append(formatLabel)
+        if (folderName.isNotBlank()) {
+            if (isNotEmpty()) append(" • ")
+            append(folderName)
+        }
+        if (sizeBytes > 0L) {
+            if (isNotEmpty()) append(" • ")
+            append(formattedSize)
+        }
+    }
+}
+
+@Immutable
+data class FolderGroup(
+    val name: String,
+    val path: String,
+    val itemCount: Int,
+    val totalDurationMs: Long,
+    val sampleArtUri: String?,
+    val isVideoFolder: Boolean,
+    val totalSizeBytes: Long = 0L,
+    val rawFolderName: String = name
+)
+
+@Immutable
+data class SubtitleCue(
+    val startMs: Long,
+    val endMs: Long,
+    val text: String
+)
+
+@Immutable
+data class TrackOption(
+    val groupIndex: Int,
+    val trackIndex: Int,
+    val label: String,
+    val language: String?,
+    val isSelected: Boolean
+)
+
+enum class VideoFilterOption(val label: String) {
+    ALL("All"),
+    NEW("New"),
+    UNWATCHED("Unwatched"),
+    IN_PROGRESS("In Progress"),
+    HD_PLUS("HD / 4K")
+}
+
+@Immutable
+data class VideoChapter(
+    val title: String,
+    val startMs: Long,
+    val endMs: Long = 0L
+)
+
+@Immutable
+data class VideoBookmark(
+    val id: Long = 0L,
+    val mediaUri: String,
+    val label: String,
+    val positionMs: Long,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+enum class NetworkProtocol(val label: String, val defaultPort: Int) {
+    WEBDAV("WebDAV", 8080),
+    FTP("FTP", 21),
+    SMB("SMB", 445)
+}
+
+@Immutable
+data class NetworkEntry(
+    val name: String,
+    val path: String,
+    val uri: String,
+    val isDirectory: Boolean,
+    val sizeBytes: Long = 0L,
+    val isVideo: Boolean = true,
+    val mimeType: String = "video/*"
+)
+
+enum class CastDeviceKind(val label: String) {
+    DLNA_UPNP("DLNA / Smart TV"),
+    SYSTEM_ROUTER("Cast Audio/Video"),
+    WIRELESS_DISPLAY("Cast Screen / Miracast")
+}
+
+@Immutable
+data class CastDeviceInfo(
+    val id: String,
+    val name: String,
+    val subtitle: String,
+    val kind: CastDeviceKind,
+    val controlUrl: String? = null
+)
+
+fun computeWatchedFraction(lastPositionMs: Long, durationMs: Long): Float {
+    if (durationMs <= 0L || lastPositionMs <= 0L) return 0f
+    return (lastPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+}
+
+fun isMediaNewBadge(
+    dateAddedSec: Long,
+    lastPositionMs: Long,
+    nowSec: Long = System.currentTimeMillis() / 1000L
+): Boolean {
+    if (lastPositionMs > 2000L) return false
+    if (dateAddedSec <= 0L) return false
+    val sevenDaysSec = 7L * 24L * 3600L
+    return (nowSec - dateAddedSec) in 0L..sevenDaysSec
+}
+
+fun formatDuration(ms: Long): String {
+    if (ms <= 0L) return "0:00"
+    val totalSeconds = ms / 1000L
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        String.format("%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format("%d:%02d", minutes, seconds)
+    }
+}
+
+fun formatFileSize(bytes: Long): String {
+    if (bytes <= 0L) return "0 B"
+    val kb = bytes / 1024.0
+    val mb = kb / 1024.0
+    val gb = mb / 1024.0
+    return when {
+        gb >= 1.0 -> String.format("%.2f GB", gb)
+        mb >= 1.0 -> String.format("%.1f MB", mb)
+        kb >= 1.0 -> String.format("%.0f KB", kb)
+        else -> "$bytes B"
+    }
+}
+
+fun resolveResolutionBadge(width: Int, height: Int, mimeOrExt: String): String {
+    val maxDim = maxOf(width, height)
+    val res = when {
+        maxDim >= 3840 -> "4K"
+        maxDim >= 2560 -> "2K"
+        maxDim >= 1920 -> "1080p"
+        maxDim >= 1280 -> "720p"
+        maxDim > 0 -> "${minOf(width, height)}p"
+        else -> ""
+    }
+    val ext = mimeOrExt.substringAfterLast('/').substringAfterLast('.').uppercase()
+        .replace("X-MATROSKA", "MKV")
+        .replace("QUICKTIME", "MOV")
+        .replace("X-MSVIDEO", "AVI")
+        .replace("3GPP", "3GP")
+        .replace("MPEG", "MP3")
+        .replace("MP4A-LATM", "M4A")
+        .take(5)
+    return listOf(res, ext).filter { it.isNotBlank() }.joinToString(" • ")
+}
+
+enum class VolumeBoostOption(val label: String, val maxPercent: Int) {
+    OFF("Off (100% max)", 100),
+    BOOST_150("Up to 150%", 150),
+    BOOST_200("Up to 200%", 200),
+    BOOST_300("Up to 300%", 300);
+
+    fun clampVolumePercent(percent: Int): Int = percent.coerceIn(0, maxPercent)
+}
+
+enum class PlayerLayoutStyle(val label: String) {
+    CLASSIC("Classic"),
+    CARD("Card"),
+    MINIMAL("Minimal"),
+    FULL_SCREEN_ART("Full-screen Art")
+}
+
+enum class PlayerBackgroundStyle(val label: String) {
+    SOLID("Solid"),
+    SOFT_GRADIENT("Soft Gradient"),
+    BLURRED_ALBUM_ART("Blurred Art")
+}
+
+enum class PlayButtonStyle(val label: String) {
+    CIRCLE("Circle"),
+    ROUNDED_SQUARE("Rounded Square"),
+    PILL("Pill")
+}
+
+enum class AccentColorMode(val label: String) {
+    PRESET("Preset"),
+    ALBUM_ART("Album Art"),
+    CUSTOM("Custom")
+}
+
+val PixashAccentPresets: List<Long> = listOf(
+    0xFF2563EB, // Cobalt Blue
+    0xFF7C3AED, // Royal Violet
+    0xFFEC4899, // Rose Pink
+    0xFF10B981, // Emerald Green
+    0xFFF97316, // Warm Orange
+    0xFF06B6D4, // Crisp Cyan
+    0xFFEF4444, // Crimson Red
+    0xFF111113  // Monochrome Ink
+)
+
+@Immutable
+data class PlayerCustomizeConfig(
+    val layoutStyle: PlayerLayoutStyle = PlayerLayoutStyle.CLASSIC,
+    val backgroundStyle: PlayerBackgroundStyle = PlayerBackgroundStyle.SOFT_GRADIENT,
+    val accentColorMode: AccentColorMode = AccentColorMode.PRESET,
+    val presetIndex: Int = 0,
+    val customAccentArgb: Long = 0xFF2563EB,
+    val playButtonStyle: PlayButtonStyle = PlayButtonStyle.CIRCLE,
+    val cornerRoundnessDp: Int = 20,
+    val showSeekBarTimeLabels: Boolean = true,
+    val showShuffleRepeatButtons: Boolean = true
+)
+

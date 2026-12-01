@@ -1,0 +1,336 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+@Database(
+    entities = [
+        PlaylistEntity::class,
+        PlaylistItemEntity::class,
+        FavoriteEntity::class,
+        PlaybackHistoryEntity::class,
+        PickedMediaEntity::class,
+        TrackMetadataEntity::class,
+        VideoPreferencesEntity::class,
+        VideoBookmarkEntity::class,
+        NetworkSourceEntity::class,
+        SavedAudioSessionEntity::class,
+        FolderPreferencesEntity::class,
+        DamagedVideoRangeEntity::class,
+        CachedMediaEntity::class,
+        TelegramChannelEntity::class,
+        TelegramMediaEntity::class
+    ],
+    version = 10,
+    exportSchema = false
+)
+abstract class PixashDatabase : RoomDatabase() {
+    abstract fun pixashDao(): PixashDao
+
+    companion object {
+        @Volatile
+        private var INSTANCE: PixashDatabase? = null
+
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `picked_media` (
+                        `mediaUri` TEXT NOT NULL,
+                        `mediaId` INTEGER NOT NULL,
+                        `isVideo` INTEGER NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT NOT NULL,
+                        `albumArtUri` TEXT,
+                        `durationMs` INTEGER NOT NULL,
+                        `sizeBytes` INTEGER NOT NULL,
+                        `dateAddedSec` INTEGER NOT NULL,
+                        `folderName` TEXT NOT NULL,
+                        `folderPath` TEXT NOT NULL,
+                        `mimeType` TEXT NOT NULL,
+                        `width` INTEGER NOT NULL,
+                        `height` INTEGER NOT NULL,
+                        `formatLabel` TEXT NOT NULL,
+                        `addedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`mediaUri`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `track_metadata` (
+                        `mediaUri` TEXT NOT NULL,
+                        `title` TEXT,
+                        `artist` TEXT,
+                        `album` TEXT,
+                        `genre` TEXT,
+                        `year` INTEGER,
+                        `customArtUri` TEXT,
+                        `customDisplayName` TEXT,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`mediaUri`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `video_preferences` (
+                        `mediaUri` TEXT NOT NULL,
+                        `playbackSpeed` REAL NOT NULL,
+                        `aspectRatioMode` TEXT NOT NULL,
+                        `preferredAudioLanguage` TEXT,
+                        `preferredAudioLabel` TEXT,
+                        `preferredAudioGroupIndex` INTEGER NOT NULL,
+                        `preferredAudioTrackIndex` INTEGER NOT NULL,
+                        `preferredSubtitleLanguage` TEXT,
+                        `preferredSubtitleLabel` TEXT,
+                        `preferredSubtitleGroupIndex` INTEGER NOT NULL,
+                        `preferredSubtitleTrackIndex` INTEGER NOT NULL,
+                        `subtitlesDisabled` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`mediaUri`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `video_bookmarks` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `mediaUri` TEXT NOT NULL,
+                        `label` TEXT NOT NULL,
+                        `positionMs` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_video_bookmarks_mediaUri` ON `video_bookmarks` (`mediaUri`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `network_sources` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `protocol` TEXT NOT NULL,
+                        `host` TEXT NOT NULL,
+                        `port` INTEGER NOT NULL,
+                        `basePath` TEXT NOT NULL,
+                        `username` TEXT NOT NULL,
+                        `password` TEXT NOT NULL,
+                        `useTls` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `video_preferences` ADD COLUMN `useCompatibilityEngine` INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `video_preferences` ADD COLUMN `useTolerantExtractor` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `saved_audio_session` (
+                        `id` INTEGER NOT NULL,
+                        `currentMediaUri` TEXT NOT NULL,
+                        `currentIndex` INTEGER NOT NULL,
+                        `positionMs` INTEGER NOT NULL,
+                        `shuffleEnabled` INTEGER NOT NULL,
+                        `repeatMode` INTEGER NOT NULL,
+                        `playbackSpeed` REAL NOT NULL,
+                        `sourceLabel` TEXT NOT NULL,
+                        `queueJson` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `folder_preferences` (
+                        `folderPath` TEXT NOT NULL,
+                        `customDisplayName` TEXT,
+                        `isHidden` INTEGER NOT NULL DEFAULT 0,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`folderPath`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `video_damaged_ranges` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `mediaUri` TEXT NOT NULL,
+                        `startMs` INTEGER NOT NULL,
+                        `endMs` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_video_damaged_ranges_mediaUri` ON `video_damaged_ranges` (`mediaUri`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cached_media` (
+                        `uri` TEXT NOT NULL,
+                        `id` INTEGER NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `album` TEXT NOT NULL,
+                        `albumArtUri` TEXT,
+                        `durationMs` INTEGER NOT NULL,
+                        `sizeBytes` INTEGER NOT NULL,
+                        `dateAddedSec` INTEGER NOT NULL,
+                        `folderName` TEXT NOT NULL,
+                        `folderPath` TEXT NOT NULL,
+                        `mimeType` TEXT NOT NULL,
+                        `width` INTEGER NOT NULL,
+                        `height` INTEGER NOT NULL,
+                        `isVideo` INTEGER NOT NULL,
+                        `formatLabel` TEXT NOT NULL,
+                        `filePath` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `genre` TEXT NOT NULL,
+                        `year` INTEGER NOT NULL,
+                        `bitrateKbps` INTEGER NOT NULL,
+                        PRIMARY KEY(`uri`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_cached_media_isVideo` ON `cached_media` (`isVideo`)"
+                )
+            }
+        }
+
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `telegram_channels` (
+                        `chatId` INTEGER NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `chatType` TEXT NOT NULL,
+                        `isPinned` INTEGER NOT NULL DEFAULT 0,
+                        `isFavorite` INTEGER NOT NULL DEFAULT 0,
+                        `avatarLocalPath` TEXT,
+                        `avatarFileId` INTEGER NOT NULL DEFAULT 0,
+                        `newFilesCount` INTEGER NOT NULL DEFAULT 0,
+                        `hasUnseen` INTEGER NOT NULL DEFAULT 0,
+                        `lastMessageDateSec` INTEGER NOT NULL DEFAULT 0,
+                        `lastMediaTitle` TEXT,
+                        `mediaCountCached` INTEGER NOT NULL DEFAULT 0,
+                        `updatedAt` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`chatId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_telegram_channels_isPinned` ON `telegram_channels` (`isPinned`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_telegram_channels_lastMessageDateSec` ON `telegram_channels` (`lastMessageDateSec`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `telegram_media` (
+                        `messageKey` TEXT NOT NULL,
+                        `chatId` INTEGER NOT NULL,
+                        `messageId` INTEGER NOT NULL,
+                        `fileId` INTEGER NOT NULL,
+                        `remoteUniqueId` TEXT NOT NULL DEFAULT '',
+                        `title` TEXT NOT NULL,
+                        `caption` TEXT NOT NULL DEFAULT '',
+                        `fileName` TEXT NOT NULL DEFAULT '',
+                        `mimeType` TEXT NOT NULL,
+                        `isVideo` INTEGER NOT NULL,
+                        `durationSec` INTEGER NOT NULL DEFAULT 0,
+                        `sizeBytes` INTEGER NOT NULL DEFAULT 0,
+                        `dateSec` INTEGER NOT NULL DEFAULT 0,
+                        `width` INTEGER NOT NULL DEFAULT 0,
+                        `height` INTEGER NOT NULL DEFAULT 0,
+                        `thumbnailPath` TEXT,
+                        `thumbnailFileId` INTEGER NOT NULL DEFAULT 0,
+                        `miniThumbnailBase64` TEXT,
+                        `localFilePath` TEXT,
+                        `isDownloaded` INTEGER NOT NULL DEFAULT 0,
+                        `channelTitle` TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY(`messageKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_telegram_media_chatId` ON `telegram_media` (`chatId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_telegram_media_dateSec` ON `telegram_media` (`dateSec`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_telegram_media_chatId_dateSec` ON `telegram_media` (`chatId`, `dateSec`)"
+                )
+            }
+        }
+
+        fun getInstance(context: Context): PixashDatabase {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    PixashDatabase::class.java,
+                    "pixash_media.db"
+                )
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7,
+                        MIGRATION_7_8,
+                        MIGRATION_8_9,
+                        MIGRATION_9_10
+                    )
+                    .build()
+                    .also { INSTANCE = it }
+            }
+        }
+    }
+}
