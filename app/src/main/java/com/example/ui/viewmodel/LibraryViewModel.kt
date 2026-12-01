@@ -41,9 +41,11 @@ import com.example.data.repository.MediaDetailsInfo
 import com.example.data.repository.MediaRepository
 import com.example.data.repository.PreferencesRepository
 import com.example.data.repository.UserPreferences
+import com.example.PixashApplication
 import com.example.data.telegram.TelegramClientManager
 import com.example.data.telegram.TelegramCredentialsStatus
 import com.example.data.telegram.TelegramCredentialsStore
+import com.example.data.telegram.TelegramDownloadManager
 import com.example.data.telegram.TelegramRepository
 import com.example.data.telegram.TelegramSyncWorker
 import com.example.playback.CastHelper
@@ -202,7 +204,9 @@ data class LibraryUiState(
     val telegramMaskedApiId: String = "",
     val telegramSyncIntervalMinutes: Int = 0,
     val telegramUnseenCount: Int = 0,
-    val telegramHasSession: Boolean = false
+    val telegramHasSession: Boolean = false,
+    val telegramCacheLimitMb: Int = 1024,
+    val telegramCacheUsedBytes: Long = 0L
 )
 
 @OptIn(FlowPreview::class)
@@ -215,6 +219,7 @@ class LibraryViewModel(
     private val telegramCredentialsStore: TelegramCredentialsStore? = null,
     private val telegramClientManagerProvider: (() -> TelegramClientManager)? = null,
     private val telegramRepositoryProvider: (() -> TelegramRepository)? = null,
+    private val telegramDownloadManagerProvider: (() -> TelegramDownloadManager)? = null,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) : ViewModel() {
 
@@ -513,24 +518,33 @@ class LibraryViewModel(
     private data class TelegramSettingsSlice(
         val credsStatus: TelegramCredentialsStatus,
         val unseenCount: Int,
-        val hasSession: Boolean
+        val hasSession: Boolean,
+        val cacheUsedBytes: Long
     )
 
     private val telegramCredsFlow = telegramCredentialsStore?.statusFlow
         ?: MutableStateFlow(TelegramCredentialsStatus())
 
+    private val telegramCacheUsedFlow: StateFlow<Long> by lazy {
+        telegramDownloadManagerProvider?.invoke()?.cacheUsedBytes
+            ?: (appContext.applicationContext as? PixashApplication)?.telegramDownloadManager?.cacheUsedBytes
+            ?: MutableStateFlow(0L)
+    }
+
     private val telegramSettingsFlow = combine(
         telegramCredsFlow,
         mediaRepository.observeTelegramUnseenCount(),
-        telegramSessionVersion
-    ) { creds, unseen, _ ->
+        telegramSessionVersion,
+        telegramCacheUsedFlow
+    ) { creds, unseen, _, cacheUsed ->
         val dbDir = File(appContext.filesDir, "tdlib_db")
         val hasSession = creds.hasCredentials &&
             (File(dbDir, "td.binlog").exists() || File(dbDir, "db.sqlite").exists())
         TelegramSettingsSlice(
             credsStatus = creds,
             unseenCount = unseen,
-            hasSession = hasSession
+            hasSession = hasSession,
+            cacheUsedBytes = cacheUsed
         )
     }.distinctUntilChanged()
 
@@ -688,7 +702,9 @@ class LibraryViewModel(
             telegramMaskedApiId = extras.telegramSlice.credsStatus.maskedApiId,
             telegramSyncIntervalMinutes = prefs.telegramSyncIntervalMinutes,
             telegramUnseenCount = extras.telegramSlice.unseenCount,
-            telegramHasSession = extras.telegramSlice.hasSession
+            telegramHasSession = extras.telegramSlice.hasSession,
+            telegramCacheLimitMb = prefs.telegramCacheLimitMb,
+            telegramCacheUsedBytes = extras.telegramSlice.cacheUsedBytes
         )
     }
         .flowOn(defaultDispatcher)
@@ -1038,6 +1054,34 @@ class LibraryViewModel(
 
     fun refreshTelegramSessionBadge() {
         telegramSessionVersion.value += 1
+    }
+
+    fun refreshTelegramCacheUsage() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val mgr = telegramDownloadManagerProvider?.invoke()
+                ?: (appContext.applicationContext as? PixashApplication)?.telegramDownloadManager
+            mgr?.calculateCacheUsedBytes()
+        }
+    }
+
+    fun setTelegramCacheLimitMb(limitMb: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setTelegramCacheLimitMb(limitMb)
+            val mgr = telegramDownloadManagerProvider?.invoke()
+                ?: (appContext.applicationContext as? PixashApplication)?.telegramDownloadManager
+            mgr?.enforceCacheLimit(limitMb)
+            val label = if (limitMb >= 1024) "${limitMb / 1024} GB" else "$limitMb MB"
+            statusMessage.value = "Telegram cache limit set to $label"
+        }
+    }
+
+    fun clearTelegramCache() {
+        viewModelScope.launch {
+            val mgr = telegramDownloadManagerProvider?.invoke()
+                ?: (appContext.applicationContext as? PixashApplication)?.telegramDownloadManager
+            mgr?.clearStreamedCache()
+            statusMessage.value = "Telegram streamed cache cleared"
+        }
     }
 
     // Video Queue Operations
@@ -1775,7 +1819,8 @@ class LibraryViewModel(
         private val localStreamProxyServer: LocalStreamProxyServer,
         private val telegramCredentialsStore: TelegramCredentialsStore? = null,
         private val telegramClientManagerProvider: (() -> TelegramClientManager)? = null,
-        private val telegramRepositoryProvider: (() -> TelegramRepository)? = null
+        private val telegramRepositoryProvider: (() -> TelegramRepository)? = null,
+        private val telegramDownloadManagerProvider: (() -> TelegramDownloadManager)? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1787,7 +1832,8 @@ class LibraryViewModel(
                 localStreamProxyServer = localStreamProxyServer,
                 telegramCredentialsStore = telegramCredentialsStore,
                 telegramClientManagerProvider = telegramClientManagerProvider,
-                telegramRepositoryProvider = telegramRepositoryProvider
+                telegramRepositoryProvider = telegramRepositoryProvider,
+                telegramDownloadManagerProvider = telegramDownloadManagerProvider
             ) as T
         }
     }

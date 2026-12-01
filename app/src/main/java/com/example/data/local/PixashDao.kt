@@ -309,6 +309,57 @@ interface PixashDao {
     @Query("UPDATE telegram_media SET localFilePath = :path, isDownloaded = :completed WHERE fileId = :fileId")
     suspend fun updateTelegramMediaLocalFileByFileId(fileId: Int, path: String, completed: Boolean)
 
+    @Query("SELECT * FROM telegram_media WHERE messageKey = :messageKey LIMIT 1")
+    suspend fun getTelegramMediaByKey(messageKey: String): TelegramMediaEntity?
+
+    @Query("SELECT * FROM telegram_media WHERE fileId = :fileId LIMIT 1")
+    suspend fun getTelegramMediaByFileId(fileId: Int): TelegramMediaEntity?
+
+    @Query("SELECT * FROM telegram_media WHERE chatId = :chatId AND messageId = :messageId LIMIT 1")
+    suspend fun getTelegramMediaByMessage(chatId: Long, messageId: Long): TelegramMediaEntity?
+
+    @Query("SELECT * FROM telegram_media WHERE isOfflinePinned = 1 OR isDownloaded = 1 ORDER BY lastAccessedAt DESC, dateSec DESC")
+    fun observeTelegramOfflineAndDownloaded(): Flow<List<TelegramMediaEntity>>
+
+    @Query("SELECT * FROM telegram_media WHERE isOfflinePinned = 1 ORDER BY lastAccessedAt DESC, dateSec DESC")
+    fun observeTelegramOfflinePinned(): Flow<List<TelegramMediaEntity>>
+
+    @Query("UPDATE telegram_media SET isOfflinePinned = :pinned, lastAccessedAt = :accessedAt WHERE messageKey = :messageKey")
+    suspend fun setTelegramMediaOfflinePinned(messageKey: String, pinned: Boolean, accessedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE telegram_media SET localFilePath = :path, downloadedBytes = :downloadedBytes, isDownloaded = :completed, lastAccessedAt = :accessedAt WHERE fileId = :fileId")
+    suspend fun updateTelegramMediaDownloadProgress(
+        fileId: Int,
+        path: String?,
+        downloadedBytes: Long,
+        completed: Boolean,
+        accessedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("UPDATE telegram_media SET fileId = :newFileId, localFilePath = :path, downloadedBytes = :downloadedBytes, isDownloaded = :completed WHERE messageKey = :messageKey")
+    suspend fun updateTelegramMediaFileRef(
+        messageKey: String,
+        newFileId: Int,
+        path: String?,
+        downloadedBytes: Long,
+        completed: Boolean
+    )
+
+    @Query("UPDATE telegram_media SET lastAccessedAt = :accessedAt WHERE messageKey = :messageKey")
+    suspend fun touchTelegramMediaAccessed(messageKey: String, accessedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE telegram_media SET isOfflinePinned = 0, localFilePath = NULL, isDownloaded = 0, downloadedBytes = 0 WHERE messageKey = :messageKey")
+    suspend fun clearTelegramMediaDownload(messageKey: String)
+
+    @Query("UPDATE telegram_media SET localFilePath = NULL, isDownloaded = 0, downloadedBytes = 0 WHERE isOfflinePinned = 0")
+    suspend fun clearNonPinnedTelegramCacheMetadata()
+
+    @Query("SELECT * FROM telegram_media WHERE isOfflinePinned = 0 AND (isDownloaded = 1 OR (localFilePath IS NOT NULL AND localFilePath != '')) ORDER BY lastAccessedAt ASC, dateSec ASC")
+    suspend fun getNonPinnedCachedTelegramMediaOldestFirst(): List<TelegramMediaEntity>
+
+    @Query("SELECT localFilePath FROM telegram_media WHERE isOfflinePinned = 1 AND localFilePath IS NOT NULL")
+    suspend fun getOfflinePinnedFilePaths(): List<String>
+
     @Query("UPDATE telegram_channels SET avatarLocalPath = :path WHERE avatarFileId = :fileId")
     suspend fun updateTelegramAvatarPathByFileId(fileId: Int, path: String)
 

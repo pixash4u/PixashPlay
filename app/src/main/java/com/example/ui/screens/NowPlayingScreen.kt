@@ -70,10 +70,12 @@ import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -204,6 +206,7 @@ fun NowPlayingScreen(
     onLoadMediaDetails: suspend (MediaItemModel) -> MediaDetailsInfo? = { null },
     customizeConfig: PlayerCustomizeConfig = PlayerCustomizeConfig(),
     onOpenCustomize: () -> Unit = {},
+    onRetryPlayback: () -> Unit = {},
     positionMsFlow: StateFlow<Long>? = null
 ) {
     BackHandler(onBack = onBack)
@@ -371,6 +374,11 @@ fun NowPlayingScreen(
                                 onMoreClick = { onItemMoreClick(item) }
                             )
 
+                            NowPlayingStreamStatusBanner(
+                                audioState = audioState,
+                                onRetry = onRetryPlayback
+                            )
+
                             NowPlayingSeekBarSection(
                                 positionMsFlow = positionMsFlow,
                                 fallbackPositionMs = audioState.positionMs,
@@ -475,6 +483,10 @@ fun NowPlayingScreen(
                                     onToggleFavorite = { onToggleFavorite(item) },
                                     onMoreClick = { onItemMoreClick(item) }
                                 )
+                                NowPlayingStreamStatusBanner(
+                                    audioState = audioState,
+                                    onRetry = onRetryPlayback
+                                )
                                 NowPlayingSeekBarSection(
                                     positionMsFlow = positionMsFlow,
                                     fallbackPositionMs = audioState.positionMs,
@@ -556,6 +568,11 @@ fun NowPlayingScreen(
                                 isFavorite = isFavorite,
                                 onToggleFavorite = { onToggleFavorite(item) },
                                 onMoreClick = { onItemMoreClick(item) }
+                            )
+
+                            NowPlayingStreamStatusBanner(
+                                audioState = audioState,
+                                onRetry = onRetryPlayback
                             )
 
                             NowPlayingSeekBarSection(
@@ -1155,12 +1172,20 @@ private fun NowPlayingTransportRow(
                 .testTag("now_playing_play_pause"),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = if (audioState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                contentDescription = if (audioState.isPlaying) "Pause" else "Play",
-                tint = onAccentColor,
-                modifier = Modifier.size(36.dp)
-            )
+            if (audioState.isBuffering && !audioState.isPlaying) {
+                CircularProgressIndicator(
+                    color = onAccentColor,
+                    strokeWidth = 2.6.dp,
+                    modifier = Modifier.size(30.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = if (audioState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (audioState.isPlaying) "Pause" else "Play",
+                    tint = onAccentColor,
+                    modifier = Modifier.size(36.dp)
+                )
+            }
         }
 
         LiquidGlassIconButton(
@@ -1193,6 +1218,96 @@ private fun NowPlayingTransportRow(
                     contentDescription = stringResource(R.string.repeat),
                     tint = if (repeatActive) glass.onSelectedContainer else glass.textSecondary,
                     modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingStreamStatusBanner(
+    audioState: AudioPlaybackState,
+    onRetry: () -> Unit
+) {
+    val glass = LocalPixashColors.current
+    val err = audioState.errorMessage
+    val buf = audioState.telegramBufferState
+    when {
+        !err.isNullOrBlank() -> {
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("now_playing_error_banner")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    LiquidGlassPill(
+                        selected = true,
+                        onClick = onRetry,
+                        modifier = Modifier
+                            .height(36.dp)
+                            .testTag("now_playing_retry_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                tint = glass.onSelectedContainer,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Retry",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = glass.onSelectedContainer
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        audioState.isBuffering || (buf?.isBuffering == true) -> {
+            val label = if (buf != null && !buf.isLocalPlayback && buf.totalBytes > 0L) {
+                val pct = (buf.progress * 100f).toInt().coerceIn(0, 100)
+                "Buffering $pct% • ${formatFileSize(buf.downloadedBytes)} / ${formatFileSize(buf.totalBytes)}"
+            } else {
+                "Buffering stream…"
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CircularProgressIndicator(
+                    color = glass.folderTintIcon,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = glass.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

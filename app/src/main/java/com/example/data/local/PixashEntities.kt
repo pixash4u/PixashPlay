@@ -271,6 +271,9 @@ data class TelegramMediaEntity(
     val miniThumbnailBase64: String? = null,
     val localFilePath: String? = null,
     val isDownloaded: Boolean = false,
-    val channelTitle: String = ""
+    val channelTitle: String = "",
+    val isOfflinePinned: Boolean = false,
+    val downloadedBytes: Long = 0L,
+    val lastAccessedAt: Long = 0L
 )
 

@@ -198,6 +198,9 @@ fun LibraryScreen(
     onSaveTelegramCredentials: (String, String) -> Unit = { _, _ -> },
     onClearTelegramCredentials: () -> Unit = {},
     onSelectTelegramSyncInterval: (Int) -> Unit = {},
+    onSelectTelegramCacheLimit: (Int) -> Unit = {},
+    onClearTelegramCache: () -> Unit = {},
+    onRefreshTelegramCacheUsage: () -> Unit = {},
     onLogOutTelegram: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -497,6 +500,9 @@ fun LibraryScreen(
                                 onSaveTelegramCredentials = onSaveTelegramCredentials,
                                 onClearTelegramCredentials = onClearTelegramCredentials,
                                 onSelectTelegramSyncInterval = onSelectTelegramSyncInterval,
+                                onSelectTelegramCacheLimit = onSelectTelegramCacheLimit,
+                                onClearTelegramCache = onClearTelegramCache,
+                                onRefreshTelegramCacheUsage = onRefreshTelegramCacheUsage,
                                 onOpenTelegram = onOpenTelegram,
                                 onLogOutTelegram = onLogOutTelegram,
                                 bottomPadding = bottomOverlayPadding,

@@ -14,6 +14,8 @@ import com.example.data.repository.MediaStoreScanner
 import com.example.data.repository.PreferencesRepository
 import com.example.data.telegram.TelegramClientManager
 import com.example.data.telegram.TelegramCredentialsStore
+import com.example.data.telegram.TelegramDataSource
+import com.example.data.telegram.TelegramDownloadManager
 import com.example.data.telegram.TelegramRepository
 import com.example.playback.AudioEffectsManager
 import com.example.playback.PlaybackController
@@ -53,7 +55,8 @@ class PixashApplication : Application(), ImageLoaderFactory {
             context = this,
             mediaRepository = mediaRepository,
             audioEffectsManager = audioEffectsManager,
-            localStreamProxyServerProvider = { localStreamProxyServer }
+            localStreamProxyServerProvider = { localStreamProxyServer },
+            telegramDownloadManagerProvider = { telegramDownloadManager }
         )
     }
 
@@ -76,6 +79,23 @@ class PixashApplication : Application(), ImageLoaderFactory {
         TelegramClientManager(
             appContext = this,
             credentialsStore = telegramCredentialsStore
+        )
+    }
+
+    val telegramDownloadManager: TelegramDownloadManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        TelegramDownloadManager(
+            appContext = this,
+            daoProvider = { database.pixashDao() },
+            clientManagerProvider = { telegramClientManager },
+            preferencesRepositoryProvider = { preferencesRepository }
+        )
+    }
+
+    val telegramDataSourceFactory: TelegramDataSource.Factory by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        TelegramDataSource.Factory(
+            clientManagerProvider = { telegramClientManager },
+            daoProvider = { database.pixashDao() },
+            downloadManagerProvider = { telegramDownloadManager }
         )
     }
 

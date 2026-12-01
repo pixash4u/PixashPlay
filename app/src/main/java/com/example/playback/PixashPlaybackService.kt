@@ -18,8 +18,10 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.MainActivity
@@ -27,6 +29,7 @@ import com.example.PixashApplication
 import com.example.R
 import com.example.data.repository.decodeAudioQueueJson
 import com.example.data.repository.resolveRestoredAudioQueue
+import com.example.data.telegram.RoutingDataSourceFactory
 import com.example.util.CrashLogManager
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
@@ -114,7 +117,13 @@ class PixashPlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
+        val dataSourceFactory = RoutingDataSourceFactory(
+            defaultFactory = DefaultDataSource.Factory(this),
+            telegramFactory = app.telegramDataSourceFactory
+        )
+
         val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -292,6 +301,12 @@ class PixashPlaybackService : MediaSessionService() {
     override fun onDestroy() {
         cancelPendingStop()
         persistCurrentPlaybackSnapshot()
+        runCatching {
+            val app = application as PixashApplication
+            if (app.telegramClientManager.isClientActive()) {
+                app.telegramDownloadManager.stopActiveNonPinnedStreamingDownloads()
+            }
+        }
         serviceScope.cancel()
         CrashLogManager.logEvent(applicationContext, "AudioService", "onDestroy")
         mediaSession?.run {

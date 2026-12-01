@@ -91,9 +91,10 @@
 -keepclassmembers class * implements org.drinkless.tdlib.Client$ExceptionHandler { *; }
 -keepclassmembers class * implements org.drinkless.tdlib.Client$LogMessageHandler { *; }
 -dontwarn org.drinkless.tdlib.**
+-keep class com.example.data.telegram.** { *; }
+-keep class * implements androidx.media3.datasource.DataSource { *; }
+-keep class * implements androidx.media3.datasource.DataSource$Factory { *; }
 
 # WorkManager
 -keep class * extends androidx.work.CoroutineWorker { *; }
 -keep class * extends androidx.work.ListenableWorker { *; }
-
-

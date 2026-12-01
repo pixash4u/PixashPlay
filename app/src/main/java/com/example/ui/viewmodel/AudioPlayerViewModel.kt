@@ -263,6 +263,8 @@ class AudioPlayerViewModel(
         _lyricsBaseState.update { it.copy(errorMessage = null) }
     }
 
+    fun retryCurrent() = playbackController.retryCurrentTrack()
+
     fun clearError() = playbackController.clearError()
 
     private fun loadLyricsForItem(item: MediaItemModel?) {

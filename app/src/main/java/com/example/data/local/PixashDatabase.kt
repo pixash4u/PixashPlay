@@ -25,7 +25,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TelegramChannelEntity::class,
         TelegramMediaEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 abstract class PixashDatabase : RoomDatabase() {
@@ -310,6 +310,14 @@ abstract class PixashDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `telegram_media` ADD COLUMN `isOfflinePinned` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `telegram_media` ADD COLUMN `downloadedBytes` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `telegram_media` ADD COLUMN `lastAccessedAt` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): PixashDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -326,7 +334,8 @@ abstract class PixashDatabase : RoomDatabase() {
                         MIGRATION_6_7,
                         MIGRATION_7_8,
                         MIGRATION_8_9,
-                        MIGRATION_9_10
+                        MIGRATION_9_10,
+                        MIGRATION_10_11
                     )
                     .build()
                     .also { INSTANCE = it }

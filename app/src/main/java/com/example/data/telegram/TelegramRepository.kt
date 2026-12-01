@@ -63,6 +63,21 @@ class TelegramRepository(
 
     fun observeAllMedia(): Flow<List<TelegramMediaEntity>> = dao.observeAllTelegramMedia()
 
+    fun observeOfflineAndDownloaded(): Flow<List<TelegramMediaEntity>> =
+        dao.observeTelegramOfflineAndDownloaded()
+
+    suspend fun getMediaByKey(messageKey: String): TelegramMediaEntity? =
+        dao.getTelegramMediaByKey(messageKey)
+
+    suspend fun getMediaByFileId(fileId: Int): TelegramMediaEntity? =
+        dao.getTelegramMediaByFileId(fileId)
+
+    suspend fun getMediaByMessage(chatId: Long, messageId: Long): TelegramMediaEntity? =
+        dao.getTelegramMediaByMessage(chatId, messageId)
+
+    suspend fun getMessageLink(chatId: Long, messageId: Long): Result<String> =
+        clientManager.getMessageLink(chatId, messageId)
+
     fun setActiveViewingChat(chatId: Long?) {
         activeViewingChatId = chatId
     }
@@ -132,7 +147,13 @@ class TelegramRepository(
                 if (local.isDownloadingCompleted && File(path).exists()) {
                     dao.updateTelegramThumbnailPathByFileId(file.id, path)
                     dao.updateTelegramAvatarPathByFileId(file.id, path)
-                    dao.updateTelegramMediaLocalFileByFileId(file.id, path, completed = true)
+                    dao.updateTelegramMediaDownloadProgress(
+                        fileId = file.id,
+                        path = path,
+                        downloadedBytes = maxOf(file.size, file.expectedSize, local.downloadedSize),
+                        completed = true,
+                        accessedAt = System.currentTimeMillis()
+                    )
                 }
             }
 

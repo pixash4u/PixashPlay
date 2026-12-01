@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material.icons.rounded.Sync
@@ -74,6 +75,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,6 +103,7 @@ import com.example.data.model.SubtitleSizeOption
 import com.example.data.model.ThemeMode
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VolumeBoostOption
+import com.example.data.model.formatFileSize
 import com.example.ui.components.LiquidGlassDialog
 import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.LiquidGlassPill
@@ -162,6 +165,9 @@ fun SettingsScreen(
     onSaveTelegramCredentials: (String, String) -> Unit = { _, _ -> },
     onClearTelegramCredentials: () -> Unit = {},
     onSelectTelegramSyncInterval: (Int) -> Unit = {},
+    onSelectTelegramCacheLimit: (Int) -> Unit = {},
+    onClearTelegramCache: () -> Unit = {},
+    onRefreshTelegramCacheUsage: () -> Unit = {},
     onOpenTelegram: () -> Unit = {},
     onLogOutTelegram: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -241,6 +247,9 @@ fun SettingsScreen(
             onSaveTelegramCredentials = onSaveTelegramCredentials,
             onClearTelegramCredentials = onClearTelegramCredentials,
             onSelectTelegramSyncInterval = onSelectTelegramSyncInterval,
+            onSelectTelegramCacheLimit = onSelectTelegramCacheLimit,
+            onClearTelegramCache = onClearTelegramCache,
+            onRefreshTelegramCacheUsage = onRefreshTelegramCacheUsage,
             onOpenTelegram = onOpenTelegram,
             onLogOutTelegram = onLogOutTelegram,
             bottomPadding = 24.dp,
@@ -281,6 +290,9 @@ fun SettingsContent(
     onSaveTelegramCredentials: (String, String) -> Unit = { _, _ -> },
     onClearTelegramCredentials: () -> Unit = {},
     onSelectTelegramSyncInterval: (Int) -> Unit = {},
+    onSelectTelegramCacheLimit: (Int) -> Unit = {},
+    onClearTelegramCache: () -> Unit = {},
+    onRefreshTelegramCacheUsage: () -> Unit = {},
     onOpenTelegram: () -> Unit = {},
     onLogOutTelegram: () -> Unit = {},
     bottomPadding: Dp = 24.dp,
@@ -1031,9 +1043,14 @@ fun SettingsContent(
                 maskedApiId = uiState.telegramMaskedApiId,
                 syncIntervalMinutes = uiState.telegramSyncIntervalMinutes,
                 hasSession = uiState.telegramHasSession,
+                cacheLimitMb = uiState.telegramCacheLimitMb,
+                cacheUsedBytes = uiState.telegramCacheUsedBytes,
                 onSaveCredentials = onSaveTelegramCredentials,
                 onClearCredentials = onClearTelegramCredentials,
                 onSelectSyncInterval = onSelectTelegramSyncInterval,
+                onSelectCacheLimit = onSelectTelegramCacheLimit,
+                onClearCache = onClearTelegramCache,
+                onRefreshCacheUsage = onRefreshTelegramCacheUsage,
                 onOpenTelegram = onOpenTelegram,
                 onLogOutTelegram = onLogOutTelegram
             )
@@ -1388,9 +1405,14 @@ private fun TelegramSettingsCard(
     maskedApiId: String,
     syncIntervalMinutes: Int,
     hasSession: Boolean,
+    cacheLimitMb: Int,
+    cacheUsedBytes: Long,
     onSaveCredentials: (String, String) -> Unit,
     onClearCredentials: () -> Unit,
     onSelectSyncInterval: (Int) -> Unit,
+    onSelectCacheLimit: (Int) -> Unit,
+    onClearCache: () -> Unit,
+    onRefreshCacheUsage: () -> Unit,
     onOpenTelegram: () -> Unit,
     onLogOutTelegram: () -> Unit
 ) {
@@ -1398,6 +1420,10 @@ private fun TelegramSettingsCard(
     var apiIdInput by remember { mutableStateOf("") }
     var apiHashInput by remember { mutableStateOf("") }
     var showHash by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        onRefreshCacheUsage()
+    }
 
     LiquidGlassSurface(
         shape = RoundedCornerShape(24.dp),
@@ -1579,6 +1605,79 @@ private fun TelegramSettingsCard(
                         )
                     }
                 }
+            }
+
+            HorizontalDivider(color = glass.dividerColor)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Storage,
+                        contentDescription = null,
+                        tint = glass.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Stream cache",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = glass.textSecondary
+                    )
+                }
+                Text(
+                    text = "Used: ${formatFileSize(cacheUsedBytes)}",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = glass.folderTintIcon,
+                    modifier = Modifier.testTag("settings_telegram_cache_usage")
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    500 to "500 MB",
+                    1024 to "1 GB",
+                    2048 to "2 GB",
+                    5120 to "5 GB"
+                ).forEach { (limitMb, label) ->
+                    val selected = cacheLimitMb == limitMb
+                    LiquidGlassPill(
+                        selected = selected,
+                        onClick = { onSelectCacheLimit(limitMb) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .testTag("settings_telegram_cache_$limitMb")
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) glass.onSelectedContainer else glass.textPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            LiquidGlassPill(
+                selected = false,
+                onClick = onClearCache,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .testTag("settings_telegram_clear_cache_button")
+            ) {
+                Text(
+                    text = "Clear cache",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = glass.textPrimary
+                )
             }
 
             HorizontalDivider(color = glass.dividerColor)

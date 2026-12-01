@@ -21,6 +21,9 @@ import com.example.data.repository.PreferencesRepository
 import com.example.data.repository.decodeAudioQueueJson
 import com.example.data.repository.encodeAudioQueueJson
 import com.example.data.repository.resolveRestoredAudioQueue
+import com.example.data.telegram.TelegramDownloadManager
+import com.example.data.telegram.TelegramStreamBufferState
+import com.example.data.telegram.extractTelegramStreamException
 import com.example.data.telegram.parseTelegramUri
 import java.io.File
 import com.google.common.util.concurrent.ListenableFuture
@@ -69,6 +72,8 @@ data class AudioPlaybackState(
     val sleepTimerOption: SleepTimerOption = SleepTimerOption.OFF,
     val sleepRemainingSeconds: Int = 0,
     val sleepTotalMinutes: Int = 0,
+    val isBuffering: Boolean = false,
+    val telegramBufferState: TelegramStreamBufferState? = null,
     val errorMessage: String? = null
 )
 
@@ -76,7 +81,8 @@ class PlaybackController(
     private val context: Context,
     private val mediaRepository: MediaRepository,
     val audioEffectsManager: AudioEffectsManager,
-    private val localStreamProxyServerProvider: (() -> LocalStreamProxyServer)? = null
+    private val localStreamProxyServerProvider: (() -> LocalStreamProxyServer)? = null,
+    private val telegramDownloadManagerProvider: (() -> TelegramDownloadManager)? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -102,6 +108,7 @@ class PlaybackController(
 
     private var cachedQueueRef: List<MediaItemModel>? = null
     private var cachedQueueJson: String = "[]"
+    private var bufferObserverJob: Job? = null
 
     private val _state = MutableStateFlow(AudioPlaybackState())
     val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
@@ -271,6 +278,11 @@ class PlaybackController(
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 syncStateFromPlayer(controller)
+                _state.update {
+                    it.copy(
+                        isBuffering = playbackState == Player.STATE_BUFFERING
+                    )
+                }
                 if (playbackState == Player.STATE_ENDED &&
                     _state.value.sleepTimerOption == SleepTimerOption.END_OF_TRACK
                 ) {
@@ -294,10 +306,14 @@ class PlaybackController(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val tgErr = extractTelegramStreamException(error.cause)
+                val friendly = tgErr?.message?.takeIf { it.isNotBlank() }
+                    ?: "Unable to play audio file (${error.errorCodeName}). It may be unsupported or missing."
                 _state.update {
                     it.copy(
                         isPlaying = false,
-                        errorMessage = "Unable to play audio file (${error.errorCodeName}). It may be unsupported or missing."
+                        isBuffering = false,
+                        errorMessage = friendly
                     )
                 }
             }
@@ -325,6 +341,9 @@ class PlaybackController(
 
             queueItems = items
             currentSourceLabel = resolvedSource
+            if (items.any { it.uri.startsWith("tg://", ignoreCase = true) }) {
+                attachTelegramBufferObserverIfNeeded()
+            }
             val mediaItems = items.map { it.toPlayableMedia3AudioItem() }
 
             ioScope.launch {
@@ -659,8 +678,42 @@ class PlaybackController(
 
     fun cancelSleepTimer() = setSleepTimer(SleepTimerOption.OFF)
 
+    fun retryCurrentTrack() {
+        val controller = mediaController ?: run {
+            connect()
+            return
+        }
+        val pos = _positionMs.value.coerceAtLeast(0L)
+        _state.update { it.copy(errorMessage = null, isBuffering = true) }
+        if (controller.mediaItemCount > 0) {
+            if (pos > 0L) controller.seekTo(pos)
+            controller.prepare()
+            controller.play()
+        } else {
+            val st = _state.value
+            if (st.queue.isNotEmpty()) {
+                playAudioQueue(st.queue, st.currentIndex, st.sourceLabel)
+            }
+        }
+    }
+
     fun clearError() {
         _state.update { it.copy(errorMessage = null) }
+    }
+
+    private fun attachTelegramBufferObserverIfNeeded() {
+        if (bufferObserverJob != null) return
+        val downloadManager = telegramDownloadManagerProvider?.invoke() ?: return
+        bufferObserverJob = scope.launch {
+            downloadManager.streamBufferState.collect { buf ->
+                val isCurrentTg = _state.value.currentItem?.uri?.startsWith("tg://", ignoreCase = true) == true
+                _state.update {
+                    it.copy(
+                        telegramBufferState = if (isCurrentTg) buf else null
+                    )
+                }
+            }
+        }
     }
 
     fun persistSessionNow() {
@@ -863,17 +916,9 @@ class PlaybackController(
     private fun MediaItemModel.toPlayableMedia3AudioItem(): MediaItem {
         val tg = parseTelegramUri(uri)
         val resolvedUri = when {
-            tg != null && filePath.startsWith("/") && File(filePath).exists() ->
+            tg != null && filePath.isNotBlank() && File(filePath).exists() ->
                 Uri.fromFile(File(filePath))
-            tg != null && localStreamProxyServerProvider != null ->
-                Uri.parse(
-                    localStreamProxyServerProvider.invoke().buildTelegramProxyUrl(
-                        fileId = tg.fileId,
-                        sizeBytes = tg.sizeBytes,
-                        mimeType = tg.mimeType,
-                        fileName = tg.fileName
-                    )
-                )
+            tg != null -> Uri.parse(uri)
             else -> Uri.parse(uri)
         }
         val extras = Bundle().apply {

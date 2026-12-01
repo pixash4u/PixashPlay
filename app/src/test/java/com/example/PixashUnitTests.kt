@@ -1341,4 +1341,101 @@ class PixashUnitTests {
         assertEquals("12••••78", com.example.data.telegram.TelegramCredentialsStore.maskApiId(12345678))
         assertEquals("••••", com.example.data.telegram.TelegramCredentialsStore.maskApiId(1234))
     }
+
+    @Test
+    fun telegramPlaybackQueue_playAllAndShuffleAndChannelQueueing_workCorrectly() {
+        fun sampleItem(key: String, title: String, isVideo: Boolean) = com.example.ui.viewmodel.TelegramMediaDisplayItem(
+            messageKey = key,
+            chatId = -1001L,
+            messageId = key.substringAfter("_").toLong(),
+            title = title,
+            caption = "",
+            fileName = "$title.${if (isVideo) "mkv" else "mp3"}",
+            channelTitle = "Cinema",
+            isVideo = isVideo,
+            typeLabel = if (isVideo) "MKV" else "MP3",
+            mimeType = if (isVideo) "video/x-matroska" else "audio/mpeg",
+            formattedDuration = "1:00",
+            formattedSize = "10 MB",
+            formattedDate = "Today",
+            thumbnailPath = null,
+            miniThumbnailBase64 = null,
+            isDownloaded = false,
+            mediaModel = MediaItemModel(
+                id = key.hashCode().toLong(),
+                uri = "tg://-1001/${key.substringAfter("_")}/1",
+                title = title,
+                artist = "Cinema",
+                album = "Telegram",
+                albumArtUri = null,
+                durationMs = 60_000L,
+                sizeBytes = 10_000_000L,
+                dateAddedSec = 100L,
+                folderName = "Cinema",
+                folderPath = "tg://-1001",
+                mimeType = if (isVideo) "video/x-matroska" else "audio/mpeg",
+                isVideo = isVideo,
+                formatLabel = if (isVideo) "MKV" else "MP3"
+            )
+        )
+
+        val items = listOf(
+            sampleItem("1_10", "Video One", true),
+            sampleItem("1_11", "Audio Track", false),
+            sampleItem("1_12", "Video Two", true),
+            sampleItem("1_13", "Video Three", true)
+        )
+
+        val fromSecondVideo = com.example.ui.viewmodel.buildChannelPlayQueue(items, startMessageKey = "1_12")
+        assertNotNull(fromSecondVideo)
+        assertTrue(fromSecondVideo!!.isVideo)
+        assertEquals(listOf("Video One", "Video Two", "Video Three"), fromSecondVideo.queue.map { it.title })
+        assertEquals(1, fromSecondVideo.startIndex)
+
+        val playAll = com.example.ui.viewmodel.buildChannelPlayQueue(items, startMessageKey = null, shuffle = false)
+        assertNotNull(playAll)
+        assertEquals(3, playAll!!.queue.size)
+        assertEquals(0, playAll.startIndex)
+
+        val shuffled = com.example.ui.viewmodel.buildChannelPlayQueue(items, startMessageKey = null, shuffle = true)
+        assertNotNull(shuffled)
+        assertEquals(setOf("Video One", "Video Two", "Video Three"), shuffled!!.queue.map { it.title }.toSet())
+    }
+
+    @Test
+    fun telegramDownloadStateBufferProgressLinksAndErrors_behaveSafely() {
+        val dl = com.example.data.telegram.TelegramDownloadItemState(
+            messageKey = "1_2",
+            fileId = 99,
+            title = "Clip",
+            totalBytes = 1000L,
+            downloadedBytes = 250L,
+            status = com.example.data.telegram.TelegramDownloadStatus.DOWNLOADING
+        )
+        assertEquals(0.25f, dl.progress, 0.001f)
+
+        val buf = com.example.data.telegram.TelegramStreamBufferState(
+            totalBytes = 2000L,
+            downloadedBytes = 1000L,
+            isBuffering = true
+        )
+        assertEquals(0.5f, buf.progress, 0.001f)
+
+        assertEquals(
+            "https://t.me/c/1234567890/42",
+            com.example.data.telegram.buildFallbackTelegramMessageLink(-1001234567890L, 42L shl 20)
+        )
+        assertNull(com.example.data.telegram.buildFallbackTelegramMessageLink(12345L, 42L))
+
+        assertTrue(com.example.data.telegram.isFileUnavailableTdError(400, "FILE_ID_INVALID"))
+        assertTrue(com.example.data.telegram.isFileUnavailableTdError(404, "Not found"))
+        assertFalse(com.example.data.telegram.isFileUnavailableTdError(429, "FLOOD_WAIT_10"))
+
+        val streamEx = com.example.data.telegram.TelegramStreamException(
+            message = "Expired",
+            isExpired = true
+        )
+        val wrapped = RuntimeException(IOException(streamEx))
+        assertEquals(streamEx, com.example.data.telegram.extractTelegramStreamException(wrapped))
+    }
 }

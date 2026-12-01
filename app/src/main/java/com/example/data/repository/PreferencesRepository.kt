@@ -62,7 +62,8 @@ data class UserPreferences(
     val restoreLastSessionOnLaunch: Boolean = true,
     val damagedVideoAction: DamagedVideoAction = DamagedVideoAction.SKIP_AUTO,
     val recentNetworkStreams: List<String> = emptyList(),
-    val telegramSyncIntervalMinutes: Int = 0
+    val telegramSyncIntervalMinutes: Int = 0,
+    val telegramCacheLimitMb: Int = 1024
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -113,6 +114,7 @@ class PreferencesRepository(private val context: Context) {
         val DAMAGED_VIDEO_ACTION = stringPreferencesKey("damaged_video_action")
         val RECENT_NETWORK_STREAMS = stringPreferencesKey("recent_network_streams")
         val TELEGRAM_SYNC_INTERVAL_MINUTES = intPreferencesKey("telegram_sync_interval_minutes")
+        val TELEGRAM_CACHE_LIMIT_MB = intPreferencesKey("telegram_cache_limit_mb")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.pixashDataStore.data.map { prefs ->
@@ -201,6 +203,9 @@ class PreferencesRepository(private val context: Context) {
             recentNetworkStreams = rawStreams,
             telegramSyncIntervalMinutes = (prefs[Keys.TELEGRAM_SYNC_INTERVAL_MINUTES] ?: 0).let {
                 if (it in setOf(0, 15, 30, 60)) it else 0
+            },
+            telegramCacheLimitMb = (prefs[Keys.TELEGRAM_CACHE_LIMIT_MB] ?: 1024).let {
+                if (it in setOf(500, 1024, 2048, 5120)) it else 1024
             }
         )
     }
@@ -382,5 +387,10 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setTelegramSyncIntervalMinutes(minutes: Int) {
         val valid = if (minutes in setOf(0, 15, 30, 60)) minutes else 0
         context.pixashDataStore.edit { it[Keys.TELEGRAM_SYNC_INTERVAL_MINUTES] = valid }
+    }
+
+    suspend fun setTelegramCacheLimitMb(limitMb: Int) {
+        val valid = if (limitMb in setOf(500, 1024, 2048, 5120)) limitMb else 1024
+        context.pixashDataStore.edit { it[Keys.TELEGRAM_CACHE_LIMIT_MB] = valid }
     }
 }

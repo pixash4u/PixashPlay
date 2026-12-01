@@ -382,5 +382,29 @@ fun isNetworkTdError(code: Int, message: String?): Boolean {
         lower.contains("timeout") ||
         lower.contains("network") ||
         lower.contains("connection") ||
-        lower.contains("failed to connect")
+        lower.contains("failed to connect") ||
+        lower.contains("not signed in")
 }
+
+fun isFileUnavailableTdError(code: Int, message: String?): Boolean {
+    val lower = message?.lowercase().orEmpty()
+    return code == 404 ||
+        lower.contains("file_id_invalid") ||
+        lower.contains("file_part_") ||
+        lower.contains("file not found") ||
+        lower.contains("message_id_invalid") ||
+        lower.contains("chat_not_found") ||
+        lower.contains("channel_private") ||
+        lower.contains("not available")
+}
+
+fun buildFallbackTelegramMessageLink(chatId: Long, messageId: Long): String? {
+    if (messageId <= 0L) return null
+    val tdMsgId = messageId shr 20
+    val resolvedMsgId = if (tdMsgId > 0L) tdMsgId else messageId
+    return if (chatId <= -1_000_000_000_000L) {
+        val channelId = -chatId - 1_000_000_000_000L
+        if (channelId > 0L) "https://t.me/c/$channelId/$resolvedMsgId" else null
+    } else null
+}
+

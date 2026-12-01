@@ -49,8 +49,11 @@ sealed interface TelegramLiveEvent {
 class TdApiException(
     val code: Int,
     override val message: String,
+    val rawMessage: String = message,
     val floodWaitSeconds: Int? = parseFloodWaitSeconds(message),
-    val isNetworkError: Boolean = isNetworkTdError(code, message)
+    val isNetworkError: Boolean = isNetworkTdError(code, message),
+    val isFileReferenceExpired: Boolean = rawMessage.contains("FILE_REFERENCE", ignoreCase = true),
+    val isFileUnavailable: Boolean = isFileUnavailableTdError(code, rawMessage)
 ) : Exception(message)
 
 class TelegramClientManager(
@@ -82,6 +85,8 @@ class TelegramClientManager(
 
     private val _fileUpdates = MutableSharedFlow<TdApi.File>(extraBufferCapacity = 256)
     val fileUpdates: SharedFlow<TdApi.File> = _fileUpdates.asSharedFlow()
+
+    fun isClientActive(): Boolean = synchronized(clientLock) { client != null }
 
     fun hasPersistedSession(): Boolean {
         val dbDir = File(appContext.filesDir, "tdlib_db")
@@ -320,7 +325,8 @@ class TelegramClientManager(
                                 Result.failure(
                                     TdApiException(
                                         code = result.code,
-                                        message = msg
+                                        message = msg,
+                                        rawMessage = result.message.orEmpty()
                                     )
                                 )
                             )
@@ -401,33 +407,136 @@ class TelegramClientManager(
         activeClient.send(TdApi.DownloadFile(fileId, priority.coerceIn(1, 32), 0L, 0L, false)) { }
     }
 
+    fun pauseDownload(fileId: Int) {
+        if (fileId <= 0) return
+        val activeClient = synchronized(clientLock) { client } ?: return
+        activeClient.send(TdApi.CancelDownloadFile(fileId, false)) { }
+    }
+
+    fun cancelDownload(fileId: Int, onlyIfPending: Boolean = false) {
+        if (fileId <= 0) return
+        val activeClient = synchronized(clientLock) { client } ?: return
+        activeClient.send(TdApi.CancelDownloadFile(fileId, onlyIfPending)) { }
+    }
+
+    suspend fun startDownload(
+        fileId: Int,
+        priority: Int = 16,
+        offset: Long = 0L,
+        limit: Long = 0L
+    ): Result<TdApi.File> {
+        if (fileId <= 0) return Result.failure(TdApiException(404, "File not available."))
+        return send(
+            TdApi.DownloadFile(
+                fileId,
+                priority.coerceIn(1, 32),
+                offset.coerceAtLeast(0L),
+                limit.coerceAtLeast(0L),
+                false
+            )
+        )
+    }
+
+    suspend fun getFile(fileId: Int): Result<TdApi.File> {
+        if (fileId <= 0) return Result.failure(TdApiException(404, "File not available."))
+        return send(TdApi.GetFile(fileId))
+    }
+
+    suspend fun deleteTdFile(fileId: Int): Result<Unit> {
+        if (fileId <= 0) return Result.success(Unit)
+        return send(TdApi.DeleteFile(fileId)).map { Unit }
+    }
+
+    suspend fun getMessage(chatId: Long, messageId: Long): Result<TdApi.Message> {
+        if (chatId == 0L || messageId == 0L) {
+            return Result.failure(TdApiException(404, "Message not available."))
+        }
+        return send(TdApi.GetMessage(chatId, messageId))
+    }
+
+    suspend fun getMessageLink(chatId: Long, messageId: Long): Result<String> {
+        if (chatId == 0L || messageId == 0L) {
+            return Result.failure(TdApiException(404, "Telegram link unavailable for this item."))
+        }
+        if (ensureStarted()) {
+            val ready = awaitReady(timeoutMs = 8_000L)
+            if (ready is TelegramAuthState.Ready) {
+                val res = send(TdApi.GetMessageLink(chatId, messageId, 0, 0, "", false, false))
+                val link = res.getOrNull()?.link?.trim()
+                if (!link.isNullOrBlank()) {
+                    return Result.success(link)
+                }
+            }
+        }
+        val fallback = buildFallbackTelegramMessageLink(chatId, messageId)
+        return if (fallback != null) {
+            Result.success(fallback)
+        } else {
+            Result.failure(TdApiException(404, "No public or channel link available for this message."))
+        }
+    }
+
     suspend fun ensureFileAvailableForStreaming(
         fileId: Int,
         offset: Long,
         minBytesNeeded: Long,
         timeoutMs: Long = 20_000L
     ): TdApi.File? {
-        if (fileId <= 0) return null
-        if (!ensureStarted()) return null
+        return ensureFileAvailableForStreamingResult(fileId, offset, minBytesNeeded, timeoutMs).getOrNull()
+    }
 
-        val readyState = awaitReady(timeoutMs = 10_000L)
-        if (readyState !is TelegramAuthState.Ready) return null
+    suspend fun ensureFileAvailableForStreamingResult(
+        fileId: Int,
+        offset: Long,
+        minBytesNeeded: Long,
+        timeoutMs: Long = 20_000L
+    ): Result<TdApi.File> {
+        if (fileId <= 0) return Result.failure(TdApiException(404, "This Telegram file is unavailable."))
+        if (!ensureStarted()) {
+            return Result.failure(TdApiException(401, "Configure Telegram API credentials in Settings > Telegram."))
+        }
 
-        val initial = send(TdApi.GetFile(fileId)).getOrNull()
-        if (initial != null && hasBytesAvailable(initial, offset, minBytesNeeded)) {
-            return initial
+        val readyState = awaitReady(timeoutMs = 12_000L)
+        if (readyState !is TelegramAuthState.Ready) {
+            return Result.failure(
+                TdApiException(
+                    0,
+                    _lastError.value ?: "No network connection or Telegram is not signed in."
+                )
+            )
+        }
+
+        val initialRes = send(TdApi.GetFile(fileId))
+        val initial = initialRes.getOrNull()
+        if (initial == null) {
+            return Result.failure(initialRes.exceptionOrNull() ?: TdApiException(404, "File not available on Telegram."))
+        }
+        if (hasBytesAvailable(initial, offset, minBytesNeeded)) {
+            return Result.success(initial)
         }
 
         val safeOffset = offset.coerceAtLeast(0L)
-        send(TdApi.DownloadFile(fileId, 32, safeOffset, 0L, false))
-
-        return withTimeoutOrNull(timeoutMs) {
-            fileUpdates.first { updated ->
-                updated.id == fileId && hasBytesAvailable(updated, safeOffset, minBytesNeeded)
-            }
-        } ?: send(TdApi.GetFile(fileId)).getOrNull()?.takeIf {
-            hasBytesAvailable(it, safeOffset, 1L)
+        val downloadRes = send(TdApi.DownloadFile(fileId, 32, safeOffset, 0L, false))
+        if (downloadRes.isFailure) {
+            return Result.failure(downloadRes.exceptionOrNull() ?: TdApiException(500, "Failed to start Telegram download."))
         }
+
+        val waited = withTimeoutOrNull(timeoutMs) {
+            fileUpdates.first { updated ->
+                updated.id == fileId && (
+                    hasBytesAvailable(updated, safeOffset, minBytesNeeded) ||
+                        (!updated.local.isDownloadingActive && !updated.local.canBeDownloaded && !updated.local.isDownloadingCompleted)
+                    )
+            }
+        } ?: send(TdApi.GetFile(fileId)).getOrNull()
+
+        if (waited != null && hasBytesAvailable(waited, safeOffset, 1L)) {
+            return Result.success(waited)
+        }
+        if (waited != null && waited.local != null && !waited.local.canBeDownloaded && !waited.local.isDownloadingCompleted) {
+            return Result.failure(TdApiException(404, "This Telegram file is no longer available."))
+        }
+        return Result.failure(TdApiException(0, "Timed out waiting for Telegram file data. Check your network and retry."))
     }
 
     fun hasBytesAvailable(file: TdApi.File, offset: Long, minBytesNeeded: Long): Boolean {
@@ -450,7 +559,13 @@ class TelegramClientManager(
             return "Telegram rate limit (flood wait). Please wait ${floodSec}s and try again."
         }
         if (isNetworkTdError(code, msg)) {
-            return "No network connection to Telegram. Showing cached media."
+            return "No network connection to Telegram. Check your internet and try again."
+        }
+        if (msg.contains("FILE_REFERENCE", ignoreCase = true)) {
+            return "Telegram file reference expired. Tap Retry to refresh."
+        }
+        if (isFileUnavailableTdError(code, msg)) {
+            return "This file is no longer available on Telegram."
         }
         return when {
             msg.contains("PHONE_NUMBER_INVALID", ignoreCase = true) ->

@@ -129,6 +129,7 @@ import androidx.media3.ui.PlayerView
 import com.example.R
 import com.example.data.model.AspectRatioMode
 import com.example.data.model.formatDuration
+import com.example.data.model.formatFileSize
 import com.example.ui.components.AudioWaveformIndicator
 import com.example.ui.components.JumpToTimeDialog
 import com.example.ui.components.LiquidGlassPill
@@ -1155,8 +1156,12 @@ fun VideoPlayerScreen(
                     )
                 }
 
-                // Lightweight unobtrusive spinner while automatic IO retries run (keeps video visible)
-                if (uiState.isRecoveringPlayback && uiState.errorMessage == null && !uiState.isInPipMode) {
+                // Lightweight unobtrusive spinner + Telegram download/buffer progress while streaming/recovering
+                if ((uiState.isRecoveringPlayback || uiState.isBuffering) &&
+                    uiState.errorMessage == null &&
+                    !uiState.isInPipMode
+                ) {
+                    val buf = uiState.telegramBufferState
                     VideoClearGlassSurface(
                         shape = RoundedCornerShape(50),
                         highlighted = false,
@@ -1164,15 +1169,30 @@ fun VideoPlayerScreen(
                             .align(Alignment.Center)
                             .testTag("video_recovery_spinner")
                     ) {
-                        Box(
-                            modifier = Modifier.padding(14.dp),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(28.dp),
+                                modifier = Modifier.size(26.dp),
                                 color = Color.White,
                                 strokeWidth = 2.6.dp
                             )
+                            if (buf != null && !buf.isLocalPlayback) {
+                                val pct = (buf.progress * 100f).toInt().coerceIn(0, 100)
+                                val label = if (buf.totalBytes > 0L) {
+                                    "Buffering $pct% • ${formatFileSize(buf.downloadedBytes)} / ${formatFileSize(buf.totalBytes)}"
+                                } else {
+                                    "Buffering Telegram stream…"
+                                }
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }

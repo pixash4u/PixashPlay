@@ -149,7 +149,8 @@ class MainActivity : ComponentActivity() {
                     localStreamProxyServer = app.localStreamProxyServer,
                     telegramCredentialsStore = app.telegramCredentialsStore,
                     telegramClientManagerProvider = { app.telegramClientManager },
-                    telegramRepositoryProvider = { app.telegramRepository }
+                    telegramRepositoryProvider = { app.telegramRepository },
+                    telegramDownloadManagerProvider = { app.telegramDownloadManager }
                 )
             )
             val audioViewModel: AudioPlayerViewModel = viewModel(
@@ -165,7 +166,9 @@ class MainActivity : ComponentActivity() {
                     mediaRepository = app.mediaRepository,
                     preferencesRepository = app.preferencesRepository,
                     videoQueueManager = app.videoQueueManager,
-                    localStreamProxyServer = app.localStreamProxyServer
+                    localStreamProxyServer = app.localStreamProxyServer,
+                    telegramDataSourceFactoryProvider = { app.telegramDataSourceFactory },
+                    telegramDownloadManagerProvider = { app.telegramDownloadManager }
                 )
             )
 
@@ -773,6 +776,9 @@ private fun PixashRoot(
                         onSaveTelegramCredentials = libraryViewModel::saveTelegramCredentials,
                         onClearTelegramCredentials = libraryViewModel::clearTelegramCredentials,
                         onSelectTelegramSyncInterval = libraryViewModel::setTelegramSyncIntervalMinutes,
+                        onSelectTelegramCacheLimit = libraryViewModel::setTelegramCacheLimitMb,
+                        onClearTelegramCache = libraryViewModel::clearTelegramCache,
+                        onRefreshTelegramCacheUsage = libraryViewModel::refreshTelegramCacheUsage,
                         onLogOutTelegram = libraryViewModel::logOutTelegramFromSettings
                     )
                 }
@@ -852,6 +858,7 @@ private fun PixashRoot(
                         onOpenCustomize = {
                             navController.navigate(CustomizeRoute) { launchSingleTop = true }
                         },
+                        onRetryPlayback = audioViewModel::retryCurrent,
                         positionMsFlow = audioViewModel.positionMs
                     )
                 }
@@ -900,6 +907,9 @@ private fun PixashRoot(
                         onSaveTelegramCredentials = libraryViewModel::saveTelegramCredentials,
                         onClearTelegramCredentials = libraryViewModel::clearTelegramCredentials,
                         onSelectTelegramSyncInterval = libraryViewModel::setTelegramSyncIntervalMinutes,
+                        onSelectTelegramCacheLimit = libraryViewModel::setTelegramCacheLimitMb,
+                        onClearTelegramCache = libraryViewModel::clearTelegramCache,
+                        onRefreshTelegramCacheUsage = libraryViewModel::refreshTelegramCacheUsage,
                         onOpenTelegram = {
                             navController.navigate(TelegramRoute) { launchSingleTop = true }
                         },
@@ -965,7 +975,9 @@ private fun PixashRoot(
                             appContext = app,
                             credentialsStore = app.telegramCredentialsStore,
                             clientManager = app.telegramClientManager,
-                            repository = app.telegramRepository
+                            repository = app.telegramRepository,
+                            downloadManager = app.telegramDownloadManager,
+                            mediaRepository = app.mediaRepository
                         )
                     )
                     val tgState by telegramViewModel.uiState.collectAsStateWithLifecycle()
@@ -974,6 +986,29 @@ private fun PixashRoot(
                         val msg = tgState.statusMessage ?: return@LaunchedEffect
                         snackbarHostState.showSnackbar(msg)
                         telegramViewModel.clearStatus()
+                    }
+                    LaunchedEffect(tgState.pendingShareLink) {
+                        val link = tgState.pendingShareLink ?: return@LaunchedEffect
+                        telegramViewModel.consumePendingShareLink()
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, link)
+                        }
+                        runCatching {
+                            context.startActivity(Intent.createChooser(sendIntent, "Share Telegram link"))
+                        }.onFailure {
+                            libraryViewModel.showError("No app available to share this link.")
+                        }
+                    }
+                    LaunchedEffect(tgState.pendingOpenLink) {
+                        val link = tgState.pendingOpenLink ?: return@LaunchedEffect
+                        telegramViewModel.consumePendingOpenLink()
+                        val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(link))
+                        runCatching {
+                            context.startActivity(viewIntent)
+                        }.onFailure {
+                            libraryViewModel.showError("Unable to open link in Telegram or browser.")
+                        }
                     }
                     LaunchedEffect(tgState.authState is TelegramAuthState.Ready) {
                         libraryViewModel.refreshTelegramSessionBadge()
@@ -1011,7 +1046,72 @@ private fun PixashRoot(
                             audioViewModel.playAudio(queue, index, sourceLabel = "Telegram")
                             navController.navigate(NowPlayingRoute) { launchSingleTop = true }
                         },
-                        onDismissError = telegramViewModel::clearError
+                        onDismissError = telegramViewModel::clearError,
+                        onToggleDownloadsView = telegramViewModel::toggleDownloadsView,
+                        onToggleSelectItem = telegramViewModel::toggleItemSelection,
+                        onSelectAll = telegramViewModel::selectAllVisible,
+                        onClearSelection = telegramViewModel::clearSelection,
+                        onDownloadItem = telegramViewModel::downloadMedia,
+                        onDownloadSelected = telegramViewModel::downloadSelected,
+                        onPauseDownload = telegramViewModel::pauseDownload,
+                        onResumeDownload = telegramViewModel::resumeDownload,
+                        onCancelDownload = telegramViewModel::cancelDownload,
+                        onRemoveDownload = telegramViewModel::removeDownload,
+                        onSaveToDevice = telegramViewModel::saveToDevice,
+                        onPlayNext = { tgItem ->
+                            val model = tgItem.mediaModel
+                            if (model.isVideo) {
+                                libraryViewModel.playVideoNext(model)
+                            } else {
+                                audioViewModel.playNext(model)
+                                libraryViewModel.showStatus("Playing next: ${model.title}")
+                            }
+                        },
+                        onAddToQueue = { tgItem ->
+                            val model = tgItem.mediaModel
+                            if (model.isVideo) {
+                                libraryViewModel.addVideoToQueue(model)
+                            } else {
+                                audioViewModel.addToQueue(model)
+                                libraryViewModel.showStatus("Added to queue: ${model.title}")
+                            }
+                        },
+                        onAddToPlaylist = { tgItem ->
+                            playlistTargetItem = tgItem.mediaModel
+                        },
+                        onToggleFavorite = telegramViewModel::toggleFavorite,
+                        onShareLink = { tgItem ->
+                            telegramViewModel.requestShareLink(tgItem.chatId, tgItem.messageId)
+                        },
+                        onShowDetails = telegramViewModel::showDetails,
+                        onDismissDetails = telegramViewModel::dismissDetails,
+                        onOpenInTelegram = { tgItem ->
+                            telegramViewModel.requestOpenInTelegram(tgItem.chatId, tgItem.messageId)
+                        },
+                        onPlayAll = {
+                            val plan = telegramViewModel.buildPlayQueueFor(item = null, shuffle = false)
+                            if (plan != null) {
+                                if (plan.isVideo) {
+                                    playVideoItem(plan.queue[plan.startIndex], plan.queue)
+                                } else {
+                                    videoViewModel.stopBackgroundPlayIfActive()
+                                    audioViewModel.playAudio(plan.queue, plan.startIndex, sourceLabel = plan.channelTitle)
+                                    navController.navigate(NowPlayingRoute) { launchSingleTop = true }
+                                }
+                            }
+                        },
+                        onShuffleAll = {
+                            val plan = telegramViewModel.buildPlayQueueFor(item = null, shuffle = true)
+                            if (plan != null) {
+                                if (plan.isVideo) {
+                                    playVideoItem(plan.queue[plan.startIndex], plan.queue)
+                                } else {
+                                    videoViewModel.stopBackgroundPlayIfActive()
+                                    audioViewModel.playAudio(plan.queue, plan.startIndex, sourceLabel = plan.channelTitle)
+                                    navController.navigate(NowPlayingRoute) { launchSingleTop = true }
+                                }
+                            }
+                        }
                     )
                 }
             }

@@ -105,7 +105,8 @@ class ExampleRobolectricTest {
         PixashDatabase.MIGRATION_6_7,
         PixashDatabase.MIGRATION_7_8,
         PixashDatabase.MIGRATION_8_9,
-        PixashDatabase.MIGRATION_9_10
+        PixashDatabase.MIGRATION_9_10,
+        PixashDatabase.MIGRATION_10_11
       )
       .allowMainThreadQueries()
       .build()
@@ -227,6 +228,21 @@ class ExampleRobolectricTest {
         assertEquals(1, dao.observeTelegramMediaForChat(-100999L).first().size)
         dao.clearTelegramChannelUnseen(-100999L)
         assertEquals(0, dao.getTelegramChannel(-100999L)?.newFilesCount)
+
+        dao.setTelegramMediaOfflinePinned("-100999_44", true)
+        dao.updateTelegramMediaDownloadProgress(
+          fileId = 700,
+          path = "/tmp/trailer.mkv",
+          downloadedBytes = 12_345_678L,
+          completed = true,
+          accessedAt = 99_999L
+        )
+        val offlineItem = dao.getTelegramMediaByKey("-100999_44")
+        assertNotNull(offlineItem)
+        assertTrue(offlineItem!!.isOfflinePinned)
+        assertTrue(offlineItem.isDownloaded)
+        assertEquals(12_345_678L, offlineItem.downloadedBytes)
+        assertEquals(1, dao.observeTelegramOfflineAndDownloaded().first().size)
       }
     } finally {
       migratedDb.close()
