@@ -138,20 +138,20 @@ class TelegramViewModel(
     )
 
     private val browseControlFlow = combine(
-        selectedChatId,
-        isFoldersView,
-        isSearchActive,
-        searchQuery,
-        sortOption,
-        sortOrder
-    ) { vals ->
+        combine(selectedChatId, isFoldersView, isSearchActive) { chatId, folders, search ->
+            Triple(chatId, folders, search)
+        },
+        combine(searchQuery, sortOption, sortOrder) { query, sortOpt, sortOrd ->
+            Triple(query, sortOpt, sortOrd)
+        }
+    ) { (chatId, folders, search), (query, sortOpt, sortOrd) ->
         BrowseControlState(
-            selectedChatId = vals[0] as Long?,
-            isFoldersView = vals[1] as Boolean,
-            isSearchActive = vals[2] as Boolean,
-            searchQuery = vals[3] as String,
-            sortOption = vals[4] as SortOption,
-            sortOrder = vals[5] as SortOrder
+            selectedChatId = chatId,
+            isFoldersView = folders,
+            isSearchActive = search,
+            searchQuery = query,
+            sortOption = sortOpt,
+            sortOrder = sortOrd
         )
     }
 
@@ -167,26 +167,38 @@ class TelegramViewModel(
     )
 
     private val loadingErrorFlow = combine(
-        isSubmittingAuth,
-        isRefreshing,
-        isLoadingMore,
-        floodWaitSeconds,
-        isOffline,
-        localErrorMessage,
-        clientManager.lastError,
-        statusMessage
-    ) { vals ->
+        combine(isSubmittingAuth, isRefreshing, isLoadingMore, floodWaitSeconds) { sub, ref, more, fw ->
+            LoadingFlagsSlice(sub, ref, more, fw)
+        },
+        combine(isOffline, localErrorMessage, clientManager.lastError, statusMessage) { off, locErr, mgrErr, st ->
+            ErrorStatusSlice(off, locErr, mgrErr, st)
+        }
+    ) { flags, errs ->
         LoadingAndErrorState(
-            isSubmittingAuth = vals[0] as Boolean,
-            isRefreshing = vals[1] as Boolean,
-            isLoadingMore = vals[2] as Boolean,
-            floodWaitSeconds = vals[3] as Int?,
-            isOffline = vals[4] as Boolean,
-            localError = vals[5] as String?,
-            managerError = vals[6] as String?,
-            status = vals[7] as String?
+            isSubmittingAuth = flags.isSubmittingAuth,
+            isRefreshing = flags.isRefreshing,
+            isLoadingMore = flags.isLoadingMore,
+            floodWaitSeconds = flags.floodWaitSeconds,
+            isOffline = errs.isOffline,
+            localError = errs.localError,
+            managerError = errs.managerError,
+            status = errs.status
         )
     }
+
+    private data class LoadingFlagsSlice(
+        val isSubmittingAuth: Boolean,
+        val isRefreshing: Boolean,
+        val isLoadingMore: Boolean,
+        val floodWaitSeconds: Int?
+    )
+
+    private data class ErrorStatusSlice(
+        val isOffline: Boolean,
+        val localError: String?,
+        val managerError: String?,
+        val status: String?
+    )
 
     private data class CacheAndAuthSlice(
         val authState: TelegramAuthState,
