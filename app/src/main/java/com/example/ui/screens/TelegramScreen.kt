@@ -112,6 +112,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -120,6 +121,7 @@ import com.example.R
 import com.example.data.model.MediaItemModel
 import com.example.data.model.SortOption
 import com.example.data.model.SortOrder
+import com.example.data.model.TabScrollPosition
 import com.example.data.telegram.TelegramAuthState
 import com.example.data.telegram.TelegramDownloadStatus
 import com.example.ui.components.LiquidGlassDialog
@@ -133,6 +135,8 @@ import com.example.ui.viewmodel.TelegramChannelDisplayItem
 import com.example.ui.viewmodel.TelegramMediaDetails
 import com.example.ui.viewmodel.TelegramMediaDisplayItem
 import com.example.ui.viewmodel.TelegramUiState
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.File
 
@@ -178,16 +182,27 @@ fun TelegramScreen(
     onOpenInTelegram: (TelegramMediaDisplayItem) -> Unit = {},
     onPlayAll: () -> Unit = {},
     onShuffleAll: () -> Unit = {},
+    embeddedInTab: Boolean = false,
+    bottomContentPadding: Dp = 24.dp,
+    channelsScrollPosition: TabScrollPosition = TabScrollPosition(),
+    mediaScrollPosition: TabScrollPosition = TabScrollPosition(),
+    onSaveChannelsScroll: (Int, Int) -> Unit = { _, _ -> },
+    onSaveMediaScroll: (Int, Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val glass = LocalPixashColors.current
 
-    BackHandler {
+    BackHandler(
+        enabled = !embeddedInTab ||
+            uiState.selectedMessageKeys.isNotEmpty() ||
+            uiState.isDownloadsView ||
+            uiState.selectedChatId != null
+    ) {
         when {
             uiState.selectedMessageKeys.isNotEmpty() -> onClearSelection()
             uiState.isDownloadsView -> onToggleDownloadsView()
             uiState.selectedChatId != null -> onSelectChannel(null)
-            else -> onBack()
+            !embeddedInTab -> onBack()
         }
     }
 
@@ -206,9 +221,16 @@ fun TelegramScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(glass.backgroundTop)
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .then(
+                if (embeddedInTab) {
+                    Modifier
+                } else {
+                    Modifier
+                        .background(glass.backgroundTop)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                }
+            )
     ) {
         // Header bar
         Column(
@@ -216,7 +238,7 @@ fun TelegramScreen(
                 .fillMaxWidth()
                 .widthIn(max = 900.dp)
                 .align(Alignment.CenterHorizontally)
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .padding(horizontal = 16.dp, vertical = if (embeddedInTab) 4.dp else 10.dp)
         ) {
             if (inSelectionMode) {
                 Row(
@@ -284,22 +306,24 @@ fun TelegramScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    LiquidGlassIconButton(
-                        onClick = {
-                            when {
-                                uiState.isDownloadsView -> onToggleDownloadsView()
-                                uiState.selectedChatId != null -> onSelectChannel(null)
-                                else -> onBack()
-                            }
-                        },
-                        size = 48.dp,
-                        modifier = Modifier.testTag("telegram_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = glass.textPrimary
-                        )
+                    if (!embeddedInTab || uiState.isDownloadsView || uiState.selectedChatId != null) {
+                        LiquidGlassIconButton(
+                            onClick = {
+                                when {
+                                    uiState.isDownloadsView -> onToggleDownloadsView()
+                                    uiState.selectedChatId != null -> onSelectChannel(null)
+                                    else -> onBack()
+                                }
+                            },
+                            size = if (embeddedInTab) 42.dp else 48.dp,
+                            modifier = Modifier.testTag("telegram_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
+                                tint = glass.textPrimary
+                            )
+                        }
                     }
 
                     Column(modifier = Modifier.weight(1f)) {
@@ -328,13 +352,15 @@ fun TelegramScreen(
                             }
                             else -> if (hasCachedLibrary) "Cached offline library" else "Connecting…"
                         }
-                        Text(
-                            text = headerTitle,
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = glass.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (!embeddedInTab || uiState.isDownloadsView || uiState.selectedChatId != null) {
+                            Text(
+                                text = headerTitle,
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = glass.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         Text(
                             text = headerSubtitle,
                             style = MaterialTheme.typography.labelMedium,
@@ -348,7 +374,7 @@ fun TelegramScreen(
                         Box {
                             LiquidGlassIconButton(
                                 onClick = onToggleDownloadsView,
-                                size = 48.dp,
+                                size = if (embeddedInTab) 42.dp else 48.dp,
                                 highlighted = uiState.isDownloadsView,
                                 modifier = Modifier.testTag("telegram_downloads_button")
                             ) {
@@ -378,7 +404,7 @@ fun TelegramScreen(
                         }
                     }
 
-                    if (showLibraryBody || uiState.isDownloadsView) {
+                    if (!embeddedInTab && (showLibraryBody || uiState.isDownloadsView)) {
                         LiquidGlassIconButton(
                             onClick = { onToggleSearch(!uiState.isSearchActive) },
                             size = 48.dp,
@@ -525,42 +551,44 @@ fun TelegramScreen(
                 }
             }
 
-            AnimatedVisibility(visible = (showLibraryBody || uiState.isDownloadsView) && uiState.isSearchActive) {
-                OutlinedTextField(
-                    value = uiState.searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    placeholder = {
-                        Text(
-                            text = if (uiState.isDownloadsView) {
-                                "Search downloads…"
-                            } else if (uiState.selectedChatId == null && uiState.isFoldersView) {
-                                "Search channels & folders…"
-                            } else {
-                                "Search videos, audio, captions…"
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    singleLine = true,
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (uiState.searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { onSearchQueryChange("") }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+            if (!embeddedInTab) {
+                AnimatedVisibility(visible = (showLibraryBody || uiState.isDownloadsView) && uiState.isSearchActive) {
+                    OutlinedTextField(
+                        value = uiState.searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        placeholder = {
+                            Text(
+                                text = if (uiState.isDownloadsView) {
+                                    "Search downloads…"
+                                } else if (uiState.selectedChatId == null && uiState.isFoldersView) {
+                                    "Search channels & folders…"
+                                } else {
+                                    "Search videos, audio, captions…"
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (uiState.searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { onSearchQueryChange("") }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                                }
                             }
-                        }
-                    },
-                    shape = RoundedCornerShape(18.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = glass.folderTintIcon,
-                        unfocusedBorderColor = glass.dividerColor
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp)
-                        .testTag("telegram_search_input")
-                )
+                        },
+                        shape = RoundedCornerShape(18.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = glass.folderTintIcon,
+                            unfocusedBorderColor = glass.dividerColor
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                            .testTag("telegram_search_input")
+                    )
+                }
             }
         }
 
@@ -618,6 +646,7 @@ fun TelegramScreen(
                         items = uiState.downloadsItems,
                         selectedKeys = uiState.selectedMessageKeys,
                         inSelectionMode = inSelectionMode,
+                        bottomPadding = bottomContentPadding,
                         onToggleSelect = onToggleSelectItem,
                         onPlayVideo = onPlayVideo,
                         onPlayAudio = onPlayAudio,
@@ -704,6 +733,9 @@ fun TelegramScreen(
                     TelegramChannelsList(
                         channels = uiState.channels,
                         isRefreshing = uiState.isRefreshing,
+                        bottomPadding = bottomContentPadding,
+                        savedScrollPosition = channelsScrollPosition,
+                        onSaveScrollPosition = onSaveChannelsScroll,
                         onSelectChannel = { onSelectChannel(it.chatId) },
                         onTogglePin = { onTogglePinChannel(it.chatId) },
                         onRefresh = onRefresh
@@ -720,6 +752,9 @@ fun TelegramScreen(
                         isRefreshing = uiState.isRefreshing,
                         isLoadingMore = uiState.isLoadingMore,
                         hasMore = uiState.hasMore,
+                        bottomPadding = bottomContentPadding,
+                        savedScrollPosition = mediaScrollPosition,
+                        onSaveScrollPosition = onSaveMediaScroll,
                         onLoadMore = onLoadMore,
                         onRefresh = onRefresh,
                         onPlayAll = onPlayAll,
@@ -1114,22 +1149,38 @@ private fun TelegramLoginContent(
     }
 }
 
+@OptIn(FlowPreview::class)
 @Composable
 private fun TelegramChannelsList(
     channels: List<TelegramChannelDisplayItem>,
     isRefreshing: Boolean,
+    bottomPadding: Dp,
+    savedScrollPosition: TabScrollPosition,
+    onSaveScrollPosition: (Int, Int) -> Unit,
     onSelectChannel: (TelegramChannelDisplayItem) -> Unit,
     onTogglePin: (TelegramChannelDisplayItem) -> Unit,
     onRefresh: () -> Unit
 ) {
     val glass = LocalPixashColors.current
-    val listState = rememberLazyListState()
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = savedScrollPosition.index,
+        initialFirstVisibleItemScrollOffset = savedScrollPosition.offset
+    )
+
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .distinctUntilChanged()
+            .debounce(300L)
+            .collect { (idx, off) ->
+                onSaveScrollPosition(idx, off)
+            }
+    }
 
     if (channels.isEmpty() && !isRefreshing) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(24.dp),
+                .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = bottomPadding),
             contentAlignment = Alignment.Center
         ) {
             LiquidGlassSurface(shape = RoundedCornerShape(24.dp)) {
@@ -1176,7 +1227,7 @@ private fun TelegramChannelsList(
 
     LazyColumn(
         state = listState,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize()
     ) {
@@ -1358,6 +1409,7 @@ private fun TelegramChannelFolderCard(
     }
 }
 
+@OptIn(FlowPreview::class)
 @Composable
 private fun TelegramMediaList(
     items: List<TelegramMediaDisplayItem>,
@@ -1368,6 +1420,9 @@ private fun TelegramMediaList(
     isRefreshing: Boolean,
     isLoadingMore: Boolean,
     hasMore: Boolean,
+    bottomPadding: Dp,
+    savedScrollPosition: TabScrollPosition,
+    onSaveScrollPosition: (Int, Int) -> Unit,
     onLoadMore: () -> Unit,
     onRefresh: () -> Unit,
     onPlayAll: () -> Unit,
@@ -1390,10 +1445,22 @@ private fun TelegramMediaList(
     onOpenInTelegram: (TelegramMediaDisplayItem) -> Unit
 ) {
     val glass = LocalPixashColors.current
-    val listState = rememberLazyListState()
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = savedScrollPosition.index,
+        initialFirstVisibleItemScrollOffset = savedScrollPosition.offset
+    )
 
     val videoQueue = remember(playableQueue) { playableQueue.filter { it.isVideo } }
     val audioQueue = remember(playableQueue) { playableQueue.filter { !it.isVideo } }
+
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .distinctUntilChanged()
+            .debounce(300L)
+            .collect { (idx, off) ->
+                onSaveScrollPosition(idx, off)
+            }
+    }
 
     LaunchedEffect(listState, items.size, hasMore, isChannelSelected) {
         if (!isChannelSelected || !hasMore) return@LaunchedEffect
@@ -1415,7 +1482,7 @@ private fun TelegramMediaList(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(24.dp),
+                .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = bottomPadding),
             contentAlignment = Alignment.Center
         ) {
             LiquidGlassSurface(shape = RoundedCornerShape(24.dp)) {
@@ -1462,7 +1529,7 @@ private fun TelegramMediaList(
 
     LazyColumn(
         state = listState,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize()
     ) {
@@ -1629,6 +1696,7 @@ private fun TelegramDownloadsList(
     items: List<TelegramMediaDisplayItem>,
     selectedKeys: Set<String>,
     inSelectionMode: Boolean,
+    bottomPadding: Dp,
     onToggleSelect: (String) -> Unit,
     onPlayVideo: (MediaItemModel, List<MediaItemModel>) -> Unit,
     onPlayAudio: (List<MediaItemModel>, Int) -> Unit,
@@ -1654,7 +1722,7 @@ private fun TelegramDownloadsList(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(24.dp),
+                .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = bottomPadding),
             contentAlignment = Alignment.Center
         ) {
             LiquidGlassSurface(shape = RoundedCornerShape(24.dp)) {
@@ -1690,7 +1758,7 @@ private fun TelegramDownloadsList(
 
     LazyColumn(
         state = listState,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize()
     ) {

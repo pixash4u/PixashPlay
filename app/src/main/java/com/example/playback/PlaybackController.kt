@@ -1,11 +1,18 @@
 package com.example.playback
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.util.LruCache
 import androidx.compose.runtime.Immutable
+import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -13,6 +20,8 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.example.util.CrashLogManager
+import java.io.ByteArrayOutputStream
 import com.example.data.local.SavedAudioSessionEntity
 import com.example.data.model.MediaItemModel
 import com.example.data.network.LocalStreamProxyServer
@@ -109,6 +118,29 @@ class PlaybackController(
     private var cachedQueueRef: List<MediaItemModel>? = null
     private var cachedQueueJson: String = "[]"
     private var bufferObserverJob: Job? = null
+    private var artworkLoadJob: Job? = null
+    private val artworkBytesCache = LruCache<String, ByteArray>(8)
+
+    @Volatile
+    private var playbackNotificationCheckHandler: (() -> Unit)? = null
+
+    fun setPlaybackNotificationCheckHandler(handler: (() -> Unit)?) {
+        playbackNotificationCheckHandler = handler
+    }
+
+    private fun notifyPlaybackStarting(trigger: String) {
+        val permGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        CrashLogManager.logEvent(
+            context,
+            "MediaNotification",
+            "Playback starting ($trigger), POST_NOTIFICATIONS granted=$permGranted"
+        )
+        playbackNotificationCheckHandler?.invoke()
+    }
 
     private val _state = MutableStateFlow(AudioPlaybackState())
     val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
@@ -229,6 +261,7 @@ class PlaybackController(
                         controller.setPlaybackSpeed(restoredSpeed)
                         controller.setMediaItems(mediaItems, resolved.startIndex, resolved.startPositionMs)
                         controller.prepare()
+                        loadAndAttachArtworkAsync(restoredTrack)
                         // Stay strictly paused on launch restore
                     }
                 }
@@ -269,6 +302,7 @@ class PlaybackController(
                 syncStateFromPlayer(controller)
                 val current = _state.value.currentItem
                 if (current != null) {
+                    loadAndAttachArtworkAsync(current)
                     ioScope.launch {
                         mediaRepository.savePlaybackProgress(current, 0L)
                     }
@@ -351,9 +385,11 @@ class PlaybackController(
             }
 
             val execute: (MediaController) -> Unit = { controller ->
+                notifyPlaybackStarting("playAudioQueue:${target.title}")
                 controller.setMediaItems(mediaItems, safeIndex, 0L)
                 controller.prepare()
                 controller.play()
+                loadAndAttachArtworkAsync(target)
                 _positionMs.value = 0L
                 _state.update {
                     it.copy(
@@ -520,10 +556,12 @@ class PlaybackController(
         if (controller.isPlaying) {
             controller.pause()
         } else {
+            notifyPlaybackStarting("togglePlayPause")
             if (controller.playbackState == Player.STATE_ENDED) {
                 controller.seekTo(0L)
             }
             controller.play()
+            _state.value.currentItem?.let { loadAndAttachArtworkAsync(it) }
         }
     }
 
@@ -547,6 +585,7 @@ class PlaybackController(
     fun skipToIndex(index: Int) {
         val controller = mediaController ?: return
         if (index in 0 until controller.mediaItemCount) {
+            notifyPlaybackStarting("skipToIndex:$index")
             controller.seekToDefaultPosition(index)
             controller.play()
         }
@@ -686,6 +725,7 @@ class PlaybackController(
         val pos = _positionMs.value.coerceAtLeast(0L)
         _state.update { it.copy(errorMessage = null, isBuffering = true) }
         if (controller.mediaItemCount > 0) {
+            notifyPlaybackStarting("retryCurrentTrack")
             if (pos > 0L) controller.seekTo(pos)
             controller.prepare()
             controller.play()
@@ -913,6 +953,70 @@ class PlaybackController(
         persistenceTickerJob = null
     }
 
+    private fun loadAndAttachArtworkAsync(item: MediaItemModel) {
+        val artUri = item.albumArtUri?.takeIf { it.isNotBlank() } ?: return
+        artworkLoadJob?.cancel()
+        artworkLoadJob = scope.launch {
+            val cached = artworkBytesCache.get(artUri)
+            val bytes = cached ?: withContext(Dispatchers.IO) {
+                decodeScaledArtworkBytes(artUri)?.also { loaded ->
+                    artworkBytesCache.put(artUri, loaded)
+                }
+            }
+            if (bytes == null || bytes.isEmpty()) return@launch
+            val controller = mediaController ?: return@launch
+            val idx = controller.currentMediaItemIndex
+            val curItem = controller.currentMediaItem ?: return@launch
+            if (curItem.mediaId != item.uri) return@launch
+            if (curItem.mediaMetadata.artworkData != null) return@launch
+            val updatedMeta = curItem.mediaMetadata.buildUpon()
+                .setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                .build()
+            val updatedMedia = curItem.buildUpon()
+                .setMediaMetadata(updatedMeta)
+                .build()
+            if (idx in 0 until controller.mediaItemCount) {
+                runCatching { controller.replaceMediaItem(idx, updatedMedia) }
+            }
+        }
+    }
+
+    private fun decodeScaledArtworkBytes(artUri: String): ByteArray? {
+        return runCatching {
+            val uri = Uri.parse(artUri)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            if (uri.scheme == "file" || uri.scheme.isNullOrBlank()) {
+                val path = uri.path ?: artUri
+                BitmapFactory.decodeFile(path, bounds)
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, bounds)
+                }
+            }
+            val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+            var sample = 1
+            while (maxSide / (sample * 2) >= 256) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val bmp = if (uri.scheme == "file" || uri.scheme.isNullOrBlank()) {
+                val path = uri.path ?: artUri
+                BitmapFactory.decodeFile(path, decodeOpts)
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, decodeOpts)
+                }
+            } ?: return null
+            val out = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            bmp.recycle()
+            out.toByteArray()
+        }.getOrNull()
+    }
+
     private fun MediaItemModel.toPlayableMedia3AudioItem(): MediaItem {
         val tg = parseTelegramUri(uri)
         val resolvedUri = when {
@@ -924,18 +1028,23 @@ class PlaybackController(
         val extras = Bundle().apply {
             putString("format", formatLabel)
         }
-        val metadata = MediaMetadata.Builder()
+        val cachedBytes = albumArtUri?.let { artworkBytesCache.get(it) }
+        val metaBuilder = MediaMetadata.Builder()
             .setTitle(title)
+            .setDisplayTitle(title)
             .setArtist(artist)
             .setAlbumTitle(album)
+            .setSubtitle(album.ifBlank { artist })
             .setArtworkUri(albumArtUri?.let { Uri.parse(it) })
             .setExtras(extras)
-            .build()
+        if (cachedBytes != null && cachedBytes.isNotEmpty()) {
+            metaBuilder.setArtworkData(cachedBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        }
 
         return MediaItem.Builder()
             .setMediaId(uri)
             .setUri(resolvedUri)
-            .setMediaMetadata(metadata)
+            .setMediaMetadata(metaBuilder.build())
             .build()
     }
 
@@ -950,8 +1059,10 @@ fun MediaItemModel.toMedia3AudioItem(): MediaItem {
     }
     val metadata = MediaMetadata.Builder()
         .setTitle(title)
+        .setDisplayTitle(title)
         .setArtist(artist)
         .setAlbumTitle(album)
+        .setSubtitle(album.ifBlank { artist })
         .setArtworkUri(albumArtUri?.let { Uri.parse(it) })
         .setExtras(extras)
         .build()

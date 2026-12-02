@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.ZoomOutMap
 import com.example.BuildConfig
+import com.example.util.SigningInfoHelper
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -1056,25 +1057,60 @@ fun SettingsContent(
             )
         }
 
-        // Diagnostics & Crash Log
-        item(key = "diagnostics_section", contentType = "settings_card") {
+        // About & Diagnostics
+        item(key = "about_section", contentType = "settings_card") {
+            val signingSha256Prefix16 = remember(context) {
+                SigningInfoHelper.getSigningSha256Prefix16(context)
+            }
             LiquidGlassSurface(shape = RoundedCornerShape(24.dp)) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     SettingsSectionTitle(
+                        icon = Icons.Rounded.Info,
+                        title = "About",
+                        tint = glass.folderTintIcon
+                    )
+                    SettingsMetricRow(
+                        label = "Version",
+                        value = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+                    )
+                    HorizontalDivider(color = glass.dividerColor)
+                    SettingsMetricRow(
+                        label = "Build date",
+                        value = BuildConfig.BUILD_DATE_TIME
+                    )
+                    HorizontalDivider(color = glass.dividerColor)
+                    SettingsMetricRow(
+                        label = "Build type",
+                        value = BuildConfig.BUILD_TYPE.replaceFirstChar { it.uppercase() }
+                    )
+                    HorizontalDivider(color = glass.dividerColor)
+                    SettingsMetricRow(
+                        label = "Application ID",
+                        value = BuildConfig.APPLICATION_ID
+                    )
+                    HorizontalDivider(color = glass.dividerColor)
+                    SettingsMetricRow(
+                        label = "Signing key (SHA-256)",
+                        value = signingSha256Prefix16
+                    )
+
+                    HorizontalDivider(color = glass.dividerColor)
+                    Spacer(Modifier.height(2.dp))
+                    SettingsSectionTitle(
                         icon = Icons.Rounded.BugReport,
-                        title = "Diagnostics & Crash Log",
+                        title = "Diagnostics",
                         tint = glass.folderTintIcon
                     )
                     Text(
                         text = if (lastCrashReport != null) {
                             "A previous crash report is saved on device. Share the diagnostic log for troubleshooting."
                         } else {
-                            "No crashes recorded. Export diagnostic events anytime to investigate playback or thermal issues."
+                            "No crashes recorded. Export diagnostic events anytime to investigate playback, notification, or startup performance."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = glass.textSecondary
@@ -1088,7 +1124,6 @@ fun SettingsContent(
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        SettingsMetricRow("Build type", BuildConfig.BUILD_TYPE.uppercase())
                         SettingsMetricRow(
                             "Startup time",
                             if (uiState.startupTimeMs > 0L) "${uiState.startupTimeMs} ms" else "Measuring..."
@@ -1154,43 +1189,6 @@ fun SettingsContent(
                             }
                         }
                     }
-                }
-            }
-        }
-
-        // About
-        item(key = "about_section", contentType = "settings_card") {
-            LiquidGlassSurface(shape = RoundedCornerShape(24.dp)) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    SettingsSectionTitle(
-                        icon = Icons.Rounded.Info,
-                        title = "About",
-                        tint = glass.folderTintIcon
-                    )
-                    SettingsMetricRow(
-                        label = "Version",
-                        value = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
-                    )
-                    HorizontalDivider(color = glass.dividerColor)
-                    SettingsMetricRow(
-                        label = "Build date",
-                        value = BuildConfig.BUILD_DATE_TIME
-                    )
-                    HorizontalDivider(color = glass.dividerColor)
-                    SettingsMetricRow(
-                        label = "Build type",
-                        value = BuildConfig.BUILD_TYPE.replaceFirstChar { it.uppercase() }
-                    )
-                    HorizontalDivider(color = glass.dividerColor)
-                    SettingsMetricRow(
-                        label = "Application ID",
-                        value = BuildConfig.APPLICATION_ID
-                    )
                 }
             }
         }

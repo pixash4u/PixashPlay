@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Pixash" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/pixash_splash_bg_night</item>
+    </style>
+
+    <style name="Theme.Pixash.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/pixash_splash_bg_night</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="windowSplashScreenAnimationDuration">0</item>
+        <item name="postSplashScreenTheme">@style/Theme.Pixash</item>
+    </style>
+</resources>

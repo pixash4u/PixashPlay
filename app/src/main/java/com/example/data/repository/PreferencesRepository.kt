@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AccentColorMode
 import com.example.data.model.DamagedVideoAction
+import com.example.data.model.MediaTab
 import com.example.data.model.PixashAccentPresets
 import com.example.data.model.PlayButtonStyle
 import com.example.data.model.PlayerBackgroundStyle
@@ -23,6 +24,7 @@ import com.example.data.model.SubtitleBackgroundOption
 import com.example.data.model.SubtitleColorOption
 import com.example.data.model.SubtitleSizeOption
 import com.example.data.model.SubtitleStyleConfig
+import com.example.data.model.TabScrollPosition
 import com.example.data.model.ThemeMode
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VolumeBoostOption
@@ -63,7 +65,9 @@ data class UserPreferences(
     val damagedVideoAction: DamagedVideoAction = DamagedVideoAction.SKIP_AUTO,
     val recentNetworkStreams: List<String> = emptyList(),
     val telegramSyncIntervalMinutes: Int = 0,
-    val telegramCacheLimitMb: Int = 1024
+    val telegramCacheLimitMb: Int = 1024,
+    val lastSelectedTab: MediaTab = MediaTab.SONGS,
+    val scrollPositions: Map<String, TabScrollPosition> = emptyMap()
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -115,6 +119,8 @@ class PreferencesRepository(private val context: Context) {
         val RECENT_NETWORK_STREAMS = stringPreferencesKey("recent_network_streams")
         val TELEGRAM_SYNC_INTERVAL_MINUTES = intPreferencesKey("telegram_sync_interval_minutes")
         val TELEGRAM_CACHE_LIMIT_MB = intPreferencesKey("telegram_cache_limit_mb")
+        val LAST_SELECTED_TAB = stringPreferencesKey("last_selected_tab")
+        val TAB_SCROLL_POSITIONS = stringPreferencesKey("tab_scroll_positions")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.pixashDataStore.data.map { prefs ->
@@ -206,7 +212,9 @@ class PreferencesRepository(private val context: Context) {
             },
             telegramCacheLimitMb = (prefs[Keys.TELEGRAM_CACHE_LIMIT_MB] ?: 1024).let {
                 if (it in setOf(500, 1024, 2048, 5120)) it else 1024
-            }
+            },
+            lastSelectedTab = parseMediaTab(prefs[Keys.LAST_SELECTED_TAB]),
+            scrollPositions = decodeScrollPositions(prefs[Keys.TAB_SCROLL_POSITIONS])
         )
     }
 
@@ -392,5 +400,46 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setTelegramCacheLimitMb(limitMb: Int) {
         val valid = if (limitMb in setOf(500, 1024, 2048, 5120)) limitMb else 1024
         context.pixashDataStore.edit { it[Keys.TELEGRAM_CACHE_LIMIT_MB] = valid }
+    }
+
+    suspend fun setLastSelectedTab(tab: MediaTab) {
+        context.pixashDataStore.edit { it[Keys.LAST_SELECTED_TAB] = tab.name }
+    }
+
+    suspend fun setTabScrollPosition(tabKey: String, index: Int, offset: Int) {
+        val cleanKey = tabKey.trim()
+        if (cleanKey.isBlank()) return
+        context.pixashDataStore.edit { prefs ->
+            val current = decodeScrollPositions(prefs[Keys.TAB_SCROLL_POSITIONS]).toMutableMap()
+            current[cleanKey] = TabScrollPosition(index.coerceAtLeast(0), offset.coerceAtLeast(0))
+            prefs[Keys.TAB_SCROLL_POSITIONS] = encodeScrollPositions(current)
+        }
+    }
+}
+
+fun parseMediaTab(raw: String?): MediaTab {
+    if (raw.isNullOrBlank()) return MediaTab.SONGS
+    if (raw == "SEARCH") return MediaTab.SONGS
+    return runCatching { MediaTab.valueOf(raw) }.getOrDefault(MediaTab.SONGS)
+}
+
+fun decodeScrollPositions(raw: String?): Map<String, TabScrollPosition> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    val result = linkedMapOf<String, TabScrollPosition>()
+    raw.split("|").forEach { entry ->
+        val parts = entry.split(":")
+        if (parts.size == 3 && parts[0].isNotBlank()) {
+            val idx = parts[1].toIntOrNull()?.coerceAtLeast(0) ?: 0
+            val off = parts[2].toIntOrNull()?.coerceAtLeast(0) ?: 0
+            result[parts[0]] = TabScrollPosition(idx, off)
+        }
+    }
+    return result
+}
+
+fun encodeScrollPositions(map: Map<String, TabScrollPosition>): String {
+    if (map.isEmpty()) return ""
+    return map.entries.joinToString("|") { (key, pos) ->
+        "${key.replace(":", "").replace("|", "")}:${pos.index.coerceAtLeast(0)}:${pos.offset.coerceAtLeast(0)}"
     }
 }

@@ -483,7 +483,7 @@ class PixashUnitTests {
         assertFalse(resolveFolderViewForTab(MediaTab.SONGS, folderViewSongs = false, folderViewVideos = true))
         assertTrue(resolveFolderViewForTab(MediaTab.VIDEOS, folderViewSongs = false, folderViewVideos = true))
         assertFalse(resolveFolderViewForTab(MediaTab.PLAYLISTS, folderViewSongs = true, folderViewVideos = true))
-        assertFalse(resolveFolderViewForTab(MediaTab.SEARCH, folderViewSongs = true, folderViewVideos = true))
+        assertFalse(resolveFolderViewForTab(MediaTab.TELEGRAM, folderViewSongs = true, folderViewVideos = true))
         assertFalse(resolveFolderViewForTab(MediaTab.SETTINGS, folderViewSongs = true, folderViewVideos = true))
 
         assertTrue(resolveFolderViewForTab(MediaTab.SONGS, folderViewSongs = true, folderViewVideos = false))
@@ -1437,5 +1437,87 @@ class PixashUnitTests {
         )
         val wrapped = RuntimeException(IOException(streamEx))
         assertEquals(streamEx, com.example.data.telegram.extractTelegramStreamException(wrapped))
+    }
+
+    @Test
+    fun mediaTabFiveTabsAndStartupEmptyGate_workAsExpected() {
+        assertEquals(
+            listOf(
+                MediaTab.SONGS,
+                MediaTab.VIDEOS,
+                MediaTab.PLAYLISTS,
+                MediaTab.TELEGRAM,
+                MediaTab.SETTINGS
+            ),
+            MediaTab.entries
+        )
+        assertEquals(MediaTab.SONGS, com.example.data.repository.parseMediaTab("SEARCH"))
+        assertEquals(MediaTab.TELEGRAM, com.example.data.repository.parseMediaTab("TELEGRAM"))
+        assertEquals(MediaTab.VIDEOS, com.example.data.repository.parseMediaTab("VIDEOS"))
+
+        assertFalse(
+            com.example.ui.viewmodel.shouldShowEmptyLibraryState(
+                isEmpty = true,
+                isPermissionDenied = false,
+                isScanning = true,
+                hasLoadedCache = false,
+                hasCompletedInitialScan = false
+            )
+        )
+        assertFalse(
+            com.example.ui.viewmodel.shouldShowEmptyLibraryState(
+                isEmpty = true,
+                isPermissionDenied = false,
+                isScanning = false,
+                hasLoadedCache = true,
+                hasCompletedInitialScan = false
+            )
+        )
+        assertTrue(
+            com.example.ui.viewmodel.shouldShowEmptyLibraryState(
+                isEmpty = true,
+                isPermissionDenied = false,
+                isScanning = false,
+                hasLoadedCache = true,
+                hasCompletedInitialScan = true
+            )
+        )
+        assertFalse(
+            com.example.ui.viewmodel.shouldShowEmptyLibraryState(
+                isEmpty = false,
+                isPermissionDenied = false,
+                isScanning = false,
+                hasLoadedCache = true,
+                hasCompletedInitialScan = true
+            )
+        )
+    }
+
+    @Test
+    fun scrollPositionsTaskRemovalAndSigningFingerprint_workCorrectly() {
+        val initial = mapOf(
+            com.example.data.model.ScrollTabKeys.SONGS to com.example.data.model.TabScrollPosition(12, 48),
+            com.example.data.model.ScrollTabKeys.TELEGRAM_CHANNELS to com.example.data.model.TabScrollPosition(3, 15)
+        )
+        val encoded = com.example.data.repository.encodeScrollPositions(initial)
+        val decoded = com.example.data.repository.decodeScrollPositions(encoded)
+        assertEquals(initial, decoded)
+
+        assertEquals(
+            com.example.playback.TaskRemovedAction.KEEP_PLAYING,
+            com.example.playback.resolveTaskRemovedDecision(hasPlayer = true, mediaItemCount = 2, playWhenReady = true)
+        )
+        assertEquals(
+            com.example.playback.TaskRemovedAction.KEEP_PAUSED_WITH_GRACE,
+            com.example.playback.resolveTaskRemovedDecision(hasPlayer = true, mediaItemCount = 2, playWhenReady = false)
+        )
+        assertEquals(
+            com.example.playback.TaskRemovedAction.STOP_IMMEDIATELY,
+            com.example.playback.resolveTaskRemovedDecision(hasPlayer = true, mediaItemCount = 0, playWhenReady = false)
+        )
+
+        val digest16 = com.example.util.SigningInfoHelper.formatSha256FingerprintPrefix16("pixash".toByteArray())
+        assertEquals(16, digest16.length)
+        assertTrue(digest16.all { it in '0'..'9' || it in 'A'..'F' })
     }
 }

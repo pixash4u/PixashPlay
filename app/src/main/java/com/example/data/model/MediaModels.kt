@@ -8,8 +8,25 @@ enum class MediaTab {
     SONGS,
     VIDEOS,
     PLAYLISTS,
-    SEARCH,
+    TELEGRAM,
     SETTINGS
+}
+
+@Immutable
+data class TabScrollPosition(
+    val index: Int = 0,
+    val offset: Int = 0
+)
+
+object ScrollTabKeys {
+    const val SONGS = "songs"
+    const val SONG_FOLDERS = "song_folders"
+    const val VIDEOS = "videos"
+    const val VIDEO_FOLDERS = "video_folders"
+    const val PLAYLISTS = "playlists"
+    const val FAVORITES = "favorites"
+    const val TELEGRAM_CHANNELS = "telegram_channels"
+    const val TELEGRAM_MEDIA = "telegram_media"
 }
 
 enum class SortOption {

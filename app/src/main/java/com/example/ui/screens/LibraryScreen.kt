@@ -49,7 +49,7 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.QueueMusic
-import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -85,10 +85,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -110,7 +112,9 @@ import com.example.data.model.DamagedVideoAction
 import com.example.data.model.FolderGroup
 import com.example.data.model.MediaItemModel
 import com.example.data.model.MediaTab
+import com.example.data.model.ScrollTabKeys
 import com.example.data.model.SubtitleSizeOption
+import com.example.data.model.TabScrollPosition
 import com.example.data.model.ThemeMode
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoFilterOption
@@ -133,7 +137,11 @@ import com.example.ui.theme.LocalPixashColors
 import com.example.ui.theme.PixashMagenta
 import com.example.ui.viewmodel.LibraryUiState
 import com.example.ui.viewmodel.PermissionState
+import com.example.ui.viewmodel.shouldShowEmptyLibraryState
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 fun LibraryScreen(
@@ -202,6 +210,13 @@ fun LibraryScreen(
     onClearTelegramCache: () -> Unit = {},
     onRefreshTelegramCacheUsage: () -> Unit = {},
     onLogOutTelegram: () -> Unit = {},
+    onSaveScrollPosition: (String, Int, Int) -> Unit = { _, _, _ -> },
+    isTelegramSearchActive: Boolean = false,
+    telegramSearchQuery: String = "",
+    onToggleTelegramSearch: (Boolean) -> Unit = {},
+    onTelegramSearchQueryChange: (String) -> Unit = {},
+    onRefreshTelegram: () -> Unit = {},
+    telegramContent: @Composable (Dp) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val glass = LocalPixashColors.current
@@ -212,13 +227,86 @@ fun LibraryScreen(
     var videosFavoritesOnly by remember { mutableStateOf(false) }
     var showFavoritesInPlaylists by remember { mutableStateOf(false) }
 
-    val songsListState = rememberLazyListState()
-    val songFoldersListState = rememberLazyListState()
-    val videoGridState = rememberLazyGridState()
-    val videoFoldersListState = rememberLazyListState()
-    val favListState = rememberLazyListState()
-    val playlistsListState = rememberLazyListState()
-    val searchListState = rememberLazyListState()
+    val initialSongsScroll = uiState.scrollPositions[ScrollTabKeys.SONGS] ?: TabScrollPosition()
+    val initialSongFoldersScroll = uiState.scrollPositions[ScrollTabKeys.SONG_FOLDERS] ?: TabScrollPosition()
+    val initialVideosScroll = uiState.scrollPositions[ScrollTabKeys.VIDEOS] ?: TabScrollPosition()
+    val initialVideoFoldersScroll = uiState.scrollPositions[ScrollTabKeys.VIDEO_FOLDERS] ?: TabScrollPosition()
+    val initialFavScroll = uiState.scrollPositions[ScrollTabKeys.FAVORITES] ?: TabScrollPosition()
+    val initialPlaylistsScroll = uiState.scrollPositions[ScrollTabKeys.PLAYLISTS] ?: TabScrollPosition()
+
+    val songsListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialSongsScroll.index,
+        initialFirstVisibleItemScrollOffset = initialSongsScroll.offset
+    )
+    val songFoldersListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialSongFoldersScroll.index,
+        initialFirstVisibleItemScrollOffset = initialSongFoldersScroll.offset
+    )
+    val videoGridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = initialVideosScroll.index,
+        initialFirstVisibleItemScrollOffset = initialVideosScroll.offset
+    )
+    val videoFoldersListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialVideoFoldersScroll.index,
+        initialFirstVisibleItemScrollOffset = initialVideoFoldersScroll.offset
+    )
+    val favListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialFavScroll.index,
+        initialFirstVisibleItemScrollOffset = initialFavScroll.offset
+    )
+    val playlistsListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialPlaylistsScroll.index,
+        initialFirstVisibleItemScrollOffset = initialPlaylistsScroll.offset
+    )
+
+    @OptIn(FlowPreview::class)
+    LaunchedEffect(songsListState, uiState.hasLoadedCache) {
+        if (!uiState.hasLoadedCache) return@LaunchedEffect
+        snapshotFlow { songsListState.firstVisibleItemIndex to songsListState.firstVisibleItemScrollOffset }
+            .distinctUntilChanged()
+            .debounce(300L)
+            .collect { (idx, off) -> onSaveScrollPosition(ScrollTabKeys.SONGS, idx, off) }
+    }
+    @OptIn(FlowPreview::class)
+    LaunchedEffect(songFoldersListState, uiState.hasLoadedCache) {
+        if (!uiState.hasLoadedCache) return@LaunchedEffect
+        snapshotFlow { songFoldersListState.firstVisibleItemIndex to songFoldersListState.firstVisibleItemScrollOffset }
+            .distinctUntilChanged()
+            .debounce(300L)
+            .collect { (idx, off) -> onSaveScrollPosition(ScrollTabKeys.SONG_FOLDERS, idx, off) }
+    }
+    @OptIn(FlowPreview::class)
+    LaunchedEffect(videoGridState, uiState.hasLoadedCache) {
+        if (!uiState.hasLoadedCache) return@LaunchedEffect
+        snapshotFlow { videoGridState.firstVisibleItemIndex to videoGridState.firstVisibleItemScrollOffset }
+            .distinctUntilChanged()
+            .debounce(300L)
+            .collect { (idx, off) -> onSaveScrollPosition(ScrollTabKeys.VIDEOS, idx, off) }
+    }
+    @OptIn(FlowPreview::class)
+    LaunchedEffect(videoFoldersListState, uiState.hasLoadedCache) {
+        if (!uiState.hasLoadedCache) return@LaunchedEffect
+        snapshotFlow { videoFoldersListState.firstVisibleItemIndex to videoFoldersListState.firstVisibleItemScrollOffset }
+            .distinctUntilChanged()
+            .debounce(300L)
+            .collect { (idx, off) -> onSaveScrollPosition(ScrollTabKeys.VIDEO_FOLDERS, idx, off) }
+    }
+    @OptIn(FlowPreview::class)
+    LaunchedEffect(playlistsListState, uiState.hasLoadedCache) {
+        if (!uiState.hasLoadedCache) return@LaunchedEffect
+        snapshotFlow { playlistsListState.firstVisibleItemIndex to playlistsListState.firstVisibleItemScrollOffset }
+            .distinctUntilChanged()
+            .debounce(300L)
+            .collect { (idx, off) -> onSaveScrollPosition(ScrollTabKeys.PLAYLISTS, idx, off) }
+    }
+    @OptIn(FlowPreview::class)
+    LaunchedEffect(favListState, uiState.hasLoadedCache) {
+        if (!uiState.hasLoadedCache) return@LaunchedEffect
+        snapshotFlow { favListState.firstVisibleItemIndex to favListState.firstVisibleItemScrollOffset }
+            .distinctUntilChanged()
+            .debounce(300L)
+            .collect { (idx, off) -> onSaveScrollPosition(ScrollTabKeys.FAVORITES, idx, off) }
+    }
 
     val displayedSongs = remember(uiState.songs, songsFavoritesOnly, uiState.favoriteUris) {
         if (songsFavoritesOnly) uiState.songs.filter { it.uri in uiState.favoriteUris }
@@ -228,12 +316,32 @@ fun LibraryScreen(
         if (videosFavoritesOnly) uiState.videos.filter { it.uri in uiState.favoriteUris }
         else uiState.videos
     }
+    val displayedPlaylists = remember(uiState.playlists, uiState.searchQuery, uiState.currentTab) {
+        val q = uiState.searchQuery.trim()
+        if (uiState.currentTab == MediaTab.PLAYLISTS && q.isNotEmpty()) {
+            uiState.playlists.filter { it.name.contains(q, ignoreCase = true) }
+        } else {
+            uiState.playlists
+        }
+    }
+    val displayedFavorites = remember(uiState.favorites, uiState.searchQuery, uiState.currentTab) {
+        val q = uiState.searchQuery.trim()
+        if (uiState.currentTab == MediaTab.PLAYLISTS && q.isNotEmpty()) {
+            uiState.favorites.filter {
+                it.title.contains(q, ignoreCase = true) ||
+                    it.artist.contains(q, ignoreCase = true) ||
+                    it.album.contains(q, ignoreCase = true)
+            }
+        } else {
+            uiState.favorites
+        }
+    }
 
     val currentSelectableItems: List<MediaItemModel> = when (uiState.currentTab) {
         MediaTab.SONGS -> if (uiState.folderViewEnabled && uiState.selectedFolderPath == null) emptyList() else displayedSongs
         MediaTab.VIDEOS -> if (uiState.folderViewEnabled && uiState.selectedFolderPath == null) emptyList() else displayedVideos
-        MediaTab.PLAYLISTS -> if (showFavoritesInPlaylists) uiState.favorites else emptyList()
-        MediaTab.SEARCH -> uiState.songs + uiState.videos
+        MediaTab.PLAYLISTS -> if (showFavoritesInPlaylists) displayedFavorites else emptyList()
+        MediaTab.TELEGRAM,
         MediaTab.SETTINGS -> emptyList()
     }
 
@@ -284,7 +392,6 @@ fun LibraryScreen(
                         selectedMediaUris = emptySet()
                         onSelectTab(tab)
                     },
-                    onOpenTelegram = onOpenTelegram,
                     modifier = Modifier
                         .fillMaxHeight()
                         .navigationBarsPadding()
@@ -327,22 +434,28 @@ fun LibraryScreen(
                             },
                             onClose = { selectedMediaUris = emptySet() }
                         )
-                    } else if (uiState.currentTab != MediaTab.SETTINGS && uiState.currentTab != MediaTab.SEARCH) {
+                    } else if (uiState.currentTab != MediaTab.SETTINGS) {
+                        val isTgTab = uiState.currentTab == MediaTab.TELEGRAM
                         LibraryTopBar(
                             uiState = uiState,
-                            onToggleSearch = onToggleSearch,
-                            onSearchQueryChange = onSearchQueryChange,
+                            isSearchActiveForTab = if (isTgTab) isTelegramSearchActive else uiState.isSearchActive,
+                            searchQueryForTab = if (isTgTab) telegramSearchQuery else uiState.searchQuery,
+                            onToggleSearch = { next ->
+                                if (isTgTab) onToggleTelegramSearch(next) else onToggleSearch(next)
+                            },
+                            onSearchQueryChange = { q ->
+                                if (isTgTab) onTelegramSearchQueryChange(q) else onSearchQueryChange(q)
+                            },
                             onOpenSort = onOpenSort,
                             onToggleFolderView = onToggleFolderView,
                             onCycleTheme = onCycleTheme,
                             onOpenSettings = onOpenSettings,
-                            onRefresh = onRefresh,
+                            onRefresh = if (isTgTab) onRefreshTelegram else onRefresh,
                             onOpenExternalFile = onOpenExternalFile,
                             onOpenNetworkStream = onOpenNetworkStream,
                             onOpenHistory = onOpenHistory,
                             onOpenVideoQueue = onOpenVideoQueue,
-                            onOpenCast = onOpenCast,
-                            onOpenTelegram = onOpenTelegram
+                            onOpenCast = onOpenCast
                         )
 
                         LibraryStatusRow(
@@ -352,7 +465,11 @@ fun LibraryScreen(
                         )
                     }
 
-                    AnimatedVisibility(visible = uiState.isScanning && uiState.currentTab != MediaTab.SETTINGS) {
+                    AnimatedVisibility(
+                        visible = uiState.isScanning &&
+                            uiState.currentTab != MediaTab.SETTINGS &&
+                            uiState.currentTab != MediaTab.TELEGRAM
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -435,8 +552,8 @@ fun LibraryScreen(
                             )
 
                             MediaTab.PLAYLISTS -> PlaylistsTabContent(
-                                playlists = uiState.playlists,
-                                favorites = uiState.favorites,
+                                playlists = displayedPlaylists,
+                                favorites = displayedFavorites,
                                 showFavoritesView = showFavoritesInPlaylists,
                                 onOpenFavorites = { showFavoritesInPlaylists = true },
                                 onCloseFavorites = { showFavoritesInPlaylists = false },
@@ -457,21 +574,7 @@ fun LibraryScreen(
                                 onMoreClick = onItemMoreClick
                             )
 
-                            MediaTab.SEARCH -> SearchTabContent(
-                                uiState = uiState,
-                                audioState = audioState,
-                                bottomPadding = bottomOverlayPadding,
-                                isMultiSelectMode = selectedMediaUris.isNotEmpty(),
-                                selectedUris = selectedMediaUris,
-                                onToggleSelect = ::toggleSelection,
-                                searchListState = searchListState,
-                                onSearchQueryChange = onSearchQueryChange,
-                                onRefresh = onRefresh,
-                                onPlaySong = onPlaySong,
-                                onPlayVideo = onPlayVideo,
-                                onToggleFavorite = onToggleFavorite,
-                                onMoreClick = onItemMoreClick
-                            )
+                            MediaTab.TELEGRAM -> telegramContent(bottomOverlayPadding)
 
                             MediaTab.SETTINGS -> SettingsContent(
                                 uiState = uiState,
@@ -600,6 +703,8 @@ fun LibraryScreen(
 @Composable
 private fun LibraryTopBar(
     uiState: LibraryUiState,
+    isSearchActiveForTab: Boolean,
+    searchQueryForTab: String,
     onToggleSearch: (Boolean) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onOpenSort: () -> Unit,
@@ -611,8 +716,7 @@ private fun LibraryTopBar(
     onOpenNetworkStream: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenVideoQueue: () -> Unit,
-    onOpenCast: () -> Unit,
-    onOpenTelegram: () -> Unit
+    onOpenCast: () -> Unit
 ) {
     val glass = LocalPixashColors.current
     var showMoreMenu by remember { mutableStateOf(false) }
@@ -621,8 +725,16 @@ private fun LibraryTopBar(
         MediaTab.SONGS -> stringResource(R.string.tab_songs)
         MediaTab.VIDEOS -> stringResource(R.string.tab_videos)
         MediaTab.PLAYLISTS -> stringResource(R.string.tab_playlists)
-        MediaTab.SEARCH -> stringResource(R.string.tab_search)
+        MediaTab.TELEGRAM -> stringResource(R.string.tab_telegram)
         MediaTab.SETTINGS -> stringResource(R.string.tab_settings)
+    }
+
+    val searchPlaceholder = when (uiState.currentTab) {
+        MediaTab.SONGS -> "Search songs, artists, albums…"
+        MediaTab.VIDEOS -> "Search videos & folders…"
+        MediaTab.PLAYLISTS -> "Search playlists & favorites…"
+        MediaTab.TELEGRAM -> "Search Telegram channels & files…"
+        MediaTab.SETTINGS -> stringResource(R.string.search_hint)
     }
 
     Column(
@@ -648,7 +760,15 @@ private fun LibraryTopBar(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${uiState.totalSongsCount} songs • ${uiState.totalVideosCount} videos",
+                    text = if (uiState.currentTab == MediaTab.TELEGRAM) {
+                        if (uiState.telegramUnseenCount > 0) {
+                            "${uiState.telegramUnseenCount} new media in channels"
+                        } else {
+                            "Channels, groups & offline downloads"
+                        }
+                    } else {
+                        "${uiState.totalSongsCount} songs • ${uiState.totalVideosCount} videos"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = glass.textSecondary,
                     maxLines = 1,
@@ -658,15 +778,15 @@ private fun LibraryTopBar(
             }
 
             LiquidGlassIconButton(
-                onClick = { onToggleSearch(!uiState.isSearchActive) },
+                onClick = { onToggleSearch(!isSearchActiveForTab) },
                 size = 40.dp,
-                highlighted = uiState.isSearchActive,
+                highlighted = isSearchActiveForTab,
                 modifier = Modifier.testTag("search_toggle_button")
             ) {
                 Icon(
-                    imageVector = if (uiState.isSearchActive) Icons.Rounded.Close else Icons.Rounded.Search,
+                    imageVector = if (isSearchActiveForTab) Icons.Rounded.Close else Icons.Rounded.Search,
                     contentDescription = stringResource(R.string.action_search),
-                    tint = if (uiState.isSearchActive) glass.onSelectedContainer else glass.textPrimary,
+                    tint = if (isSearchActiveForTab) glass.onSelectedContainer else glass.textPrimary,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -687,17 +807,19 @@ private fun LibraryTopBar(
                 }
             }
 
-            LiquidGlassIconButton(
-                onClick = onOpenSort,
-                size = 40.dp,
-                modifier = Modifier.testTag("sort_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Sort,
-                    contentDescription = stringResource(R.string.action_sort),
-                    tint = glass.textPrimary,
-                    modifier = Modifier.size(20.dp)
-                )
+            if (uiState.currentTab != MediaTab.TELEGRAM) {
+                LiquidGlassIconButton(
+                    onClick = onOpenSort,
+                    size = 40.dp,
+                    modifier = Modifier.testTag("sort_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Sort,
+                        contentDescription = stringResource(R.string.action_sort),
+                        tint = glass.textPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
 
             Box {
@@ -750,20 +872,6 @@ private fun LibraryTopBar(
                             onOpenExternalFile()
                         },
                         modifier = Modifier.testTag("open_file_button")
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            val unseenBadge = if (uiState.telegramUnseenCount > 0) {
-                                " (${uiState.telegramUnseenCount} new)"
-                            } else ""
-                            Text("${stringResource(R.string.telegram_title)}$unseenBadge", color = glass.textPrimary)
-                        },
-                        leadingIcon = { Icon(Icons.Rounded.Send, contentDescription = null, tint = glass.folderTintIcon) },
-                        onClick = {
-                            showMoreMenu = false
-                            onOpenTelegram()
-                        },
-                        modifier = Modifier.testTag("more_menu_telegram")
                     )
                     DropdownMenuItem(
                         text = { Text("Open network stream", color = glass.textPrimary) },
@@ -826,13 +934,13 @@ private fun LibraryTopBar(
             }
         }
 
-        AnimatedVisibility(visible = uiState.isSearchActive) {
+        AnimatedVisibility(visible = isSearchActiveForTab) {
             OutlinedTextField(
-                value = uiState.searchQuery,
+                value = searchQueryForTab,
                 onValueChange = onSearchQueryChange,
                 placeholder = {
                     Text(
-                        text = stringResource(R.string.search_hint),
+                        text = searchPlaceholder,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -841,7 +949,7 @@ private fun LibraryTopBar(
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     Row {
-                        if (uiState.searchQuery.isNotEmpty()) {
+                        if (searchQueryForTab.isNotEmpty()) {
                             IconButton(onClick = { onSearchQueryChange("") }) {
                                 Icon(Icons.Rounded.Close, contentDescription = "Clear")
                             }
@@ -1000,6 +1108,15 @@ private fun SongsTabContent(
                 folders = uiState.songFolders,
                 folderListState = folderListState,
                 bottomPadding = bottomPadding,
+                isPermissionDenied = audioDenied,
+                isLoadingLibrary = !uiState.hasLoadedCache || uiState.isScanning || !uiState.hasCompletedInitialScan,
+                showEmptyState = shouldShowEmptyLibraryState(
+                    isEmpty = uiState.songFolders.isEmpty(),
+                    isPermissionDenied = audioDenied,
+                    isScanning = uiState.isScanning,
+                    hasLoadedCache = uiState.hasLoadedCache,
+                    hasCompletedInitialScan = uiState.hasCompletedInitialScan || uiState.searchQuery.isNotBlank()
+                ),
                 onSelectFolder = onSelectFolder,
                 onFolderMoreClick = onFolderMoreClick,
                 emptyTitle = stringResource(R.string.empty_songs_title),
@@ -1111,7 +1228,14 @@ private fun SongsTabContent(
                         }
                     }
 
-                    if (songs.isEmpty() && !audioDenied && !uiState.isScanning) {
+                    val showSongsEmpty = shouldShowEmptyLibraryState(
+                        isEmpty = songs.isEmpty(),
+                        isPermissionDenied = audioDenied,
+                        isScanning = uiState.isScanning,
+                        hasLoadedCache = uiState.hasLoadedCache,
+                        hasCompletedInitialScan = uiState.hasCompletedInitialScan || songsFavoritesOnly || uiState.searchQuery.isNotBlank()
+                    )
+                    if (showSongsEmpty) {
                         item(key = "empty_songs_card", contentType = "empty_card") {
                             EmptyLibraryGlassCard(
                                 icon = if (songsFavoritesOnly) Icons.Rounded.Favorite else Icons.Rounded.MusicNote,
@@ -1120,6 +1244,10 @@ private fun SongsTabContent(
                                 actionLabel = if (!songsFavoritesOnly) stringResource(R.string.permission_open_file_fallback) else null,
                                 onAction = if (!songsFavoritesOnly) onOpenExternalFile else null
                             )
+                        }
+                    } else if (songs.isEmpty() && !audioDenied) {
+                        items(6, key = { "song_skel_$it" }, contentType = { "skeleton_row" }) {
+                            LibraryLoadingSkeletonRow()
                         }
                     } else {
                         itemsIndexed(
@@ -1194,6 +1322,15 @@ private fun VideosTabContent(
                 folders = uiState.videoFolders,
                 folderListState = folderListState,
                 bottomPadding = bottomPadding,
+                isPermissionDenied = videoDenied,
+                isLoadingLibrary = !uiState.hasLoadedCache || uiState.isScanning || !uiState.hasCompletedInitialScan,
+                showEmptyState = shouldShowEmptyLibraryState(
+                    isEmpty = uiState.videoFolders.isEmpty(),
+                    isPermissionDenied = videoDenied,
+                    isScanning = uiState.isScanning,
+                    hasLoadedCache = uiState.hasLoadedCache,
+                    hasCompletedInitialScan = uiState.hasCompletedInitialScan || uiState.searchQuery.isNotBlank()
+                ),
                 onSelectFolder = onSelectFolder,
                 onFolderMoreClick = onFolderMoreClick,
                 emptyTitle = stringResource(R.string.empty_videos_title),
@@ -1388,7 +1525,17 @@ private fun VideosTabContent(
                         }
                     }
 
-                    if (videos.isEmpty() && !videoDenied && !uiState.isScanning) {
+                    val showVideosEmpty = shouldShowEmptyLibraryState(
+                        isEmpty = videos.isEmpty(),
+                        isPermissionDenied = videoDenied,
+                        isScanning = uiState.isScanning,
+                        hasLoadedCache = uiState.hasLoadedCache,
+                        hasCompletedInitialScan = uiState.hasCompletedInitialScan ||
+                            videosFavoritesOnly ||
+                            uiState.videoFilter != VideoFilterOption.ALL ||
+                            uiState.searchQuery.isNotBlank()
+                    )
+                    if (showVideosEmpty) {
                         item(
                             key = "empty_videos_card",
                             span = { GridItemSpan(maxLineSpan) },
@@ -1411,6 +1558,15 @@ private fun VideosTabContent(
                                 } else null,
                                 onAction = if (!videosFavoritesOnly && uiState.videoFilter == VideoFilterOption.ALL) onOpenExternalFile else null
                             )
+                        }
+                    } else if (videos.isEmpty() && !videoDenied) {
+                        items(
+                            count = 5,
+                            key = { "video_skel_$it" },
+                            span = { GridItemSpan(maxLineSpan) },
+                            contentType = { "skeleton_row" }
+                        ) {
+                            LibraryLoadingSkeletonRow()
                         }
                     } else {
                         items(
@@ -1637,166 +1793,13 @@ private fun PlaylistsTabContent(
 }
 
 @Composable
-private fun SearchTabContent(
-    uiState: LibraryUiState,
-    audioState: AudioPlaybackState,
-    bottomPadding: Dp,
-    isMultiSelectMode: Boolean,
-    selectedUris: Set<String>,
-    onToggleSelect: (String) -> Unit,
-    searchListState: LazyListState,
-    onSearchQueryChange: (String) -> Unit,
-    onRefresh: () -> Unit,
-    onPlaySong: (List<MediaItemModel>, Int) -> Unit,
-    onPlayVideo: (MediaItemModel) -> Unit,
-    onToggleFavorite: (MediaItemModel) -> Unit,
-    onMoreClick: (MediaItemModel) -> Unit
-) {
-    val glass = LocalPixashColors.current
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 14.dp)
-    ) {
-        Text(
-            text = stringResource(R.string.tab_search),
-            style = MaterialTheme.typography.headlineLarge.copy(
-                fontSize = 33.sp,
-                fontWeight = FontWeight.Bold
-            ),
-            color = glass.textPrimary,
-            modifier = Modifier.padding(horizontal = 2.dp, vertical = 8.dp)
-        )
-
-        OutlinedTextField(
-            value = uiState.searchQuery,
-            onValueChange = onSearchQueryChange,
-            placeholder = {
-                Text(
-                    text = stringResource(R.string.search_hint),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            singleLine = true,
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            trailingIcon = {
-                Row {
-                    if (uiState.searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchQueryChange("") }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Clear")
-                        }
-                    }
-                    IconButton(onClick = onRefresh) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.action_refresh))
-                    }
-                }
-            },
-            shape = RoundedCornerShape(18.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = glass.folderTintIcon,
-                unfocusedBorderColor = glass.dividerColor
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("search_tab_input")
-        )
-
-        Spacer(Modifier.height(10.dp))
-
-        CompositionLocalProvider(LocalIsListScrolling provides searchListState.isScrollInProgress) {
-            LazyColumn(
-                state = searchListState,
-                contentPadding = PaddingValues(top = 4.dp, bottom = bottomPadding),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                if (uiState.songs.isEmpty() && uiState.videos.isEmpty()) {
-                    item(key = "search_empty_card", contentType = "empty_card") {
-                        EmptyLibraryGlassCard(
-                            icon = Icons.Rounded.Search,
-                            title = if (uiState.searchQuery.isBlank()) "Search your library" else "No results found",
-                            subtitle = if (uiState.searchQuery.isBlank()) {
-                                "Find songs, artists, albums, videos, and folders across your device."
-                            } else {
-                                "No songs or videos match \"${uiState.searchQuery}\"."
-                            }
-                        )
-                    }
-                } else {
-                    if (uiState.songs.isNotEmpty()) {
-                        item(key = "search_songs_header", contentType = "section_header") {
-                            Text(
-                                text = "Songs (${uiState.songs.size})",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = glass.textSecondary,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                            )
-                        }
-                        itemsIndexed(
-                            items = uiState.songs,
-                            key = { _, s -> "s_${s.uri}" },
-                            contentType = { _, _ -> "audio_row" }
-                        ) { idx, song ->
-                            MediaItemRowCard(
-                                item = song,
-                                isCurrentlyPlaying = audioState.currentItem?.uri == song.uri,
-                                isPlayingNow = audioState.isPlaying && audioState.currentItem?.uri == song.uri,
-                                isFavorite = song.uri in uiState.favoriteUris,
-                                isMultiSelectMode = isMultiSelectMode,
-                                isSelected = song.uri in selectedUris,
-                                onClick = {
-                                    if (isMultiSelectMode) onToggleSelect(song.uri)
-                                    else onPlaySong(uiState.songs, idx)
-                                },
-                                onLongClick = { onToggleSelect(song.uri) },
-                                onToggleFavorite = { onToggleFavorite(song) },
-                                onMoreClick = { onMoreClick(song) }
-                            )
-                        }
-                    }
-                    if (uiState.videos.isNotEmpty()) {
-                        item(key = "search_videos_header", contentType = "section_header") {
-                            Text(
-                                text = "Videos (${uiState.videos.size})",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = glass.textSecondary,
-                                modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp)
-                            )
-                        }
-                        items(
-                            items = uiState.videos,
-                            key = { v -> "v_${v.uri}" },
-                            contentType = { "video_list_card" }
-                        ) { video ->
-                            MediaItemRowCard(
-                                item = video,
-                                isCurrentlyPlaying = false,
-                                isPlayingNow = false,
-                                isFavorite = video.uri in uiState.favoriteUris,
-                                isMultiSelectMode = isMultiSelectMode,
-                                isSelected = video.uri in selectedUris,
-                                onClick = {
-                                    if (isMultiSelectMode) onToggleSelect(video.uri)
-                                    else onPlayVideo(video)
-                                },
-                                onLongClick = { onToggleSelect(video.uri) },
-                                onToggleFavorite = { onToggleFavorite(video) },
-                                onMoreClick = { onMoreClick(video) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun FolderListContent(
     folders: List<FolderGroup>,
     folderListState: LazyListState,
     bottomPadding: Dp,
+    isPermissionDenied: Boolean,
+    isLoadingLibrary: Boolean,
+    showEmptyState: Boolean,
     onSelectFolder: (String?) -> Unit,
     onFolderMoreClick: (FolderGroup) -> Unit,
     emptyTitle: String,
@@ -1816,7 +1819,7 @@ private fun FolderListContent(
                     headerContent()
                 }
             }
-            if (folders.isEmpty()) {
+            if (showEmptyState) {
                 item(key = "folder_empty_card", contentType = "empty_card") {
                     EmptyLibraryGlassCard(
                         icon = Icons.Rounded.Folder,
@@ -1825,6 +1828,10 @@ private fun FolderListContent(
                         actionLabel = stringResource(R.string.permission_open_file_fallback),
                         onAction = onOpenExternalFile
                     )
+                }
+            } else if (folders.isEmpty() && !isPermissionDenied && isLoadingLibrary) {
+                items(5, key = { "folder_skel_$it" }, contentType = { "skeleton_row" }) {
+                    LibraryLoadingSkeletonRow()
                 }
             } else {
                 items(
@@ -1838,6 +1845,50 @@ private fun FolderListContent(
                         onMoreClick = { onFolderMoreClick(folder) }
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryLoadingSkeletonRow() {
+    val glass = LocalPixashColors.current
+    LiquidGlassSurface(
+        shape = RoundedCornerShape(22.dp),
+        lightweight = true,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(glass.dividerColor.copy(alpha = 0.55f))
+            )
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.62f)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(glass.dividerColor.copy(alpha = 0.55f))
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.38f)
+                        .height(11.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(glass.dividerColor.copy(alpha = 0.35f))
+                )
             }
         }
     }
@@ -2129,7 +2180,7 @@ private fun PixashFloatingBottomBar(
         Triple(MediaTab.SONGS, stringResource(R.string.tab_songs), Icons.Rounded.MusicNote to Icons.Outlined.MusicNote),
         Triple(MediaTab.VIDEOS, stringResource(R.string.tab_videos), Icons.Rounded.Movie to Icons.Outlined.Movie),
         Triple(MediaTab.PLAYLISTS, stringResource(R.string.tab_playlists), Icons.Rounded.QueueMusic to Icons.Outlined.QueueMusic),
-        Triple(MediaTab.SEARCH, stringResource(R.string.tab_search), Icons.Rounded.Search to Icons.Outlined.Search),
+        Triple(MediaTab.TELEGRAM, stringResource(R.string.tab_telegram), Icons.Rounded.Send to Icons.Outlined.Send),
         Triple(MediaTab.SETTINGS, stringResource(R.string.tab_settings), Icons.Rounded.Settings to Icons.Outlined.Settings)
     )
 
@@ -2192,7 +2243,6 @@ private fun PixashFloatingBottomBar(
 private fun PixashNavigationRail(
     currentTab: MediaTab,
     onSelectTab: (MediaTab) -> Unit,
-    onOpenTelegram: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val glass = LocalPixashColors.current
@@ -2200,7 +2250,7 @@ private fun PixashNavigationRail(
         Triple(MediaTab.SONGS, stringResource(R.string.tab_songs), Icons.Rounded.MusicNote to Icons.Outlined.MusicNote),
         Triple(MediaTab.VIDEOS, stringResource(R.string.tab_videos), Icons.Rounded.Movie to Icons.Outlined.Movie),
         Triple(MediaTab.PLAYLISTS, stringResource(R.string.tab_playlists), Icons.Rounded.QueueMusic to Icons.Outlined.QueueMusic),
-        Triple(MediaTab.SEARCH, stringResource(R.string.tab_search), Icons.Rounded.Search to Icons.Outlined.Search),
+        Triple(MediaTab.TELEGRAM, stringResource(R.string.tab_telegram), Icons.Rounded.Send to Icons.Outlined.Send),
         Triple(MediaTab.SETTINGS, stringResource(R.string.tab_settings), Icons.Rounded.Settings to Icons.Outlined.Settings)
     )
 
@@ -2238,7 +2288,8 @@ private fun PixashNavigationRail(
                                 Modifier.clip(RoundedCornerShape(20.dp))
                             }
                         )
-                        .clickable { onSelectTab(tab) },
+                        .clickable { onSelectTab(tab) }
+                        .testTag("rail_tab_${tab.name.lowercase()}"),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
@@ -2261,35 +2312,6 @@ private fun PixashNavigationRail(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(58.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable(onClick = onOpenTelegram)
-                    .testTag("rail_telegram_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Send,
-                        contentDescription = stringResource(R.string.telegram_title),
-                        tint = glass.folderTintIcon
-                    )
-                    Text(
-                        text = stringResource(R.string.telegram_title),
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                        color = glass.textSecondary,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }

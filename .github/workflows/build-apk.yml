@@ -17,50 +17,39 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 9.3.1
-      - name: Restore debug keystore
+      - name: Verify fixed signing keystore
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-          else
-            keytool -genkeypair -noprompt \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
-          if [ ! -s debug.keystore ]; then
-            echo "Error: debug.keystore was not created." >&2
-            exit 1
-          fi
-      - name: Build debug APK
+          test -s app/pixash-release.jks
+      - name: Build debug and release APKs
         run: |
           if [ -f gradlew ]; then
             chmod +x gradlew
-            ./gradlew :app:assembleDebug --stacktrace --no-daemon
+            ./gradlew :app:assembleDebug :app:assembleRelease --stacktrace --no-daemon
           else
-            gradle :app:assembleDebug --stacktrace --no-daemon
+            gradle :app:assembleDebug :app:assembleRelease --stacktrace --no-daemon
           fi
-      - name: Verify APK
+      - name: Verify APKs
         run: |
           test -s app/build/outputs/apk/debug/app-debug.apk
-          ls -l app/build/outputs/apk/debug/
-      - name: Upload debug APK artifact
+          test -s app/build/outputs/apk/release/app-release.apk
+          ls -lh apk/
+      - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: pixash-play-apks
+          path: |
+            apk/PixashPlay_v*_debug.apk
+            apk/PixashPlay_v*_release.apk
           if-no-files-found: error
-      - name: Publish APK to GitHub Releases
+      - name: Publish APKs to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="debug-apk-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$TAG" app/build/outputs/apk/debug/app-debug.apk \
-            --title "Debug APK Build #${GITHUB_RUN_NUMBER}" \
-            --notes "Automatically generated debug APK built by GitHub Actions. Run ${GITHUB_RUN_NUMBER}, attempt ${GITHUB_RUN_ATTEMPT}, commit ${GITHUB_SHA}. For testing only, not a Play Store release." \
+          TAG="pixash-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          DEBUG_APK=$(ls -t apk/PixashPlay_v*_debug.apk | head -n 1)
+          RELEASE_APK=$(ls -t apk/PixashPlay_v*_release.apk | head -n 1)
+          gh release create "$TAG" "$DEBUG_APK" "$RELEASE_APK" \
+            --title "Pixash Play Build #${GITHUB_RUN_NUMBER}" \
+            --notes "Automatically signed debug and release APKs built with the fixed Pixash signing key. Run ${GITHUB_RUN_NUMBER}, attempt ${GITHUB_RUN_ATTEMPT}, commit ${GITHUB_SHA}." \
             --target "$GITHUB_SHA" \
             --latest

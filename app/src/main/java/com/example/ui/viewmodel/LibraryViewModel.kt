@@ -26,6 +26,7 @@ import com.example.data.model.PlayerCustomizeConfig
 import com.example.data.model.SortOption
 import com.example.data.model.SortOrder
 import com.example.data.model.SubtitleSizeOption
+import com.example.data.model.TabScrollPosition
 import com.example.data.model.ThemeMode
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoFilterOption
@@ -65,6 +66,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -206,7 +208,10 @@ data class LibraryUiState(
     val telegramUnseenCount: Int = 0,
     val telegramHasSession: Boolean = false,
     val telegramCacheLimitMb: Int = 1024,
-    val telegramCacheUsedBytes: Long = 0L
+    val telegramCacheUsedBytes: Long = 0L,
+    val hasLoadedCache: Boolean = false,
+    val hasCompletedInitialScan: Boolean = false,
+    val scrollPositions: Map<String, TabScrollPosition> = emptyMap()
 )
 
 @OptIn(FlowPreview::class)
@@ -255,6 +260,8 @@ class LibraryViewModel(
     private val lastLibraryLoadMs = MutableStateFlow(0L)
     private val libraryRefreshCount = MutableStateFlow(0)
     private val telegramSessionVersion = MutableStateFlow(0)
+    private val hasLoadedCache = MutableStateFlow(false)
+    private val hasCompletedInitialScanState = MutableStateFlow(false)
     private val scanMutex = Mutex()
 
     @Volatile
@@ -269,15 +276,23 @@ class LibraryViewModel(
     @Volatile
     private var pendingObserverRescan: Boolean = false
 
+    @Volatile
+    private var hasUserChangedTab: Boolean = false
+
     init {
         viewModelScope.launch(Dispatchers.IO) {
             val cacheStartMs = SystemClock.elapsedRealtime()
             runCatching {
                 coroutineScope {
+                    val prefsDeferred = async { preferencesRepository.preferencesFlow.first() }
                     val cachedSongsDeferred = async { mediaRepository.getCachedAudioLibrary() }
                     val cachedVideosDeferred = async { mediaRepository.getCachedVideoLibrary() }
+                    val prefs = prefsDeferred.await()
                     val cachedSongs = cachedSongsDeferred.await()
                     val cachedVideos = cachedVideosDeferred.await()
+                    if (!hasUserChangedTab) {
+                        currentTab.value = prefs.lastSelectedTab
+                    }
                     if (!hasCompletedInitialScan) {
                         if (rawSongs.value.isEmpty() && cachedSongs.isNotEmpty()) {
                             rawSongs.value = cachedSongs
@@ -290,10 +305,11 @@ class LibraryViewModel(
                     com.example.util.CrashLogManager.logEvent(
                         appContext,
                         "Timing",
-                        "Room library cache loaded in ${elapsedMs}ms (songs=${cachedSongs.size}, videos=${cachedVideos.size})"
+                        "Cached lists shown in ${elapsedMs}ms (tab=${currentTab.value.name}, songs=${cachedSongs.size}, videos=${cachedVideos.size})"
                     )
                 }
             }
+            hasLoadedCache.value = true
         }
 
         viewModelScope.launch {
@@ -480,15 +496,27 @@ class LibraryViewModel(
         val error: String?,
         val startupMs: Long,
         val lastLoadMs: Long,
-        val refreshCount: Int
+        val refreshCount: Int,
+        val cacheLoaded: Boolean,
+        val initialScanDone: Boolean
+    )
+
+    private data class MetricsSnapshot(
+        val startupMs: Long,
+        val lastLoadMs: Long,
+        val refreshCount: Int,
+        val cacheLoaded: Boolean,
+        val initialScanDone: Boolean
     )
 
     private val metricsFlow = combine(
         startupTimeMs,
         lastLibraryLoadMs,
-        libraryRefreshCount
-    ) { startup, load, refreshes ->
-        Triple(startup, load, refreshes)
+        libraryRefreshCount,
+        hasLoadedCache,
+        hasCompletedInitialScanState
+    ) { startup, load, refreshes, cacheLoaded, initialDone ->
+        MetricsSnapshot(startup, load, refreshes, cacheLoaded, initialDone)
     }
 
     private val overlayFlow = combine(
@@ -500,8 +528,7 @@ class LibraryViewModel(
         errorMessage,
         metricsFlow
     ) { vals ->
-        @Suppress("UNCHECKED_CAST")
-        val metrics = vals[6] as Triple<Long, Long, Int>
+        val metrics = vals[6] as MetricsSnapshot
         OverlayFlags(
             perm = vals[0] as PermissionAccess,
             scanning = vals[1] as Boolean,
@@ -509,9 +536,11 @@ class LibraryViewModel(
             pending = vals[3] as PendingSystemAction?,
             status = vals[4] as String?,
             error = vals[5] as String?,
-            startupMs = metrics.first,
-            lastLoadMs = metrics.second,
-            refreshCount = metrics.third
+            startupMs = metrics.startupMs,
+            lastLoadMs = metrics.lastLoadMs,
+            refreshCount = metrics.refreshCount,
+            cacheLoaded = metrics.cacheLoaded,
+            initialScanDone = metrics.initialScanDone
         )
     }
 
@@ -704,7 +733,10 @@ class LibraryViewModel(
             telegramUnseenCount = extras.telegramSlice.unseenCount,
             telegramHasSession = extras.telegramSlice.hasSession,
             telegramCacheLimitMb = prefs.telegramCacheLimitMb,
-            telegramCacheUsedBytes = extras.telegramSlice.cacheUsedBytes
+            telegramCacheUsedBytes = extras.telegramSlice.cacheUsedBytes,
+            hasLoadedCache = overlay.cacheLoaded,
+            hasCompletedInitialScan = overlay.initialScanDone,
+            scrollPositions = prefs.scrollPositions
         )
     }
         .flowOn(defaultDispatcher)
@@ -775,6 +807,7 @@ class LibraryViewModel(
                     }
                 }.onSuccess {
                     hasCompletedInitialScan = true
+                    hasCompletedInitialScanState.value = true
                     lastScanCompletedAtMs = System.currentTimeMillis()
                     val elapsedMs = (SystemClock.elapsedRealtime() - scanStartMs).coerceAtLeast(0L)
                     lastLibraryLoadMs.value = elapsedMs
@@ -784,7 +817,7 @@ class LibraryViewModel(
                     com.example.util.CrashLogManager.logEvent(
                         appContext,
                         "Timing",
-                        "MediaStore scan completed in ${elapsedMs}ms (songs=$songCount, videos=$videoCount, uiLoader=$showUiLoader)"
+                        "MediaStore refresh done in ${elapsedMs}ms (songs=$songCount, videos=$videoCount, uiLoader=$showUiLoader)"
                     )
                     val finalSongs = scannedSongs
                     val finalVideos = scannedVideos
@@ -812,6 +845,7 @@ class LibraryViewModel(
     }
 
     fun selectTab(tab: MediaTab) {
+        hasUserChangedTab = true
         if (currentTab.value != tab) {
             com.example.util.CrashLogManager.logEvent(
                 appContext,
@@ -821,6 +855,15 @@ class LibraryViewModel(
         }
         currentTab.value = tab
         selectedFolderPath.value = null
+        viewModelScope.launch {
+            preferencesRepository.setLastSelectedTab(tab)
+        }
+    }
+
+    fun saveScrollPosition(tabKey: String, index: Int, offset: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setTabScrollPosition(tabKey, index, offset)
+        }
     }
 
     fun setSearchActive(active: Boolean) {
@@ -1859,6 +1902,17 @@ fun resolveFolderViewForTab(
     MediaTab.SONGS -> folderViewSongs
     MediaTab.VIDEOS -> folderViewVideos
     else -> false
+}
+
+fun shouldShowEmptyLibraryState(
+    isEmpty: Boolean,
+    isPermissionDenied: Boolean,
+    isScanning: Boolean,
+    hasLoadedCache: Boolean,
+    hasCompletedInitialScan: Boolean
+): Boolean {
+    if (!isEmpty || isPermissionDenied || isScanning || !hasLoadedCache) return false
+    return hasCompletedInitialScan
 }
 
 fun findMatchingVideoForAudio(

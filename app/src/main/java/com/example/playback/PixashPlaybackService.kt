@@ -1,27 +1,29 @@
 package com.example.playback
 
-import android.app.ForegroundServiceStartNotAllowedException
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
-import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.core.app.ServiceCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.MainActivity
@@ -39,6 +41,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
+@OptIn(UnstableApi::class)
 class PixashPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
@@ -47,7 +50,6 @@ class PixashPlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pendingStopRunnable: Runnable? = null
 
-    @OptIn(UnstableApi::class)
     private val sessionCallback = object : MediaSession.Callback {
         override fun onPlaybackResumption(
             mediaSession: MediaSession,
@@ -55,6 +57,11 @@ class PixashPlaybackService : MediaSessionService() {
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             val future = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
             val app = application as PixashApplication
+            CrashLogManager.logEvent(
+                applicationContext,
+                "MediaNotification",
+                "onPlaybackResumption requested by ${controller.packageName}"
+            )
             serviceScope.launch {
                 runCatching {
                     val saved = app.mediaRepository.getSavedAudioSession()
@@ -69,6 +76,11 @@ class PixashPlaybackService : MediaSessionService() {
                     }
                     if (resolved == null) {
                         app.mediaRepository.clearSavedAudioSession()
+                        CrashLogManager.logEvent(
+                            applicationContext,
+                            "MediaNotification",
+                            "onPlaybackResumption found no saved playable session"
+                        )
                         future.setException(IllegalStateException("No saved audio session available to resume"))
                         return@launch
                     }
@@ -85,6 +97,11 @@ class PixashPlaybackService : MediaSessionService() {
                                 p.setPlaybackSpeed(saved.playbackSpeed.coerceIn(0.5f, 2.0f))
                             }
                         }
+                        CrashLogManager.logEvent(
+                            applicationContext,
+                            "MediaNotification",
+                            "onPlaybackResumption restored track='${resolved.validQueue[resolved.startIndex].title}' index=${resolved.startIndex}"
+                        )
                         future.set(
                             MediaSession.MediaItemsWithStartPosition(
                                 mediaItems,
@@ -94,6 +111,7 @@ class PixashPlaybackService : MediaSessionService() {
                         )
                     }
                 }.onFailure { err ->
+                    CrashLogManager.logError(applicationContext, "MediaNotification", "onPlaybackResumption failed", err)
                     future.setException(err)
                 }
             }
@@ -101,13 +119,37 @@ class PixashPlaybackService : MediaSessionService() {
         }
     }
 
-    @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
-        ensureAudioChannel()
-        CrashLogManager.logEvent(applicationContext, "AudioService", "onCreate")
-        val app = application as PixashApplication
+        ensurePlaybackChannel()
+        val permGranted = hasNotificationPermission()
+        CrashLogManager.logEvent(
+            applicationContext,
+            "MediaNotification",
+            "Service onCreate (POST_NOTIFICATIONS granted=$permGranted)"
+        )
 
+        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+            .setChannelId(PLAYBACK_CHANNEL_ID)
+            .setChannelName(R.string.playback_notification_channel_name)
+            .setNotificationId(PLAYBACK_NOTIFICATION_ID)
+            .build()
+            .apply {
+                setSmallIcon(R.drawable.ic_pixash_notification)
+            }
+        setMediaNotificationProvider(notificationProvider)
+
+        setListener(object : Listener {
+            override fun onForegroundServiceStartNotAllowedException() {
+                CrashLogManager.logEvent(
+                    applicationContext,
+                    "MediaNotification",
+                    "ForegroundServiceStartNotAllowedException while posting playback notification"
+                )
+            }
+        })
+
+        val app = application as PixashApplication
         val renderersFactory = DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
             .setEnableDecoderFallback(true)
@@ -133,6 +175,30 @@ class PixashPlaybackService : MediaSessionService() {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 runCatching { app.audioEffectsManager.attachToSession(audioSessionId) }
             }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady) {
+                    cancelPendingStop()
+                }
+                triggerNotificationRefresh("playWhenReady=$playWhenReady")
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) {
+                    cancelPendingStop()
+                }
+                triggerNotificationRefresh("isPlaying=$isPlaying")
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                triggerNotificationRefresh("mediaTransition=${mediaItem?.mediaMetadata?.title ?: "unknown"}")
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
+                    triggerNotificationRefresh("playbackState=$playbackState")
+                }
+            }
         })
 
         if (exoPlayer.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
@@ -151,65 +217,90 @@ class PixashPlaybackService : MediaSessionService() {
         )
 
         player = exoPlayer
-        mediaSession = runCatching {
-            MediaSession.Builder(this, exoPlayer)
-                .setSessionActivity(pendingIntent)
-                .setCallback(sessionCallback)
-                .build()
-        }.getOrNull()
+        mediaSession = MediaSession.Builder(this, exoPlayer)
+            .setSessionActivity(pendingIntent)
+            .setCallback(sessionCallback)
+            .build()
+
+        preloadSavedSessionAtStart(app, exoPlayer)
+    }
+
+    private fun preloadSavedSessionAtStart(app: PixashApplication, exoPlayer: ExoPlayer) {
+        serviceScope.launch {
+            val saved = runCatching { app.mediaRepository.getSavedAudioSession() }.getOrNull() ?: return@launch
+            val decoded = decodeAudioQueueJson(saved.queueJson)
+            val resolved = resolveRestoredAudioQueue(
+                queue = decoded,
+                savedIndex = saved.currentIndex,
+                savedPositionMs = saved.positionMs,
+                isReadable = { uri -> app.mediaRepository.isMediaReadable(uri) }
+            ) ?: return@launch
+            val mediaItems = resolved.validQueue.map { it.toMedia3AudioItem() }
+            mainHandler.post {
+                if (player === exoPlayer && exoPlayer.mediaItemCount == 0 && !exoPlayer.playWhenReady) {
+                    app.playbackController.restoreQueueMetadataFromService(
+                        items = resolved.validQueue,
+                        sourceLabel = saved.sourceLabel
+                    )
+                    exoPlayer.shuffleModeEnabled = saved.shuffleEnabled
+                    exoPlayer.repeatMode = saved.repeatMode
+                    exoPlayer.setPlaybackSpeed(saved.playbackSpeed.coerceIn(0.5f, 2.0f))
+                    exoPlayer.setMediaItems(mediaItems, resolved.startIndex, resolved.startPositionMs)
+                    exoPlayer.prepare()
+                    CrashLogManager.logEvent(
+                        applicationContext,
+                        "MediaNotification",
+                        "Session preloaded paused track='${resolved.validQueue[resolved.startIndex].title}'"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun triggerNotificationRefresh(reason: String) {
+        val session = mediaSession ?: return
+        val currentPlayer = player ?: return
+        if (currentPlayer.mediaItemCount > 0 && (currentPlayer.playWhenReady || currentPlayer.isPlaying)) {
+            mainHandler.post {
+                mediaSession?.let { activeSession ->
+                    runCatching { onUpdateNotification(activeSession, true) }
+                }
+            }
+            CrashLogManager.logEvent(
+                applicationContext,
+                "MediaNotification",
+                "Notification refresh ($reason) track='${currentPlayer.currentMediaItem?.mediaMetadata?.title ?: ""}'"
+            )
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        ensureAudioChannel()
+        ensurePlaybackChannel()
         val action = intent?.action
-        // Promote synchronously before any conditional branch or stopSelf().
-        val promoted = promoteToForegroundSafely("onStartCommand:${action ?: "null"}")
         CrashLogManager.logEvent(
             applicationContext,
-            "AudioService",
-            "onStartCommand action=${action ?: "null"} promoted=$promoted"
+            "MediaNotification",
+            "Service onStartCommand action=${action ?: "null"} permission=${hasNotificationPermission()}"
         )
-        if (!promoted) {
+        if (action == ACTION_SLEEP_STOP) {
+            player?.pause()
+            runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+            CrashLogManager.logEvent(applicationContext, "MediaNotification", "Notification dismissed (sleep timer)")
             stopSelf()
             return START_NOT_STICKY
         }
-
-        if (action == ACTION_SLEEP_STOP) {
-            player?.pause()
-            scheduleDebouncedStop()
-            return START_NOT_STICKY
-        }
-
         cancelPendingStop()
         return super.onStartCommand(intent, flags, startId)
     }
 
-    private fun promoteToForegroundSafely(reason: String): Boolean {
-        val notification = buildMinimalAudioNotification()
-        return try {
-            ServiceCompat.startForeground(
-                this,
-                AUDIO_NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            )
-            true
-        } catch (e: SecurityException) {
-            CrashLogManager.logError(applicationContext, "AudioService", "startForeground SecurityException ($reason)", e)
-            false
-        } catch (t: Throwable) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && t is ForegroundServiceStartNotAllowedException) {
-                CrashLogManager.logError(
-                    applicationContext,
-                    "AudioService",
-                    "ForegroundServiceStartNotAllowedException ($reason)",
-                    t
-                )
-            } else {
-                CrashLogManager.logError(applicationContext, "AudioService", "startForeground failed ($reason)", t)
-            }
-            false
-        }
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        ensurePlaybackChannel()
+        CrashLogManager.logEvent(
+            applicationContext,
+            "MediaNotification",
+            "Notification posted/updated (startInForeground=$startInForegroundRequired, playing=${session.player.playWhenReady}, permission=${hasNotificationPermission()})"
+        )
+        super.onUpdateNotification(session, startInForegroundRequired)
     }
 
     private fun cancelPendingStop() {
@@ -219,54 +310,51 @@ class PixashPlaybackService : MediaSessionService() {
         }
     }
 
-    private fun scheduleDebouncedStop() {
+    private fun schedulePausedGraceStop() {
         cancelPendingStop()
         val runnable = Runnable {
             pendingStopRunnable = null
-            if (player?.isPlaying != true) {
+            val currentPlayer = player
+            if (currentPlayer == null || !currentPlayer.playWhenReady) {
                 runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+                CrashLogManager.logEvent(
+                    applicationContext,
+                    "MediaNotification",
+                    "Notification dismissed after paused grace window"
+                )
                 stopSelf()
             }
         }
         pendingStopRunnable = runnable
-        mainHandler.postDelayed(runnable, 500L)
+        mainHandler.postDelayed(runnable, PAUSED_TASK_REMOVED_GRACE_MS)
     }
 
-    private fun ensureAudioChannel() {
+    private fun ensurePlaybackChannel() {
         val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (mgr.getNotificationChannel(AUDIO_CHANNEL_ID) == null) {
+        val existing = mgr.getNotificationChannel(PLAYBACK_CHANNEL_ID)
+        if (existing == null) {
             val channel = NotificationChannel(
-                AUDIO_CHANNEL_ID,
-                "Pixash Play Audio",
+                PLAYBACK_CHANNEL_ID,
+                getString(R.string.playback_notification_channel_name),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Background audio playback for Pixash Play"
+                description = getString(R.string.playback_notification_channel_desc)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 setShowBadge(false)
             }
             mgr.createNotificationChannel(channel)
+        } else if (existing.lockscreenVisibility != Notification.VISIBILITY_PUBLIC) {
+            existing.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            mgr.createNotificationChannel(existing)
         }
     }
 
-    private fun buildMinimalAudioNotification(): Notification {
-        val sessionActivityIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_OPEN_NOW_PLAYING, true)
-        }
-        val pendingIntent = PendingIntent.getActivity(
+    private fun hasNotificationPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
             this,
-            1001,
-            sessionActivityIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        return NotificationCompat.Builder(this, AUDIO_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_pixash_notification)
-            .setContentTitle("Pixash Play")
-            .setContentText("Audio playback active")
-            .setOnlyAlertOnce(true)
-            .setContentIntent(pendingIntent)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .build()
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun persistCurrentPlaybackSnapshot() {
@@ -288,13 +376,23 @@ class PixashPlaybackService : MediaSessionService() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         persistCurrentPlaybackSnapshot()
         val currentPlayer = mediaSession?.player
+        val decision = resolveTaskRemovedDecision(
+            hasPlayer = currentPlayer != null,
+            mediaItemCount = currentPlayer?.mediaItemCount ?: 0,
+            playWhenReady = currentPlayer?.playWhenReady == true
+        )
         CrashLogManager.logEvent(
             applicationContext,
-            "AudioService",
-            "onTaskRemoved playWhenReady=${currentPlayer?.playWhenReady == true}"
+            "MediaNotification",
+            "onTaskRemoved decision=$decision items=${currentPlayer?.mediaItemCount ?: 0}"
         )
-        if (currentPlayer == null || !currentPlayer.playWhenReady || currentPlayer.mediaItemCount == 0) {
-            stopSelf()
+        when (decision) {
+            TaskRemovedAction.KEEP_PLAYING -> cancelPendingStop()
+            TaskRemovedAction.KEEP_PAUSED_WITH_GRACE -> schedulePausedGraceStop()
+            TaskRemovedAction.STOP_IMMEDIATELY -> {
+                CrashLogManager.logEvent(applicationContext, "MediaNotification", "Notification dismissed (empty onTaskRemoved)")
+                stopSelf()
+            }
         }
     }
 
@@ -308,7 +406,7 @@ class PixashPlaybackService : MediaSessionService() {
             }
         }
         serviceScope.cancel()
-        CrashLogManager.logEvent(applicationContext, "AudioService", "onDestroy")
+        CrashLogManager.logEvent(applicationContext, "MediaNotification", "Notification dismissed / Service onDestroy")
         mediaSession?.run {
             player.release()
             release()
@@ -319,9 +417,29 @@ class PixashPlaybackService : MediaSessionService() {
     }
 
     companion object {
-        private const val AUDIO_CHANNEL_ID = "default_channel_id"
-        private const val AUDIO_NOTIFICATION_ID = 1001
+        const val PLAYBACK_CHANNEL_ID = "pixash_playback_channel"
+        const val PLAYBACK_NOTIFICATION_ID = 2001
+        const val PAUSED_TASK_REMOVED_GRACE_MS = 5L * 60_000L
         const val EXTRA_OPEN_NOW_PLAYING = "extra_open_now_playing"
         const val ACTION_SLEEP_STOP = "com.example.pixash.ACTION_SLEEP_STOP"
+    }
+}
+
+enum class TaskRemovedAction {
+    KEEP_PLAYING,
+    KEEP_PAUSED_WITH_GRACE,
+    STOP_IMMEDIATELY
+}
+
+fun resolveTaskRemovedDecision(
+    hasPlayer: Boolean,
+    mediaItemCount: Int,
+    playWhenReady: Boolean
+): TaskRemovedAction {
+    if (!hasPlayer || mediaItemCount <= 0) return TaskRemovedAction.STOP_IMMEDIATELY
+    return if (playWhenReady) {
+        TaskRemovedAction.KEEP_PLAYING
+    } else {
+        TaskRemovedAction.KEEP_PAUSED_WITH_GRACE
     }
 }
