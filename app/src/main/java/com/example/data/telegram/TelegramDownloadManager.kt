@@ -9,8 +9,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Environment
+import android.os.StatFs
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -88,12 +91,109 @@ class TelegramDownloadManager(
     private val _cacheUsedBytes = MutableStateFlow(0L)
     val cacheUsedBytes: StateFlow<Long> = _cacheUsedBytes.asStateFlow()
 
+    private val _deviceFreeBytes = MutableStateFlow(Long.MAX_VALUE)
+    val deviceFreeBytes: StateFlow<Long> = _deviceFreeBytes.asStateFlow()
+
+    private val _isLowStorage = MutableStateFlow(false)
+    val isLowStorage: StateFlow<Boolean> = _isLowStorage.asStateFlow()
+
+    private val pendingMobileBytesLock = Any()
+    private var pendingMobileBytesBuffer: Long = 0L
+    private var lastMobileBytesFlushMs: Long = 0L
+
     fun ensureObserverAttached() {
         if (!observerAttached.compareAndSet(false, true)) return
         val clientManager = clientManagerProvider()
         scope.launch {
             clientManager.fileUpdates.collect { tdFile ->
                 handleTdFileUpdate(tdFile)
+            }
+        }
+    }
+
+    fun getDeviceFreeStorageBytes(): Long {
+        return runCatching {
+            val dir = appContext.cacheDir.apply { mkdirs() }
+            val stat = StatFs(dir.absolutePath)
+            stat.availableBytes
+        }.getOrDefault(1024L * 1024L * 1024L)
+    }
+
+    fun refreshStorageStats(): Pair<Long, Boolean> {
+        val free = getDeviceFreeStorageBytes()
+        val low = isLowDeviceStorageBytes(free)
+        _deviceFreeBytes.value = free
+        _isLowStorage.value = low
+        return free to low
+    }
+
+    suspend fun getEffectiveTempLimitMb(): Int {
+        val configured = runCatching {
+            preferencesRepositoryProvider().preferencesFlow.first().telegramTempStorageLimitMb
+        }.getOrDefault(300)
+        val free = getDeviceFreeStorageBytes()
+        _deviceFreeBytes.value = free
+        _isLowStorage.value = isLowDeviceStorageBytes(free)
+        return resolveEffectiveTempLimitMb(configured, free)
+    }
+
+    suspend fun getEffectiveTempLimitBytes(): Long =
+        getEffectiveTempLimitMb().toLong() * 1024L * 1024L
+
+    fun isOnUnmeteredWifi(): Boolean {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    fun isOnMobileOrMeteredNetwork(): Boolean {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return true
+        return !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    fun isStreamAllowed(wifiOnlyEnabled: Boolean, isLocalOfflineFile: Boolean): Boolean {
+        if (isLocalOfflineFile) return true
+        if (!wifiOnlyEnabled) return true
+        return isOnUnmeteredWifi()
+    }
+
+    fun recordStreamedBytesIfCellular(deltaBytes: Long) {
+        if (deltaBytes <= 0L || !isOnMobileOrMeteredNetwork()) return
+        val toFlush: Long
+        val now = android.os.SystemClock.elapsedRealtime()
+        synchronized(pendingMobileBytesLock) {
+            pendingMobileBytesBuffer += deltaBytes
+            if (pendingMobileBytesBuffer >= 256L * 1024L || (now - lastMobileBytesFlushMs) >= 5_000L) {
+                toFlush = pendingMobileBytesBuffer
+                pendingMobileBytesBuffer = 0L
+                lastMobileBytesFlushMs = now
+            } else {
+                toFlush = 0L
+            }
+        }
+        if (toFlush > 0L) {
+            scope.launch {
+                runCatching { preferencesRepositoryProvider().addTelegramMobileDataBytes(toFlush) }
+            }
+        }
+    }
+
+    fun flushPendingMobileDataBytes() {
+        val toFlush: Long
+        synchronized(pendingMobileBytesLock) {
+            toFlush = pendingMobileBytesBuffer
+            pendingMobileBytesBuffer = 0L
+            lastMobileBytesFlushMs = android.os.SystemClock.elapsedRealtime()
+        }
+        if (toFlush > 0L) {
+            scope.launch {
+                runCatching { preferencesRepositoryProvider().addTelegramMobileDataBytes(toFlush) }
             }
         }
     }
@@ -127,15 +227,60 @@ class TelegramDownloadManager(
         val streamId = activeStreamingFileId
         clearActiveStream(streamId)
         _streamBufferState.value = null
+        flushPendingMobileDataBytes()
         if (streamId <= 0) return
-        val clientManager = clientManagerProvider()
-        if (!clientManager.isClientActive()) return
         scope.launch {
-            val entity = daoProvider().getTelegramMediaByFileId(streamId)
+            cleanupTempFileForStream(streamId)
+        }
+    }
+
+    suspend fun cleanupTempFileForStream(fileId: Int, localPathHint: String? = null) = withContext(Dispatchers.IO) {
+        if (fileId <= 0 && localPathHint.isNullOrBlank()) return@withContext
+        cacheMutex.withLock {
+            val dao = daoProvider()
+            val clientManager = clientManagerProvider()
+            val entity = if (fileId > 0) dao.getTelegramMediaByFileId(fileId) else null
             val isPinned = entity?.isOfflinePinned == true ||
-                _downloadStates.value.values.any { it.fileId == streamId && it.isOfflinePinned }
-            if (!isPinned && entity?.isDownloaded != true) {
-                clientManager.pauseDownload(streamId)
+                _downloadStates.value.values.any { it.fileId == fileId && it.isOfflinePinned }
+            if (isPinned) return@withLock
+
+            val resolvedPath = localPathHint ?: entity?.localFilePath
+            if (fileId > 0) {
+                clientManager.cancelAndDeleteFile(fileId, resolvedPath)
+            } else if (!resolvedPath.isNullOrBlank()) {
+                runCatching { File(resolvedPath).delete() }
+            }
+            if (entity != null && !entity.isOfflinePinned) {
+                dao.clearTelegramMediaDownload(entity.messageKey)
+            }
+            if (activeStreamingFileId == fileId) {
+                activeStreamingFileId = 0
+            }
+            val pinnedPaths = dao.getOfflinePinnedFilePaths().map { File(it).absolutePath }.toSet()
+            _cacheUsedBytes.value = collectStreamCacheFiles(pinnedPaths).sumOf { it.length() }
+            refreshStorageStats()
+        }
+    }
+
+    fun cleanupAllNonPinnedStreamingTempFilesAsync() {
+        scope.launch {
+            clearStreamedCache()
+        }
+    }
+
+    fun cleanupOrphanedTempFilesOnStartupAsync() {
+        scope.launch {
+            runCatching {
+                cacheMutex.withLock {
+                    val dao = daoProvider()
+                    val pinnedPaths = dao.getOfflinePinnedFilePaths().map { File(it).absolutePath }.toSet()
+                    for (file in collectStreamCacheFiles(pinnedPaths)) {
+                        runCatching { file.delete() }
+                    }
+                    dao.clearNonPinnedTelegramCacheMetadata()
+                    _cacheUsedBytes.value = collectStreamCacheFiles(pinnedPaths).sumOf { it.length() }
+                    refreshStorageStats()
+                }
             }
         }
     }
@@ -144,8 +289,8 @@ class TelegramDownloadManager(
         scope.launch {
             runCatching {
                 daoProvider().touchTelegramMediaAccessed(messageKey, System.currentTimeMillis())
-                if (isLocalCompleted) {
-                    val limitMb = preferencesRepositoryProvider().preferencesFlow.first().telegramCacheLimitMb
+                if (!isLocalCompleted) {
+                    val limitMb = getEffectiveTempLimitMb()
                     enforceCacheLimit(limitMb)
                 }
             }
@@ -387,6 +532,7 @@ class TelegramDownloadManager(
         val pinnedPaths = dao.getOfflinePinnedFilePaths().map { File(it).absolutePath }.toSet()
         val total = collectStreamCacheFiles(pinnedPaths).sumOf { it.length() }
         _cacheUsedBytes.value = total
+        refreshStorageStats()
         total
     }
 
@@ -400,9 +546,15 @@ class TelegramDownloadManager(
 
             if (clientManager.isClientActive()) {
                 for (item in nonPinnedEntities) {
-                    if (item.fileId > 0 && item.fileId != activeStreamingFileId) {
-                        clientManager.cancelDownload(item.fileId, onlyIfPending = false)
-                        clientManager.deleteTdFile(item.fileId)
+                    if (item.fileId > 0) {
+                        clientManager.cancelAndDeleteFile(item.fileId, item.localFilePath)
+                    }
+                }
+                if (activeStreamingFileId > 0) {
+                    val activeEntity = dao.getTelegramMediaByFileId(activeStreamingFileId)
+                    if (activeEntity?.isOfflinePinned != true) {
+                        clientManager.cancelAndDeleteFile(activeStreamingFileId, activeEntity?.localFilePath)
+                        activeStreamingFileId = 0
                     }
                 }
             }
@@ -417,13 +569,16 @@ class TelegramDownloadManager(
             dao.clearNonPinnedTelegramCacheMetadata()
             val remaining = collectStreamCacheFiles(pinnedPaths).sumOf { it.length() }
             _cacheUsedBytes.value = remaining
+            refreshStorageStats()
             freed
         }
     }
 
     suspend fun enforceCacheLimit(limitMb: Int) = withContext(Dispatchers.IO) {
         cacheMutex.withLock {
-            val limitBytes = limitMb.coerceAtLeast(100).toLong() * 1024L * 1024L
+            val freeBytes = getDeviceFreeStorageBytes()
+            val effectiveMb = resolveEffectiveTempLimitMb(limitMb, freeBytes)
+            val limitBytes = effectiveMb.toLong() * 1024L * 1024L
             val dao = daoProvider()
             val clientManager = clientManagerProvider()
             val pinnedPaths = dao.getOfflinePinnedFilePaths().map { File(it).absolutePath }.toSet()
@@ -431,10 +586,10 @@ class TelegramDownloadManager(
 
             if (currentUsed <= limitBytes) {
                 _cacheUsedBytes.value = currentUsed
+                refreshStorageStats()
                 return@withLock
             }
 
-            // 1. Evict oldest non-pinned tracked media records first
             val nonPinnedOldest = dao.getNonPinnedCachedTelegramMediaOldestFirst()
             for (entity in nonPinnedOldest) {
                 if (currentUsed <= limitBytes) break
@@ -449,13 +604,12 @@ class TelegramDownloadManager(
                     }
                 }
                 if (clientManager.isClientActive() && entity.fileId > 0) {
-                    clientManager.deleteTdFile(entity.fileId)
+                    clientManager.cancelAndDeleteFile(entity.fileId, path)
                 }
                 dao.clearTelegramMediaDownload(entity.messageKey)
                 currentUsed = (currentUsed - deletedBytes).coerceAtLeast(0L)
             }
 
-            // 2. If untracked TDLib streamed files still push over limit, delete oldest files by lastModified
             if (currentUsed > limitBytes) {
                 val activePath = if (activeStreamingFileId > 0) {
                     dao.getTelegramMediaByFileId(activeStreamingFileId)?.localFilePath?.let { File(it).absolutePath }
@@ -473,20 +627,26 @@ class TelegramDownloadManager(
             }
 
             _cacheUsedBytes.value = collectStreamCacheFiles(pinnedPaths).sumOf { it.length() }
+            refreshStorageStats()
         }
     }
 
     private fun collectStreamCacheFiles(pinnedPaths: Set<String>): List<File> {
-        val tdRoot = File(appContext.filesDir, "tdlib_files")
-        if (!tdRoot.exists()) return emptyList()
+        val roots = listOf(
+            File(appContext.cacheDir, "tdlib_files"),
+            File(appContext.filesDir, "tdlib_files") // legacy cleanup support
+        )
         val cacheFolders = listOf("videos", "music", "documents", "temp")
         val files = ArrayList<File>()
-        for (folderName in cacheFolders) {
-            val dir = File(tdRoot, folderName)
-            if (!dir.exists() || !dir.isDirectory) continue
-            dir.walkTopDown()
-                .filter { it.isFile && it.absolutePath !in pinnedPaths }
-                .forEach { files.add(it) }
+        for (tdRoot in roots) {
+            if (!tdRoot.exists()) continue
+            for (folderName in cacheFolders) {
+                val dir = File(tdRoot, folderName)
+                if (!dir.exists() || !dir.isDirectory) continue
+                dir.walkTopDown()
+                    .filter { it.isFile && it.absolutePath !in pinnedPaths }
+                    .forEach { files.add(it) }
+            }
         }
         return files
     }
@@ -502,39 +662,71 @@ class TelegramDownloadManager(
             else -> maxOf(loc.downloadedSize, loc.downloadedPrefixSize, 0L)
         }
 
-        // Persist progress to Room only when tracked or completed to avoid needless DB churn
+        // Only persist download completion/progress for explicitly offline-pinned items (stream-only otherwise)
         val mappedKey = fileIdToMessageKey[file.id] ?: dao.getTelegramMediaByFileId(file.id)?.messageKey
         if (mappedKey != null) {
-            fileIdToMessageKey[file.id] = mappedKey
             val existingState = _downloadStates.value[mappedKey]
-            val shouldUpdateDb = completed || existingState != null
-            if (shouldUpdateDb) {
+            val existingEntity = dao.getTelegramMediaByKey(mappedKey)
+            val isPinnedOffline = existingState != null || existingEntity?.isOfflinePinned == true
+            if (isPinnedOffline) {
+                fileIdToMessageKey[file.id] = mappedKey
+                var finalPath = path
+                if (completed && path != null) {
+                    val relocated = relocateOfflineFileIfNeeded(mappedKey, existingEntity?.fileName, path, file.id)
+                    if (relocated != null) {
+                        finalPath = relocated
+                    }
+                }
                 dao.updateTelegramMediaDownloadProgress(
                     fileId = file.id,
-                    path = path,
+                    path = finalPath,
                     downloadedBytes = downloaded,
                     completed = completed,
                     accessedAt = System.currentTimeMillis()
                 )
-            }
-            if (existingState != null) {
-                applyTdFileToDownloadState(mappedKey, existingState.title, file)
-                updateDownloadNotification()
+                if (existingState != null) {
+                    applyTdFileToDownloadState(mappedKey, existingState.title, file, finalPath)
+                    updateDownloadNotification()
+                }
             }
         }
-
-        if (completed && mappedKey != null) {
-            val limitMb = runCatching {
-                preferencesRepositoryProvider().preferencesFlow.first().telegramCacheLimitMb
-            }.getOrDefault(1024)
-            enforceCacheLimit(limitMb)
-        }
+        calculateCacheUsedBytes()
     }
 
-    private fun applyTdFileToDownloadState(messageKey: String, title: String, file: TdApi.File) {
+    private suspend fun relocateOfflineFileIfNeeded(
+        messageKey: String,
+        fileName: String?,
+        sourcePath: String,
+        fileId: Int
+    ): String? {
+        val offlineDir = File(appContext.filesDir, "telegram_offline").apply { mkdirs() }
+        val src = File(sourcePath)
+        if (!src.exists() || !src.isFile) return null
+        if (src.absolutePath.startsWith(offlineDir.absolutePath)) return src.absolutePath
+        val safeName = (fileName?.takeIf { it.isNotBlank() } ?: src.name)
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val dest = File(offlineDir, "${messageKey}_$safeName")
+        return runCatching {
+            src.copyTo(dest, overwrite = true)
+            if (fileId > 0) {
+                clientManagerProvider().cancelAndDeleteFile(fileId, src.absolutePath)
+            } else {
+                src.delete()
+            }
+            dest.absolutePath
+        }.getOrNull()
+    }
+
+    private fun applyTdFileToDownloadState(
+        messageKey: String,
+        title: String,
+        file: TdApi.File,
+        overrideLocalPath: String? = null
+    ) {
         val loc = file.local
-        val path = loc?.path?.takeIf { it.isNotBlank() }
-        val completed = loc?.isDownloadingCompleted == true && path != null && File(path).exists()
+        val path = overrideLocalPath ?: loc?.path?.takeIf { it.isNotBlank() }
+        val completed = (loc?.isDownloadingCompleted == true || overrideLocalPath != null) &&
+            path != null && File(path).exists()
         val total = maxOf(file.size, file.expectedSize, 0L)
         val downloaded = when {
             loc == null -> 0L
@@ -662,5 +854,19 @@ class TelegramDownloadManager(
     companion object {
         private const val DOWNLOAD_CHANNEL_ID = "pixash_telegram_downloads"
         private const val DOWNLOAD_NOTIFICATION_ID = 4402
+        const val LOW_STORAGE_THRESHOLD_BYTES: Long = 500L * 1024L * 1024L
+        const val LOW_STORAGE_CLAMPED_LIMIT_MB: Int = 100
+    }
+}
+
+fun isLowDeviceStorageBytes(freeBytes: Long): Boolean =
+    freeBytes in 0L until TelegramDownloadManager.LOW_STORAGE_THRESHOLD_BYTES
+
+fun resolveEffectiveTempLimitMb(configuredLimitMb: Int, freeBytes: Long): Int {
+    val safeConfigured = if (configuredLimitMb in setOf(100, 300, 500, 1024)) configuredLimitMb else 300
+    return if (isLowDeviceStorageBytes(freeBytes)) {
+        minOf(safeConfigured, TelegramDownloadManager.LOW_STORAGE_CLAMPED_LIMIT_MB)
+    } else {
+        safeConfigured
     }
 }

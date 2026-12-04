@@ -34,11 +34,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
@@ -61,6 +63,8 @@ import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.ZoomOutMap
 import com.example.BuildConfig
 import com.example.util.SigningInfoHelper
@@ -166,9 +170,12 @@ fun SettingsScreen(
     onSaveTelegramCredentials: (String, String) -> Unit = { _, _ -> },
     onClearTelegramCredentials: () -> Unit = {},
     onSelectTelegramSyncInterval: (Int) -> Unit = {},
-    onSelectTelegramCacheLimit: (Int) -> Unit = {},
+    onSelectTelegramTempLimit: (Int) -> Unit = {},
     onClearTelegramCache: () -> Unit = {},
     onRefreshTelegramCacheUsage: () -> Unit = {},
+    onSetAutoAddPlayedTelegram: (Boolean) -> Unit = {},
+    onSetStreamTelegramWifiOnly: (Boolean) -> Unit = {},
+    onResetTelegramMobileData: () -> Unit = {},
     onOpenTelegram: () -> Unit = {},
     onLogOutTelegram: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -248,9 +255,12 @@ fun SettingsScreen(
             onSaveTelegramCredentials = onSaveTelegramCredentials,
             onClearTelegramCredentials = onClearTelegramCredentials,
             onSelectTelegramSyncInterval = onSelectTelegramSyncInterval,
-            onSelectTelegramCacheLimit = onSelectTelegramCacheLimit,
+            onSelectTelegramTempLimit = onSelectTelegramTempLimit,
             onClearTelegramCache = onClearTelegramCache,
             onRefreshTelegramCacheUsage = onRefreshTelegramCacheUsage,
+            onSetAutoAddPlayedTelegram = onSetAutoAddPlayedTelegram,
+            onSetStreamTelegramWifiOnly = onSetStreamTelegramWifiOnly,
+            onResetTelegramMobileData = onResetTelegramMobileData,
             onOpenTelegram = onOpenTelegram,
             onLogOutTelegram = onLogOutTelegram,
             bottomPadding = 24.dp,
@@ -291,9 +301,12 @@ fun SettingsContent(
     onSaveTelegramCredentials: (String, String) -> Unit = { _, _ -> },
     onClearTelegramCredentials: () -> Unit = {},
     onSelectTelegramSyncInterval: (Int) -> Unit = {},
-    onSelectTelegramCacheLimit: (Int) -> Unit = {},
+    onSelectTelegramTempLimit: (Int) -> Unit = {},
     onClearTelegramCache: () -> Unit = {},
     onRefreshTelegramCacheUsage: () -> Unit = {},
+    onSetAutoAddPlayedTelegram: (Boolean) -> Unit = {},
+    onSetStreamTelegramWifiOnly: (Boolean) -> Unit = {},
+    onResetTelegramMobileData: () -> Unit = {},
     onOpenTelegram: () -> Unit = {},
     onLogOutTelegram: () -> Unit = {},
     bottomPadding: Dp = 24.dp,
@@ -1044,14 +1057,22 @@ fun SettingsContent(
                 maskedApiId = uiState.telegramMaskedApiId,
                 syncIntervalMinutes = uiState.telegramSyncIntervalMinutes,
                 hasSession = uiState.telegramHasSession,
-                cacheLimitMb = uiState.telegramCacheLimitMb,
-                cacheUsedBytes = uiState.telegramCacheUsedBytes,
+                tempLimitMb = uiState.telegramTempStorageLimitMb,
+                tempUsedBytes = uiState.telegramTempStorageUsedBytes,
+                deviceFreeBytes = uiState.telegramDeviceFreeBytes,
+                isLowStorage = uiState.telegramIsLowStorage,
+                autoAddPlayedToList = uiState.autoAddPlayedTelegramToList,
+                streamWifiOnly = uiState.streamTelegramWifiOnly,
+                mobileDataBytes = uiState.telegramMobileDataBytes,
                 onSaveCredentials = onSaveTelegramCredentials,
                 onClearCredentials = onClearTelegramCredentials,
                 onSelectSyncInterval = onSelectTelegramSyncInterval,
-                onSelectCacheLimit = onSelectTelegramCacheLimit,
+                onSelectTempLimit = onSelectTelegramTempLimit,
                 onClearCache = onClearTelegramCache,
                 onRefreshCacheUsage = onRefreshTelegramCacheUsage,
+                onSetAutoAddPlayed = onSetAutoAddPlayedTelegram,
+                onSetStreamWifiOnly = onSetStreamTelegramWifiOnly,
+                onResetMobileData = onResetTelegramMobileData,
                 onOpenTelegram = onOpenTelegram,
                 onLogOutTelegram = onLogOutTelegram
             )
@@ -1403,14 +1424,22 @@ private fun TelegramSettingsCard(
     maskedApiId: String,
     syncIntervalMinutes: Int,
     hasSession: Boolean,
-    cacheLimitMb: Int,
-    cacheUsedBytes: Long,
+    tempLimitMb: Int,
+    tempUsedBytes: Long,
+    deviceFreeBytes: Long,
+    isLowStorage: Boolean,
+    autoAddPlayedToList: Boolean,
+    streamWifiOnly: Boolean,
+    mobileDataBytes: Long,
     onSaveCredentials: (String, String) -> Unit,
     onClearCredentials: () -> Unit,
     onSelectSyncInterval: (Int) -> Unit,
-    onSelectCacheLimit: (Int) -> Unit,
+    onSelectTempLimit: (Int) -> Unit,
     onClearCache: () -> Unit,
     onRefreshCacheUsage: () -> Unit,
+    onSetAutoAddPlayed: (Boolean) -> Unit,
+    onSetStreamWifiOnly: (Boolean) -> Unit,
+    onResetMobileData: () -> Unit,
     onOpenTelegram: () -> Unit,
     onLogOutTelegram: () -> Unit
 ) {
@@ -1607,6 +1636,32 @@ private fun TelegramSettingsCard(
 
             HorizontalDivider(color = glass.dividerColor)
 
+            if (isLowStorage) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(VolumeBoostWarning.copy(alpha = 0.16f))
+                        .border(0.75.dp, VolumeBoostWarning.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("settings_telegram_low_storage_warning"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WarningAmber,
+                        contentDescription = null,
+                        tint = VolumeBoostWarning,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Low phone storage (${formatFileSize(deviceFreeBytes)} free). Temporary buffer capped at 100 MB automatically.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = glass.textPrimary
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1621,37 +1676,43 @@ private fun TelegramSettingsCard(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Stream cache",
+                        text = "Temporary storage limit",
                         style = MaterialTheme.typography.labelLarge,
                         color = glass.textSecondary
                     )
                 }
                 Text(
-                    text = "Used: ${formatFileSize(cacheUsedBytes)}",
+                    text = "Used: ${formatFileSize(tempUsedBytes)}",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = glass.folderTintIcon,
                     modifier = Modifier.testTag("settings_telegram_cache_usage")
                 )
             }
 
+            Text(
+                text = "Temporary storage used right now: ${formatFileSize(tempUsedBytes)}. Streamed parts auto-delete when playback stops or exceeds the limit.",
+                style = MaterialTheme.typography.bodySmall,
+                color = glass.textSecondary
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf(
+                    100 to "100 MB",
+                    300 to "300 MB",
                     500 to "500 MB",
-                    1024 to "1 GB",
-                    2048 to "2 GB",
-                    5120 to "5 GB"
+                    1024 to "1 GB"
                 ).forEach { (limitMb, label) ->
-                    val selected = cacheLimitMb == limitMb
+                    val selected = tempLimitMb == limitMb
                     LiquidGlassPill(
                         selected = selected,
-                        onClick = { onSelectCacheLimit(limitMb) },
+                        onClick = { onSelectTempLimit(limitMb) },
                         modifier = Modifier
                             .weight(1f)
                             .height(38.dp)
-                            .testTag("settings_telegram_cache_$limitMb")
+                            .testTag("settings_telegram_temp_limit_$limitMb")
                     ) {
                         Text(
                             text = label,
@@ -1672,10 +1733,80 @@ private fun TelegramSettingsCard(
                     .testTag("settings_telegram_clear_cache_button")
             ) {
                 Text(
-                    text = "Clear cache",
+                    text = "Clear temporary files now",
                     style = MaterialTheme.typography.labelLarge,
                     color = glass.textPrimary
                 )
+            }
+
+            HorizontalDivider(color = glass.dividerColor)
+
+            SettingsSwitchRow(
+                icon = Icons.Rounded.AutoAwesome,
+                title = "Auto add played Telegram items to my lists",
+                subtitle = "Keep lightweight Telegram Songs and Telegram Videos lists without saving media bytes",
+                checked = autoAddPlayedToList,
+                onCheckedChange = onSetAutoAddPlayed,
+                testTag = "settings_telegram_auto_add_played"
+            )
+
+            HorizontalDivider(color = glass.dividerColor)
+
+            SettingsSwitchRow(
+                icon = Icons.Rounded.Wifi,
+                title = "Stream only on Wi-Fi",
+                subtitle = "Prevent Telegram streaming when on mobile or metered connections",
+                checked = streamWifiOnly,
+                onCheckedChange = onSetStreamWifiOnly,
+                testTag = "settings_telegram_wifi_only"
+            )
+
+            HorizontalDivider(color = glass.dividerColor)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DataUsage,
+                        contentDescription = null,
+                        tint = glass.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = "Mobile data used (streaming)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = glass.textPrimary
+                        )
+                        Text(
+                            text = formatFileSize(mobileDataBytes),
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = glass.folderTintIcon,
+                            modifier = Modifier.testTag("settings_telegram_mobile_data_value")
+                        )
+                    }
+                }
+                LiquidGlassPill(
+                    selected = false,
+                    onClick = onResetMobileData,
+                    modifier = Modifier
+                        .height(34.dp)
+                        .testTag("settings_telegram_reset_mobile_data")
+                ) {
+                    Text(
+                        text = "Reset",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = glass.textPrimary,
+                        modifier = Modifier.padding(horizontal = 14.dp)
+                    )
+                }
             }
 
             HorizontalDivider(color = glass.dividerColor)

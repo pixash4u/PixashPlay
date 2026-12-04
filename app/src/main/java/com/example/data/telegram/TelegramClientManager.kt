@@ -3,11 +3,14 @@ package com.example.data.telegram
 import android.content.Context
 import android.os.Build
 import com.example.BuildConfig
+import com.example.data.local.TelegramMediaEntity
 import com.example.util.CrashLogManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -15,6 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.drinkless.tdlib.Client
@@ -71,8 +75,18 @@ class TelegramClientManager(
     @Volatile
     private var activeUiCount: Int = 0
 
+    @Volatile
+    private var periodicOptimizeJob: Job? = null
+
     private val clientLock = Any()
     private val loggingConfigured = AtomicBoolean(false)
+
+    sealed interface ResolvedTelegramMedia {
+        data class Ready(val entity: TelegramMediaEntity) : ResolvedTelegramMedia
+        data class Unavailable(val message: String) : ResolvedTelegramMedia
+        data class LoggedOut(val message: String) : ResolvedTelegramMedia
+        data class NetworkError(val message: String) : ResolvedTelegramMedia
+    }
 
     private val _authState = MutableStateFlow<TelegramAuthState>(TelegramAuthState.Idle)
     val authState: StateFlow<TelegramAuthState> = _authState.asStateFlow()
@@ -241,6 +255,9 @@ class TelegramClientManager(
                 _lastError.value = null
                 _authState.value = TelegramAuthState.Ready()
                 scope.launch {
+                    disableAllAutoDownloads()
+                    optimizeStorage(maxSizeBytes = DEFAULT_OPTIMIZE_MAX_BYTES)
+                    startPeriodicOptimizeLoop()
                     val meResult = send(TdApi.GetMe())
                     meResult.onSuccess { user ->
                         val name = listOfNotNull(user.firstName, user.lastName)
@@ -255,10 +272,17 @@ class TelegramClientManager(
                 }
             }
             is TdApi.AuthorizationStateLoggingOut -> {
+                periodicOptimizeJob?.cancel()
+                periodicOptimizeJob = null
                 _authState.value = TelegramAuthState.LoggingOut
             }
-            is TdApi.AuthorizationStateClosing -> Unit
+            is TdApi.AuthorizationStateClosing -> {
+                periodicOptimizeJob?.cancel()
+                periodicOptimizeJob = null
+            }
             is TdApi.AuthorizationStateClosed -> {
+                periodicOptimizeJob?.cancel()
+                periodicOptimizeJob = null
                 val shouldRecreate = synchronized(clientLock) {
                     client = null
                     val flag = recreateOnClose
@@ -278,6 +302,56 @@ class TelegramClientManager(
         }
     }
 
+    private suspend fun disableAllAutoDownloads() {
+        val disabledSettings = TdApi.AutoDownloadSettings(
+            false, // isAutoDownloadEnabled
+            0,     // maxPhotoFileSize
+            0L,    // maxVideoFileSize
+            0L,    // maxOtherFileSize
+            0,     // videoUploadBitrate
+            false, // preloadLargeVideos
+            false, // preloadNextAudio
+            false, // preloadStories
+            true   // useLessDataForCalls
+        )
+        runCatching {
+            send(TdApi.SetAutoDownloadSettings(disabledSettings, TdApi.NetworkTypeMobile()))
+            send(TdApi.SetAutoDownloadSettings(disabledSettings, TdApi.NetworkTypeWiFi()))
+            send(TdApi.SetAutoDownloadSettings(disabledSettings, TdApi.NetworkTypeOther()))
+        }
+    }
+
+    private fun startPeriodicOptimizeLoop() {
+        periodicOptimizeJob?.cancel()
+        periodicOptimizeJob = scope.launch {
+            while (isActive && isClientActive()) {
+                delay(PERIODIC_OPTIMIZE_INTERVAL_MS)
+                if (!isActive || !isClientActive()) break
+                optimizeStorage(maxSizeBytes = DEFAULT_OPTIMIZE_MAX_BYTES)
+            }
+        }
+    }
+
+    suspend fun optimizeStorage(
+        maxSizeBytes: Long = DEFAULT_OPTIMIZE_MAX_BYTES,
+        ttlSeconds: Int = 1800,
+        immunityDelaySeconds: Int = 120
+    ): Result<Unit> {
+        if (!isClientActive()) return Result.success(Unit)
+        val req = TdApi.OptimizeStorage(
+            maxSizeBytes.coerceAtLeast(20L * 1024L * 1024L),
+            ttlSeconds.coerceAtLeast(60),
+            -1,
+            immunityDelaySeconds.coerceAtLeast(0),
+            null,
+            null,
+            null,
+            false,
+            20
+        )
+        return send(req).map { Unit }
+    }
+
     private fun sendTdlibParameters() {
         val creds = credentialsStore.loadCredentials()
         if (creds == null) {
@@ -285,16 +359,16 @@ class TelegramClientManager(
             return
         }
         val dbDir = File(appContext.filesDir, "tdlib_db").apply { mkdirs() }
-        val filesDir = File(appContext.filesDir, "tdlib_files").apply { mkdirs() }
+        val filesDir = File(appContext.cacheDir, "tdlib_files").apply { mkdirs() }
         val params = TdApi.SetTdlibParameters(
             false,
             dbDir.absolutePath,
             filesDir.absolutePath,
             ByteArray(0),
-            true,
-            true,
-            true,
-            false,
+            false, // useFileDatabase = false (App Room DB keeps metadata)
+            true,  // useChatInfoDatabase
+            false, // useMessageDatabase = false (minimal TDLib storage)
+            false, // useSecretChats
             creds.apiId,
             creds.apiHash,
             Locale.getDefault().language.ifBlank { "en" },
@@ -373,6 +447,7 @@ class TelegramClientManager(
         if (activeClient == null) {
             runCatching { File(appContext.filesDir, "tdlib_db").deleteRecursively() }
             runCatching { File(appContext.filesDir, "tdlib_files").deleteRecursively() }
+            runCatching { File(appContext.cacheDir, "tdlib_files").deleteRecursively() }
             _authState.value = if (credentialsStore.hasCredentials()) {
                 TelegramAuthState.Idle
             } else {
@@ -447,11 +522,69 @@ class TelegramClientManager(
         return send(TdApi.DeleteFile(fileId)).map { Unit }
     }
 
+    suspend fun cancelAndDeleteFile(fileId: Int, localPathHint: String? = null): Boolean {
+        var cleaned = false
+        if (fileId > 0 && isClientActive()) {
+            runCatching { send(TdApi.CancelDownloadFile(fileId, false)) }
+            cleaned = send(TdApi.DeleteFile(fileId)).isSuccess
+        }
+        if (!localPathHint.isNullOrBlank()) {
+            runCatching {
+                val f = File(localPathHint)
+                if (f.exists() && f.delete()) {
+                    cleaned = true
+                }
+            }
+        }
+        return cleaned
+    }
+
     suspend fun getMessage(chatId: Long, messageId: Long): Result<TdApi.Message> {
         if (chatId == 0L || messageId == 0L) {
             return Result.failure(TdApiException(404, "Message not available."))
         }
         return send(TdApi.GetMessage(chatId, messageId))
+    }
+
+    suspend fun resolveFreshMessageMedia(
+        chatId: Long,
+        messageId: Long,
+        channelTitleFallback: String = "Telegram"
+    ): ResolvedTelegramMedia {
+        if (chatId == 0L || messageId == 0L) {
+            return ResolvedTelegramMedia.Unavailable("This Telegram item is missing message details.")
+        }
+        if (!ensureStarted()) {
+            return ResolvedTelegramMedia.LoggedOut("Sign in to Telegram to play this item.")
+        }
+        val ready = awaitReady(timeoutMs = 12_000L)
+        if (ready is TelegramAuthState.WaitPhoneNumber ||
+            ready is TelegramAuthState.WaitCode ||
+            ready is TelegramAuthState.WaitPassword ||
+            ready is TelegramAuthState.NeedsApiCredentials
+        ) {
+            return ResolvedTelegramMedia.LoggedOut("Sign in to Telegram to play this item.")
+        }
+        if (ready !is TelegramAuthState.Ready) {
+            return ResolvedTelegramMedia.NetworkError(
+                _lastError.value ?: "Unable to connect to Telegram. Check your internet and try again."
+            )
+        }
+        val msgRes = getMessage(chatId, messageId)
+        val msg = msgRes.getOrElse { throwable ->
+            val tdErr = throwable as? TdApiException
+            return when {
+                tdErr?.isFileUnavailable == true ->
+                    ResolvedTelegramMedia.Unavailable("No longer available on Telegram.")
+                tdErr?.isNetworkError == true ->
+                    ResolvedTelegramMedia.NetworkError(tdErr.message)
+                else ->
+                    ResolvedTelegramMedia.Unavailable(throwable.message ?: "No longer available on Telegram.")
+            }
+        }
+        val extracted = extractTelegramMediaFromMessage(msg, channelTitleFallback)
+            ?: return ResolvedTelegramMedia.Unavailable("No longer available on Telegram.")
+        return ResolvedTelegramMedia.Ready(extracted)
     }
 
     suspend fun getMessageLink(chatId: Long, messageId: Long): Result<String> {
@@ -489,7 +622,8 @@ class TelegramClientManager(
         fileId: Int,
         offset: Long,
         minBytesNeeded: Long,
-        timeoutMs: Long = 20_000L
+        timeoutMs: Long = 20_000L,
+        limitBytes: Long = DEFAULT_STREAM_LOOKAHEAD_BYTES
     ): Result<TdApi.File> {
         if (fileId <= 0) return Result.failure(TdApiException(404, "This Telegram file is unavailable."))
         if (!ensureStarted()) {
@@ -516,7 +650,8 @@ class TelegramClientManager(
         }
 
         val safeOffset = offset.coerceAtLeast(0L)
-        val downloadRes = send(TdApi.DownloadFile(fileId, 32, safeOffset, 0L, false))
+        val safeLimit = limitBytes.coerceAtLeast(minBytesNeeded.coerceAtLeast(DEFAULT_STREAM_LOOKAHEAD_BYTES))
+        val downloadRes = send(TdApi.DownloadFile(fileId, 32, safeOffset, safeLimit, false))
         if (downloadRes.isFailure) {
             return Result.failure(downloadRes.exceptionOrNull() ?: TdApiException(500, "Failed to start Telegram download."))
         }
@@ -582,5 +717,11 @@ class TelegramClientManager(
             msg.isNotBlank() -> msg
             else -> "Telegram request failed (code $code)."
         }
+    }
+
+    companion object {
+        const val DEFAULT_STREAM_LOOKAHEAD_BYTES: Long = 28L * 1024L * 1024L
+        private const val DEFAULT_OPTIMIZE_MAX_BYTES: Long = 256L * 1024L * 1024L
+        private const val PERIODIC_OPTIMIZE_INTERVAL_MS: Long = 30L * 60L * 1000L
     }
 }

@@ -1186,12 +1186,22 @@ fun VideoPlayerScreen(
                                 } else {
                                     "Buffering Telegram stream…"
                                 }
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White,
-                                    maxLines = 1
-                                )
+                                Column {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White,
+                                        maxLines = 1
+                                    )
+                                    if (buf.isLowStorageWarning || uiState.isLowDeviceStorage) {
+                                        Text(
+                                            text = "Low storage: 100 MB rolling buffer",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = glass.accentGlow,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

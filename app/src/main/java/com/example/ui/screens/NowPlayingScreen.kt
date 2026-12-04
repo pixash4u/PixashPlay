@@ -1284,11 +1284,16 @@ private fun NowPlayingStreamStatusBanner(
             }
         }
         audioState.isBuffering || (buf?.isBuffering == true) -> {
-            val label = if (buf != null && !buf.isLocalPlayback && buf.totalBytes > 0L) {
+            val baseLabel = if (buf != null && !buf.isLocalPlayback && buf.totalBytes > 0L) {
                 val pct = (buf.progress * 100f).toInt().coerceIn(0, 100)
                 "Buffering $pct% • ${formatFileSize(buf.downloadedBytes)} / ${formatFileSize(buf.totalBytes)}"
             } else {
                 "Buffering stream…"
+            }
+            val label = if (buf?.isLowStorageWarning == true && !buf.isLocalPlayback) {
+                "$baseLabel • Low storage (100 MB cap)"
+            } else {
+                baseLabel
             }
             Row(
                 modifier = Modifier

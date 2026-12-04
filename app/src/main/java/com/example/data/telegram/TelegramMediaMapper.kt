@@ -3,9 +3,12 @@ package com.example.data.telegram
 import android.util.Base64
 import com.example.data.local.TelegramChannelEntity
 import com.example.data.local.TelegramMediaEntity
+import com.example.data.local.TelegramPlayedItemEntity
 import com.example.data.model.MediaItemModel
 import com.example.data.model.SortOption
 import com.example.data.model.SortOrder
+import com.example.data.model.TelegramPlayedSortOption
+import com.example.data.model.VirtualFolders
 import com.example.data.model.resolveResolutionBadge
 import org.drinkless.tdlib.TdApi
 import java.io.File
@@ -297,7 +300,7 @@ fun telegramMediaToModel(entity: TelegramMediaEntity): MediaItemModel {
         height = entity.height,
         isVideo = entity.isVideo,
         formatLabel = formatLabel,
-        filePath = entity.localFilePath.orEmpty(),
+        filePath = if (entity.isOfflinePinned && entity.isDownloaded) entity.localFilePath.orEmpty() else "",
         displayName = entity.fileName
     )
 }
@@ -305,6 +308,77 @@ fun telegramMediaToModel(entity: TelegramMediaEntity): MediaItemModel {
 private object UriStringHelper {
     fun toFileUri(path: String): String =
         if (path.startsWith("file://")) path else File(path).toURI().toString()
+}
+
+fun telegramPlayedItemToModel(entity: TelegramPlayedItemEntity): MediaItemModel {
+    val tgUri = buildTelegramUri(
+        chatId = entity.chatId,
+        messageId = entity.messageId,
+        fileId = entity.fileId,
+        sizeBytes = entity.sizeBytes,
+        mimeType = entity.mimeType,
+        fileName = entity.fileName
+    )
+    val artUri = entity.thumbnailPath?.takeIf { it.isNotBlank() && File(it).exists() }?.let { UriStringHelper.toFileUri(it) }
+    val fmt = entity.formatLabel.ifBlank {
+        resolveResolutionBadge(0, 0, entity.fileName.ifBlank { entity.mimeType })
+            .ifBlank { if (entity.isVideo) "VIDEO" else "AUDIO" }
+    }
+    return MediaItemModel(
+        id = entity.messageId,
+        uri = tgUri,
+        title = entity.title,
+        artist = entity.channelTitle.ifBlank { "Telegram" },
+        album = entity.fileName.ifBlank { entity.channelTitle.ifBlank { "Telegram" } },
+        albumArtUri = artUri,
+        durationMs = entity.durationSec.toLong() * 1000L,
+        sizeBytes = entity.sizeBytes,
+        dateAddedSec = if (entity.dateSec > 0L) entity.dateSec else entity.addedAt / 1000L,
+        folderName = entity.channelTitle.ifBlank { "Telegram" },
+        folderPath = if (entity.isVideo) VirtualFolders.TELEGRAM_VIDEOS_PATH else VirtualFolders.TELEGRAM_SONGS_PATH,
+        mimeType = entity.mimeType,
+        width = 0,
+        height = 0,
+        isVideo = entity.isVideo,
+        formatLabel = fmt,
+        filePath = "",
+        displayName = entity.fileName
+    )
+}
+
+fun sortAndFilterTelegramPlayedItems(
+    items: List<TelegramPlayedItemEntity>,
+    sortOption: TelegramPlayedSortOption,
+    selectedChatId: Long?,
+    query: String = ""
+): List<TelegramPlayedItemEntity> {
+    val cleanQuery = query.trim().lowercase()
+    val filtered = items.filter { item ->
+        val matchesChat = selectedChatId == null || item.chatId == selectedChatId
+        val matchesQuery = cleanQuery.isBlank() ||
+            item.title.lowercase().contains(cleanQuery) ||
+            item.channelTitle.lowercase().contains(cleanQuery) ||
+            item.fileName.lowercase().contains(cleanQuery)
+        matchesChat && matchesQuery
+    }
+    return when (sortOption) {
+        TelegramPlayedSortOption.LAST_PLAYED -> filtered.sortedWith(
+            compareByDescending<TelegramPlayedItemEntity> { it.lastPlayedAt }
+                .thenByDescending { it.addedAt }
+        )
+        TelegramPlayedSortOption.NAME -> filtered.sortedWith(
+            compareBy<TelegramPlayedItemEntity> { it.title.lowercase() }
+                .thenByDescending { it.lastPlayedAt }
+        )
+        TelegramPlayedSortOption.CHANNEL -> filtered.sortedWith(
+            compareBy<TelegramPlayedItemEntity> { it.channelTitle.lowercase() }
+                .thenByDescending { it.lastPlayedAt }
+        )
+        TelegramPlayedSortOption.DATE_ADDED -> filtered.sortedWith(
+            compareByDescending<TelegramPlayedItemEntity> { it.addedAt }
+                .thenByDescending { it.lastPlayedAt }
+        )
+    }
 }
 
 fun sortAndFilterTelegramChannels(

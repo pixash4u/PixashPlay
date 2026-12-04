@@ -277,3 +277,34 @@ data class TelegramMediaEntity(
     val lastAccessedAt: Long = 0L
 )
 
+@Immutable
+@Entity(
+    tableName = "telegram_played_items",
+    indices = [
+        Index(value = ["isVideo", "lastPlayedAt"]),
+        Index(value = ["chatId"])
+    ]
+)
+data class TelegramPlayedItemEntity(
+    @PrimaryKey val messageKey: String, // "${chatId}_${messageId}"
+    val chatId: Long,
+    val messageId: Long,
+    val fileId: Int = 0,
+    val title: String,
+    val caption: String = "",
+    val fileName: String = "",
+    val isVideo: Boolean,
+    val mimeType: String,
+    val formatLabel: String = "",
+    val durationSec: Int = 0,
+    val sizeBytes: Long = 0L,
+    val dateSec: Long = 0L,
+    val channelTitle: String = "",
+    val thumbnailPath: String? = null,
+    val miniThumbnailBase64: String? = null,
+    val lastPlayedAt: Long = System.currentTimeMillis(),
+    val playCount: Int = 1,
+    val lastPositionMs: Long = 0L,
+    val addedAt: Long = System.currentTimeMillis()
+)
+

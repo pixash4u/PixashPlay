@@ -56,7 +56,8 @@ class PixashApplication : Application(), ImageLoaderFactory {
             mediaRepository = mediaRepository,
             audioEffectsManager = audioEffectsManager,
             localStreamProxyServerProvider = { localStreamProxyServer },
-            telegramDownloadManagerProvider = { telegramDownloadManager }
+            telegramDownloadManagerProvider = { telegramDownloadManager },
+            preferencesRepositoryProvider = { preferencesRepository }
         )
     }
 
@@ -67,7 +68,9 @@ class PixashApplication : Application(), ImageLoaderFactory {
     val localStreamProxyServer: LocalStreamProxyServer by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         LocalStreamProxyServer(
             appContext = this,
-            telegramClientManagerProvider = { telegramClientManager }
+            telegramClientManagerProvider = { telegramClientManager },
+            telegramDownloadManagerProvider = { telegramDownloadManager },
+            preferencesRepositoryProvider = { preferencesRepository }
         )
     }
 
@@ -95,7 +98,8 @@ class PixashApplication : Application(), ImageLoaderFactory {
         TelegramDataSource.Factory(
             clientManagerProvider = { telegramClientManager },
             daoProvider = { database.pixashDao() },
-            downloadManagerProvider = { telegramDownloadManager }
+            downloadManagerProvider = { telegramDownloadManager },
+            preferencesRepositoryProvider = { preferencesRepository }
         )
     }
 
@@ -128,6 +132,8 @@ class PixashApplication : Application(), ImageLoaderFactory {
             CrashLogManager.installUncaughtExceptionHandler(this)
             CrashLogManager.logEvent(this, "Timing", "Application.onCreate (+${elapsedSinceProcessMs}ms from class init)")
         }
+        // Clean orphaned non-pinned Telegram temp files asynchronously without initializing TDLib
+        telegramDownloadManager.cleanupOrphanedTempFilesOnStartupAsync()
     }
 
     companion object {

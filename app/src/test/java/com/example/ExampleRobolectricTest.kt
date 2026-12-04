@@ -106,7 +106,8 @@ class ExampleRobolectricTest {
         PixashDatabase.MIGRATION_7_8,
         PixashDatabase.MIGRATION_8_9,
         PixashDatabase.MIGRATION_9_10,
-        PixashDatabase.MIGRATION_10_11
+        PixashDatabase.MIGRATION_10_11,
+        PixashDatabase.MIGRATION_11_12
       )
       .allowMainThreadQueries()
       .build()

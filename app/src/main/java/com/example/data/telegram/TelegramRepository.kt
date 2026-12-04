@@ -145,15 +145,20 @@ class TelegramRepository(
                 val local = file.local ?: return
                 val path = local.path?.takeIf { it.isNotBlank() } ?: return
                 if (local.isDownloadingCompleted && File(path).exists()) {
-                    dao.updateTelegramThumbnailPathByFileId(file.id, path)
-                    dao.updateTelegramAvatarPathByFileId(file.id, path)
-                    dao.updateTelegramMediaDownloadProgress(
-                        fileId = file.id,
-                        path = path,
-                        downloadedBytes = maxOf(file.size, file.expectedSize, local.downloadedSize),
-                        completed = true,
-                        accessedAt = System.currentTimeMillis()
-                    )
+                    val diskFile = File(path)
+                    val isThumbnail = path.contains("${File.separator}thumbnails${File.separator}") ||
+                        path.contains("${File.separator}profile_photos${File.separator}")
+                    if (isThumbnail) {
+                        if (diskFile.length() <= MAX_THUMBNAIL_BYTES) {
+                            dao.updateTelegramThumbnailPathByFileId(file.id, path)
+                            dao.updateTelegramAvatarPathByFileId(file.id, path)
+                            pruneThumbnailCacheIfNeeded()
+                        } else {
+                            runCatching {
+                                clientManager.cancelAndDeleteFile(file.id, path)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -393,10 +398,41 @@ class TelegramRepository(
         dao.clearAllTelegramData()
     }
 
-    fun requestThumbnailDownloadOnce(fileId: Int, priority: Int = 2) {
+    suspend fun upsertResolvedMedia(entity: TelegramMediaEntity) {
+        dao.upsertTelegramMediaItem(entity)
+        dao.updatePlayedTelegramMetadata(
+            messageKey = entity.messageKey,
+            fileId = entity.fileId,
+            title = entity.title,
+            durationSec = entity.durationSec,
+            sizeBytes = entity.sizeBytes
+        )
+    }
+
+    fun requestThumbnailDownloadOnce(fileId: Int, priority: Int = 2, knownSizeBytes: Long = 0L) {
         if (fileId <= 0) return
+        if (knownSizeBytes > MAX_THUMBNAIL_BYTES) return
         if (requestedThumbFileIds.add(fileId)) {
             clientManager.requestSmallFileDownload(fileId, priority)
+        }
+    }
+
+    private fun pruneThumbnailCacheIfNeeded() {
+        val tdCacheRoot = File(appContext.cacheDir, "tdlib_files")
+        if (!tdCacheRoot.exists()) return
+        val thumbFiles = listOf("thumbnails", "profile_photos")
+            .map { File(tdCacheRoot, it) }
+            .filter { it.exists() && it.isDirectory }
+            .flatMap { dir -> dir.walkTopDown().filter { it.isFile }.toList() }
+            .sortedBy { it.lastModified() }
+        var total = thumbFiles.sumOf { it.length() }
+        if (total <= MAX_THUMBNAIL_CACHE_BYTES) return
+        for (f in thumbFiles) {
+            if (total <= MAX_THUMBNAIL_CACHE_BYTES) break
+            val len = f.length()
+            if (runCatching { f.delete() }.getOrDefault(false)) {
+                total = (total - len).coerceAtLeast(0L)
+            }
         }
     }
 
@@ -466,5 +502,7 @@ class TelegramRepository(
 
     companion object {
         const val PAGE_SIZE = 50
+        const val MAX_THUMBNAIL_BYTES: Long = 24_576L // ~20 KB max thumbnail size
+        const val MAX_THUMBNAIL_CACHE_BYTES: Long = 20L * 1024L * 1024L // 20 MB bounded cache
     }
 }

@@ -23,9 +23,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DamagedVideoRangeEntity::class,
         CachedMediaEntity::class,
         TelegramChannelEntity::class,
-        TelegramMediaEntity::class
+        TelegramMediaEntity::class,
+        TelegramPlayedItemEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 abstract class PixashDatabase : RoomDatabase() {
@@ -318,6 +319,44 @@ abstract class PixashDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `telegram_played_items` (
+                        `messageKey` TEXT NOT NULL,
+                        `chatId` INTEGER NOT NULL,
+                        `messageId` INTEGER NOT NULL,
+                        `fileId` INTEGER NOT NULL DEFAULT 0,
+                        `title` TEXT NOT NULL,
+                        `caption` TEXT NOT NULL DEFAULT '',
+                        `fileName` TEXT NOT NULL DEFAULT '',
+                        `isVideo` INTEGER NOT NULL,
+                        `mimeType` TEXT NOT NULL,
+                        `formatLabel` TEXT NOT NULL DEFAULT '',
+                        `durationSec` INTEGER NOT NULL DEFAULT 0,
+                        `sizeBytes` INTEGER NOT NULL DEFAULT 0,
+                        `dateSec` INTEGER NOT NULL DEFAULT 0,
+                        `channelTitle` TEXT NOT NULL DEFAULT '',
+                        `thumbnailPath` TEXT,
+                        `miniThumbnailBase64` TEXT,
+                        `lastPlayedAt` INTEGER NOT NULL DEFAULT 0,
+                        `playCount` INTEGER NOT NULL DEFAULT 1,
+                        `lastPositionMs` INTEGER NOT NULL DEFAULT 0,
+                        `addedAt` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`messageKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_telegram_played_items_isVideo_lastPlayedAt` ON `telegram_played_items` (`isVideo`, `lastPlayedAt`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_telegram_played_items_chatId` ON `telegram_played_items` (`chatId`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): PixashDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -335,7 +374,8 @@ abstract class PixashDatabase : RoomDatabase() {
                         MIGRATION_7_8,
                         MIGRATION_8_9,
                         MIGRATION_9_10,
-                        MIGRATION_10_11
+                        MIGRATION_10_11,
+                        MIGRATION_11_12
                     )
                     .build()
                     .also { INSTANCE = it }

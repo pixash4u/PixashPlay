@@ -118,16 +118,21 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Scale
 import com.example.R
+import com.example.data.local.TelegramPlayedItemEntity
 import com.example.data.model.MediaItemModel
 import com.example.data.model.SortOption
 import com.example.data.model.SortOrder
 import com.example.data.model.TabScrollPosition
+import com.example.data.model.TelegramPlayedSortOption
+import com.example.data.model.formatFileSize
 import com.example.data.telegram.TelegramAuthState
 import com.example.data.telegram.TelegramDownloadStatus
 import com.example.ui.components.LiquidGlassDialog
 import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.LiquidGlassPill
 import com.example.ui.components.LiquidGlassSurface
+import com.example.ui.components.TelegramPlayedListView
+import com.example.ui.components.TelegramVirtualFolderCard
 import com.example.ui.theme.LocalPixashColors
 import com.example.ui.theme.PixashCyan
 import com.example.ui.theme.PixashElectricBlue
@@ -139,6 +144,11 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.File
+
+private sealed interface PendingTelegramDownloadConfirm {
+    data class Single(val messageKey: String, val title: String, val sizeBytes: Long) : PendingTelegramDownloadConfirm
+    data class Multi(val count: Int, val totalBytes: Long) : PendingTelegramDownloadConfirm
+}
 
 @Composable
 fun TelegramScreen(
@@ -188,6 +198,25 @@ fun TelegramScreen(
     mediaScrollPosition: TabScrollPosition = TabScrollPosition(),
     onSaveChannelsScroll: (Int, Int) -> Unit = { _, _ -> },
     onSaveMediaScroll: (Int, Int) -> Unit = { _, _ -> },
+    playedSongs: List<TelegramPlayedItemEntity> = emptyList(),
+    playedVideos: List<TelegramPlayedItemEntity> = emptyList(),
+    playedSongsTotalCount: Int = 0,
+    playedVideosTotalCount: Int = 0,
+    playedSongsSort: TelegramPlayedSortOption = TelegramPlayedSortOption.LAST_PLAYED,
+    playedVideosSort: TelegramPlayedSortOption = TelegramPlayedSortOption.LAST_PLAYED,
+    playedSongsChannelFilter: Long? = null,
+    playedVideosChannelFilter: Long? = null,
+    playedChannelsSongs: List<Pair<Long, String>> = emptyList(),
+    playedChannelsVideos: List<Pair<Long, String>> = emptyList(),
+    onOpenPlayedList: (Boolean?) -> Unit = {},
+    onPlayPlayedItem: (TelegramPlayedItemEntity, List<TelegramPlayedItemEntity>) -> Unit = { _, _ -> },
+    onPlayAllPlayedList: (Boolean, Boolean) -> Unit = { _, _ -> },
+    onToggleFavoritePlayedItem: (TelegramPlayedItemEntity) -> Unit = {},
+    onAddPlayedItemToPlaylist: (TelegramPlayedItemEntity) -> Unit = {},
+    onRemovePlayedItem: (String) -> Unit = {},
+    onClearPlayedList: (Boolean) -> Unit = {},
+    onSelectPlayedSort: (Boolean, TelegramPlayedSortOption) -> Unit = { _, _ -> },
+    onSelectPlayedChannel: (Boolean, Long?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val glass = LocalPixashColors.current
@@ -195,11 +224,13 @@ fun TelegramScreen(
     BackHandler(
         enabled = !embeddedInTab ||
             uiState.selectedMessageKeys.isNotEmpty() ||
+            uiState.activePlayedListIsVideo != null ||
             uiState.isDownloadsView ||
             uiState.selectedChatId != null
     ) {
         when {
             uiState.selectedMessageKeys.isNotEmpty() -> onClearSelection()
+            uiState.activePlayedListIsVideo != null -> onOpenPlayedList(null)
             uiState.isDownloadsView -> onToggleDownloadsView()
             uiState.selectedChatId != null -> onSelectChannel(null)
             !embeddedInTab -> onBack()
@@ -208,6 +239,7 @@ fun TelegramScreen(
 
     var showSortMenu by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    var pendingDownloadConfirm by remember { mutableStateOf<PendingTelegramDownloadConfirm?>(null) }
 
     val hasCachedLibrary = uiState.channels.isNotEmpty() || uiState.mediaItems.isNotEmpty()
     val showLibraryBody = when (uiState.authState) {
@@ -276,7 +308,14 @@ fun TelegramScreen(
                     }
                     LiquidGlassPill(
                         selected = true,
-                        onClick = onDownloadSelected,
+                        onClick = {
+                            val selectedItems = uiState.mediaItems.filter { it.messageKey in uiState.selectedMessageKeys }
+                            val totalBytes = selectedItems.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+                            pendingDownloadConfirm = PendingTelegramDownloadConfirm.Multi(
+                                count = uiState.selectedMessageKeys.size,
+                                totalBytes = totalBytes
+                            )
+                        },
                         modifier = Modifier
                             .height(42.dp)
                             .testTag("telegram_download_selected_button")
@@ -306,10 +345,11 @@ fun TelegramScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (!embeddedInTab || uiState.isDownloadsView || uiState.selectedChatId != null) {
+                    if (!embeddedInTab || uiState.activePlayedListIsVideo != null || uiState.isDownloadsView || uiState.selectedChatId != null) {
                         LiquidGlassIconButton(
                             onClick = {
                                 when {
+                                    uiState.activePlayedListIsVideo != null -> onOpenPlayedList(null)
                                     uiState.isDownloadsView -> onToggleDownloadsView()
                                     uiState.selectedChatId != null -> onSelectChannel(null)
                                     else -> onBack()
@@ -327,32 +367,38 @@ fun TelegramScreen(
                     }
 
                     Column(modifier = Modifier.weight(1f)) {
+                        val playedListFlag = uiState.activePlayedListIsVideo
                         val headerTitle = when {
+                            playedListFlag == true -> "My list: Videos"
+                            playedListFlag == false -> "My list: Songs"
                             uiState.isDownloadsView -> "Telegram Downloads"
                             uiState.selectedChatId != null -> uiState.selectedChannelTitle ?: "Channel"
                             else -> stringResource(R.string.telegram_title)
                         }
-                        val headerSubtitle = if (uiState.isDownloadsView) {
-                            "${uiState.downloadsItems.size} offline & active file(s)"
-                        } else when (val auth = uiState.authState) {
-                            is TelegramAuthState.NeedsApiCredentials -> "API setup required"
-                            is TelegramAuthState.WaitPhoneNumber -> "Sign in with phone"
-                            is TelegramAuthState.WaitCode -> "Enter verification code"
-                            is TelegramAuthState.WaitPassword -> "Two-step verification"
-                            is TelegramAuthState.LoggingOut -> "Logging out…"
-                            is TelegramAuthState.Ready -> {
-                                val namePart = auth.displayName.takeIf { it.isNotBlank() } ?: "Connected"
-                                if (uiState.selectedChatId != null) {
-                                    "${uiState.mediaItems.size} media files"
-                                } else if (uiState.isFoldersView) {
-                                    "$namePart • ${uiState.channels.size} folders"
-                                } else {
-                                    "$namePart • ${uiState.mediaItems.size} files"
+                        val headerSubtitle = when {
+                            playedListFlag == true -> "$playedVideosTotalCount saved stream link(s)"
+                            playedListFlag == false -> "$playedSongsTotalCount saved stream link(s)"
+                            uiState.isDownloadsView -> "${uiState.downloadsItems.size} offline & active file(s)"
+                            else -> when (val auth = uiState.authState) {
+                                is TelegramAuthState.NeedsApiCredentials -> "API setup required"
+                                is TelegramAuthState.WaitPhoneNumber -> "Sign in with phone"
+                                is TelegramAuthState.WaitCode -> "Enter verification code"
+                                is TelegramAuthState.WaitPassword -> "Two-step verification"
+                                is TelegramAuthState.LoggingOut -> "Logging out…"
+                                is TelegramAuthState.Ready -> {
+                                    val namePart = auth.displayName.takeIf { it.isNotBlank() } ?: "Connected"
+                                    if (uiState.selectedChatId != null) {
+                                        "${uiState.mediaItems.size} media files"
+                                    } else if (uiState.isFoldersView) {
+                                        "$namePart • ${uiState.channels.size} folders"
+                                    } else {
+                                        "$namePart • ${uiState.mediaItems.size} files"
+                                    }
                                 }
+                                else -> if (hasCachedLibrary) "Cached offline library" else "Connecting…"
                             }
-                            else -> if (hasCachedLibrary) "Cached offline library" else "Connecting…"
                         }
-                        if (!embeddedInTab || uiState.isDownloadsView || uiState.selectedChatId != null) {
+                        if (!embeddedInTab || playedListFlag != null || uiState.isDownloadsView || uiState.selectedChatId != null) {
                             Text(
                                 text = headerTitle,
                                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
@@ -641,6 +687,30 @@ fun TelegramScreen(
                 .fillMaxWidth()
         ) {
             when {
+                uiState.activePlayedListIsVideo != null -> {
+                    val isVideoList = uiState.activePlayedListIsVideo == true
+                    TelegramPlayedListView(
+                        title = if (isVideoList) "My list: Videos" else "My list: Songs",
+                        isVideo = isVideoList,
+                        items = if (isVideoList) playedVideos else playedSongs,
+                        totalCount = if (isVideoList) playedVideosTotalCount else playedSongsTotalCount,
+                        sortOption = if (isVideoList) playedVideosSort else playedSongsSort,
+                        selectedChannelId = if (isVideoList) playedVideosChannelFilter else playedSongsChannelFilter,
+                        channels = if (isVideoList) playedChannelsVideos else playedChannelsSongs,
+                        favoriteUris = uiState.favoriteUris,
+                        bottomPadding = bottomContentPadding,
+                        onBack = { onOpenPlayedList(null) },
+                        onSelectSort = { opt -> onSelectPlayedSort(isVideoList, opt) },
+                        onSelectChannelFilter = { ch -> onSelectPlayedChannel(isVideoList, ch) },
+                        onPlayAll = { shuffle -> onPlayAllPlayedList(isVideoList, shuffle) },
+                        onPlayItem = onPlayPlayedItem,
+                        onToggleFavorite = onToggleFavoritePlayedItem,
+                        onAddToPlaylist = onAddPlayedItemToPlaylist,
+                        onRemoveItem = onRemovePlayedItem,
+                        onClearAll = { onClearPlayedList(isVideoList) }
+                    )
+                }
+
                 uiState.isDownloadsView -> {
                     TelegramDownloadsList(
                         items = uiState.downloadsItems,
@@ -732,10 +802,13 @@ fun TelegramScreen(
                 uiState.selectedChatId == null && uiState.isFoldersView -> {
                     TelegramChannelsList(
                         channels = uiState.channels,
+                        playedSongsCount = playedSongsTotalCount,
+                        playedVideosCount = playedVideosTotalCount,
                         isRefreshing = uiState.isRefreshing,
                         bottomPadding = bottomContentPadding,
                         savedScrollPosition = channelsScrollPosition,
                         onSaveScrollPosition = onSaveChannelsScroll,
+                        onOpenPlayedList = { isVideo -> onOpenPlayedList(isVideo) },
                         onSelectChannel = { onSelectChannel(it.chatId) },
                         onTogglePin = { onTogglePinChannel(it.chatId) },
                         onRefresh = onRefresh
@@ -762,7 +835,18 @@ fun TelegramScreen(
                         onToggleSelect = onToggleSelectItem,
                         onPlayVideo = onPlayVideo,
                         onPlayAudio = onPlayAudio,
-                        onDownloadItem = onDownloadItem,
+                        onDownloadItem = { key ->
+                            val target = uiState.mediaItems.firstOrNull { it.messageKey == key }
+                            if (target != null) {
+                                pendingDownloadConfirm = PendingTelegramDownloadConfirm.Single(
+                                    messageKey = key,
+                                    title = target.title.ifBlank { target.fileName },
+                                    sizeBytes = target.sizeBytes
+                                )
+                            } else {
+                                onDownloadItem(key)
+                            }
+                        },
                         onPauseDownload = onPauseDownload,
                         onResumeDownload = onResumeDownload,
                         onCancelDownload = onCancelDownload,
@@ -776,6 +860,67 @@ fun TelegramScreen(
                         onShowDetails = onShowDetails,
                         onOpenInTelegram = onOpenInTelegram
                     )
+                }
+            }
+        }
+    }
+
+    pendingDownloadConfirm?.let { confirm ->
+        LiquidGlassDialog(onDismissRequest = { pendingDownloadConfirm = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Download for offline?",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = glass.textPrimary
+                )
+                val bodyMsg = when (confirm) {
+                    is PendingTelegramDownloadConfirm.Single -> {
+                        val sizeText = if (confirm.sizeBytes > 0L) formatFileSize(confirm.sizeBytes) else "Unknown size"
+                        "\"${confirm.title}\" ($sizeText) will be saved permanently in app storage for offline playback."
+                    }
+                    is PendingTelegramDownloadConfirm.Multi -> {
+                        val sizeText = if (confirm.totalBytes > 0L) formatFileSize(confirm.totalBytes) else "Unknown size"
+                        "${confirm.count} selected file(s) ($sizeText total) will be saved in app storage for offline playback."
+                    }
+                }
+                Text(
+                    text = bodyMsg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = glass.textSecondary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = { pendingDownloadConfirm = null }) {
+                        Text("Cancel", color = glass.textSecondary)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    LiquidGlassPill(
+                        selected = true,
+                        onClick = {
+                            pendingDownloadConfirm = null
+                            when (confirm) {
+                                is PendingTelegramDownloadConfirm.Single -> onDownloadItem(confirm.messageKey)
+                                is PendingTelegramDownloadConfirm.Multi -> onDownloadSelected()
+                            }
+                        },
+                        modifier = Modifier
+                            .height(40.dp)
+                            .testTag("telegram_confirm_download_button")
+                    ) {
+                        Text(
+                            text = "Download",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = glass.onSelectedContainer,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                    }
                 }
             }
         }
@@ -1153,10 +1298,13 @@ private fun TelegramLoginContent(
 @Composable
 private fun TelegramChannelsList(
     channels: List<TelegramChannelDisplayItem>,
+    playedSongsCount: Int,
+    playedVideosCount: Int,
     isRefreshing: Boolean,
     bottomPadding: Dp,
     savedScrollPosition: TabScrollPosition,
     onSaveScrollPosition: (Int, Int) -> Unit,
+    onOpenPlayedList: (Boolean) -> Unit,
     onSelectChannel: (TelegramChannelDisplayItem) -> Unit,
     onTogglePin: (TelegramChannelDisplayItem) -> Unit,
     onRefresh: () -> Unit
@@ -1176,61 +1324,31 @@ private fun TelegramChannelsList(
             }
     }
 
-    if (channels.isEmpty() && !isRefreshing) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = bottomPadding),
-            contentAlignment = Alignment.Center
-        ) {
-            LiquidGlassSurface(shape = RoundedCornerShape(24.dp)) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Folder,
-                        contentDescription = null,
-                        tint = glass.folderTintIcon,
-                        modifier = Modifier.size(44.dp)
-                    )
-                    Text(
-                        text = "No Telegram channels loaded",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = glass.textPrimary
-                    )
-                    Text(
-                        text = "Your Telegram channels, groups, and Saved Messages will appear here as folders.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = glass.textSecondary,
-                        textAlign = TextAlign.Center
-                    )
-                    LiquidGlassPill(
-                        selected = true,
-                        onClick = onRefresh,
-                        modifier = Modifier.height(44.dp)
-                    ) {
-                        Text(
-                            text = "Refresh Channels",
-                            color = glass.onSelectedContainer,
-                            modifier = Modifier.padding(horizontal = 18.dp)
-                        )
-                    }
-                }
-            }
-        }
-        return
-    }
-
     LazyColumn(
         state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        item(key = "tg_my_list_songs", contentType = "tg_played_folder") {
+            TelegramVirtualFolderCard(
+                title = "My list: Songs",
+                itemCount = playedSongsCount,
+                isVideo = false,
+                onClick = { onOpenPlayedList(false) },
+                testTag = "telegram_tab_my_list_songs"
+            )
+        }
+        item(key = "tg_my_list_videos", contentType = "tg_played_folder") {
+            TelegramVirtualFolderCard(
+                title = "My list: Videos",
+                itemCount = playedVideosCount,
+                isVideo = true,
+                onClick = { onOpenPlayedList(true) },
+                testTag = "telegram_tab_my_list_videos"
+            )
+        }
+
         if (isRefreshing) {
             item(key = "tg_channels_loading", contentType = "loading_banner") {
                 Row(
@@ -1255,16 +1373,64 @@ private fun TelegramChannelsList(
             }
         }
 
-        items(
-            items = channels,
-            key = { it.chatId },
-            contentType = { "tg_channel" }
-        ) { channel ->
-            TelegramChannelFolderCard(
-                channel = channel,
-                onClick = { onSelectChannel(channel) },
-                onTogglePin = { onTogglePin(channel) }
-            )
+        if (channels.isEmpty() && !isRefreshing) {
+            item(key = "tg_channels_empty", contentType = "empty_channels") {
+                LiquidGlassSurface(
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Folder,
+                            contentDescription = null,
+                            tint = glass.folderTintIcon,
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Text(
+                            text = "No Telegram channels loaded",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = glass.textPrimary
+                        )
+                        Text(
+                            text = "Your Telegram channels, groups, and Saved Messages will appear here as folders.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = glass.textSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                        LiquidGlassPill(
+                            selected = true,
+                            onClick = onRefresh,
+                            modifier = Modifier.height(44.dp)
+                        ) {
+                            Text(
+                                text = "Refresh Channels",
+                                color = glass.onSelectedContainer,
+                                modifier = Modifier.padding(horizontal = 18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            items(
+                items = channels,
+                key = { it.chatId },
+                contentType = { "tg_channel" }
+            ) { channel ->
+                TelegramChannelFolderCard(
+                    channel = channel,
+                    onClick = { onSelectChannel(channel) },
+                    onTogglePin = { onTogglePin(channel) }
+                )
+            }
         }
     }
 }

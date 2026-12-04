@@ -15,9 +15,11 @@ import com.example.data.local.PlaylistEntity
 import com.example.data.local.PlaylistItemEntity
 import com.example.data.local.PlaylistSummary
 import com.example.data.local.SavedAudioSessionEntity
+import com.example.data.local.TelegramPlayedItemEntity
 import com.example.data.local.VideoBookmarkEntity
 import com.example.data.model.MediaItemModel
 import com.example.data.model.VideoBookmark
+import com.example.data.telegram.parseTelegramUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -259,6 +261,8 @@ class MediaRepository(
     suspend fun getLastPosition(mediaUri: String): Long = dao.getLastPosition(mediaUri) ?: 0L
 
     suspend fun savePlaybackProgress(item: MediaItemModel, positionMs: Long) {
+        val safePos = positionMs.coerceAtLeast(0L)
+        val now = System.currentTimeMillis()
         dao.upsertHistory(
             PlaybackHistoryEntity(
                 mediaUri = item.uri,
@@ -268,10 +272,65 @@ class MediaRepository(
                 subtitle = item.artist,
                 durationMs = item.durationMs,
                 albumArtUri = item.albumArtUri,
-                lastPositionMs = positionMs.coerceAtLeast(0L),
-                lastPlayedAt = System.currentTimeMillis()
+                lastPositionMs = safePos,
+                lastPlayedAt = now
             )
         )
+        if (item.uri.startsWith("tg://", ignoreCase = true)) {
+            val target = parseTelegramUri(item.uri)
+            if (target != null && target.chatId != 0L && target.messageId != 0L) {
+                dao.updatePlayedTelegramPosition(
+                    messageKey = "${target.chatId}_${target.messageId}",
+                    positionMs = safePos,
+                    playedAt = now
+                )
+            }
+        }
+    }
+
+    // Auto-added Telegram Played Items (lightweight DB references, no media saved)
+    fun observeTelegramPlayedSongs(): Flow<List<TelegramPlayedItemEntity>> =
+        dao.observePlayedTelegramItems(isVideo = false)
+
+    fun observeTelegramPlayedVideos(): Flow<List<TelegramPlayedItemEntity>> =
+        dao.observePlayedTelegramItems(isVideo = true)
+
+    suspend fun recordTelegramPlayedItem(item: MediaItemModel) = withContext(Dispatchers.IO) {
+        val target = parseTelegramUri(item.uri) ?: return@withContext
+        if (target.chatId == 0L || target.messageId == 0L) return@withContext
+        val messageKey = "${target.chatId}_${target.messageId}"
+        val cached = dao.getTelegramMediaByKey(messageKey) ?: dao.getTelegramMediaByMessage(target.chatId, target.messageId)
+        val thumbPath = cached?.thumbnailPath?.takeIf { path ->
+            val f = java.io.File(path)
+            f.exists() && f.length() <= 24_576L
+        }
+        dao.recordPlayedTelegramItem(
+            messageKey = messageKey,
+            chatId = target.chatId,
+            messageId = target.messageId,
+            fileId = cached?.fileId ?: target.fileId,
+            title = cached?.title?.ifBlank { item.title } ?: item.title,
+            caption = cached?.caption.orEmpty(),
+            fileName = cached?.fileName?.ifBlank { target.fileName } ?: target.fileName,
+            isVideo = cached?.isVideo ?: item.isVideo,
+            mimeType = cached?.mimeType?.ifBlank { target.mimeType } ?: item.mimeType,
+            formatLabel = item.formatLabel,
+            durationSec = cached?.durationSec ?: (item.durationMs / 1000L).toInt().coerceAtLeast(0),
+            sizeBytes = cached?.sizeBytes?.takeIf { it > 0L } ?: maxOf(target.sizeBytes, item.sizeBytes),
+            dateSec = cached?.dateSec ?: item.dateAddedSec,
+            channelTitle = cached?.channelTitle?.ifBlank { item.folderName } ?: item.folderName,
+            thumbnailPath = thumbPath,
+            miniThumbnailBase64 = cached?.miniThumbnailBase64,
+            playedAt = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun removeTelegramPlayedItem(messageKey: String) = withContext(Dispatchers.IO) {
+        dao.deletePlayedTelegramItem(messageKey)
+    }
+
+    suspend fun clearTelegramPlayedList(isVideo: Boolean) = withContext(Dispatchers.IO) {
+        dao.clearPlayedTelegramItems(isVideo)
     }
 
     // Persistent Audio Session

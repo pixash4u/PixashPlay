@@ -10,6 +10,7 @@ import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
 import com.example.data.local.PixashDao
+import com.example.data.repository.PreferencesRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -39,7 +40,8 @@ data class TelegramStreamBufferState(
     val downloadedBytes: Long = 0L,
     val requestedOffset: Long = 0L,
     val isBuffering: Boolean = false,
-    val isLocalPlayback: Boolean = false
+    val isLocalPlayback: Boolean = false,
+    val isLowStorageWarning: Boolean = false
 ) {
     val progress: Float
         get() = if (totalBytes > 0L) {
@@ -49,15 +51,16 @@ data class TelegramStreamBufferState(
 
 /**
  * Custom Media3 DataSource that streams Telegram files progressively from TDLib using
- * DownloadFile(fileId, priority, offset, limit, synchronous = false) + GetFile/UpdateFile,
- * supports random-access seeking (including MKV Cues), plays locally completed files directly,
- * and emits live buffer/download progress.
+ * bounded lookahead ranges (DownloadFile with 28 MB limit) + GetFile/UpdateFile,
+ * supports random-access seeking (including MKV Cues), rolls over temp files if
+ * temporary storage limit is exceeded, and plays explicitly offline-pinned files directly.
  */
 @OptIn(UnstableApi::class)
 class TelegramDataSource(
     private val clientManagerProvider: () -> TelegramClientManager,
     private val daoProvider: () -> PixashDao,
-    private val downloadManagerProvider: (() -> TelegramDownloadManager)? = null
+    private val downloadManagerProvider: (() -> TelegramDownloadManager)? = null,
+    private val preferencesRepositoryProvider: (() -> PreferencesRepository)? = null
 ) : BaseDataSource(/* isNetwork = */ true) {
 
     private var currentUri: Uri? = null
@@ -74,6 +77,8 @@ class TelegramDataSource(
     private var isOfflinePinned: Boolean = false
     private var isOpened: Boolean = false
     private var lastUiUpdateMs: Long = 0L
+    private var lastRolloverCheckMs: Long = 0L
+    private var lastTrackedDownloadedBytes: Long = 0L
     private val sourceToken: Long = NEXT_SOURCE_TOKEN.incrementAndGet()
 
     override fun open(dataSpec: DataSpec): Long {
@@ -93,8 +98,10 @@ class TelegramDataSource(
         val dao = daoProvider()
         val downloadManager = downloadManagerProvider?.invoke()
         downloadManager?.ensureObserverAttached()
+        downloadManager?.refreshStorageStats()
+        lastTrackedDownloadedBytes = 0L
 
-        // Fast path: check Room for an already completed local file (offline or cached)
+        // Fast path: only treat explicitly offline-pinned files on disk as permanent local playback
         val cachedEntity = runBlockingSafely(Dispatchers.IO) {
             when {
                 messageKey.isNotBlank() -> dao.getTelegramMediaByKey(messageKey)
@@ -107,7 +114,7 @@ class TelegramDataSource(
             if (cachedEntity.fileId > 0) activeFileId = cachedEntity.fileId
             isOfflinePinned = cachedEntity.isOfflinePinned
             val diskPath = cachedEntity.localFilePath?.takeIf { it.isNotBlank() }
-            if (diskPath != null) {
+            if (isOfflinePinned && diskPath != null) {
                 val diskFile = File(diskPath)
                 if (cachedEntity.isDownloaded && diskFile.exists() && diskFile.length() > 0L) {
                     val fileLen = maxOf(diskFile.length(), cachedEntity.sizeBytes, target.sizeBytes)
@@ -137,7 +144,8 @@ class TelegramDataSource(
                             downloadedBytes = diskFile.length(),
                             requestedOffset = readPosition,
                             isBuffering = false,
-                            isLocalPlayback = true
+                            isLocalPlayback = true,
+                            isLowStorageWarning = downloadManager.isLowStorage.value
                         )
                     )
                     if (messageKey.isNotBlank()) {
@@ -148,7 +156,18 @@ class TelegramDataSource(
             }
         }
 
-        // Streaming path via TDLib
+        // Enforce Wi-Fi only streaming setting before touching network
+        val wifiOnly = runBlockingSafely(Dispatchers.IO) {
+            preferencesRepositoryProvider?.invoke()?.preferencesFlow?.first()?.streamTelegramWifiOnly ?: false
+        }
+        if (downloadManager != null && !downloadManager.isStreamAllowed(wifiOnly, isLocalOfflineFile = false)) {
+            throw TelegramStreamException(
+                "Wi-Fi only streaming is enabled in Settings > Telegram.",
+                isNetworkError = true
+            )
+        }
+
+        // Stream-only path via TDLib bounded lookahead
         val clientManager = clientManagerProvider()
         if (!clientManager.ensureStarted()) {
             throw TelegramStreamException(
@@ -172,6 +191,17 @@ class TelegramDataSource(
         if (totalFileSize > 0L && readPosition > totalFileSize) {
             throw DataSourceException(DataSourceException.POSITION_OUT_OF_RANGE)
         }
+
+        // Rollover upfront if residual non-pinned temp bytes already exceed the active limit
+        tdFile = maybeRolloverIfOverLimit(
+            clientManager = clientManager,
+            dao = dao,
+            target = target,
+            currentTdFile = tdFile,
+            title = cachedEntity?.title ?: target.fileName,
+            downloadManager = downloadManager,
+            minBytesNeeded = minOf(INITIAL_BUFFER_BYTES, (totalFileSize - readPosition).coerceAtLeast(1L))
+        )
 
         val initialTargetBytes = if (totalFileSize > 0L) {
             minOf(INITIAL_BUFFER_BYTES, (totalFileSize - readPosition).coerceAtLeast(1L))
@@ -207,6 +237,7 @@ class TelegramDataSource(
         }
 
         lastKnownTdFile = tdFile
+        recordCellularDelta(downloadManager, tdFile)
         totalFileSize = maxOf(totalFileSize, tdFile.size, tdFile.expectedSize)
         val localPath = tdFile.local?.path?.takeIf { it.isNotBlank() }
             ?: throw TelegramStreamException(
@@ -221,7 +252,7 @@ class TelegramDataSource(
             )
         }
         currentLocalFile = diskFile
-        isLocalCompleted = tdFile.local?.isDownloadingCompleted == true
+        isLocalCompleted = isOfflinePinned && tdFile.local?.isDownloadingCompleted == true
 
         val raf = RandomAccessFile(diskFile, "r").apply {
             seek(readPosition)
@@ -243,12 +274,6 @@ class TelegramDataSource(
             title = cachedEntity?.title ?: target.fileName,
             buffering = false
         )
-        if (messageKey.isNotBlank()) {
-            downloadManager?.touchAccessAndMaybeEvictAsync(
-                messageKey = messageKey,
-                isLocalCompleted = isLocalCompleted
-            )
-        }
         return bytesRemaining
     }
 
@@ -266,8 +291,8 @@ class TelegramDataSource(
         }
         if (maxWanted <= 0) return C.RESULT_END_OF_INPUT
 
-        // Instant zero-overhead read for completed offline/cached files
-        if (isLocalCompleted) {
+        // Instant zero-overhead read for explicitly offline-pinned completed files
+        if (isLocalCompleted && isOfflinePinned) {
             val diskLen = currentLocalFile?.length() ?: 0L
             if (readPosition >= diskLen) return C.RESULT_END_OF_INPUT
             val bounded = minOf(maxWanted.toLong(), diskLen - readPosition).toInt()
@@ -282,7 +307,42 @@ class TelegramDataSource(
             return n
         }
 
-        // Progressive stream read: verify byte range is downloaded before reading from RAF
+        // Progressive bounded-lookahead stream read
+        val nowMs = System.currentTimeMillis()
+        if (!isOfflinePinned && nowMs - lastRolloverCheckMs >= 1_200L) {
+            lastRolloverCheckMs = nowMs
+            val freshTd = runBlockingSafely(Dispatchers.IO) {
+                clientManagerProvider().getFile(activeFileId).getOrNull()
+            } ?: lastKnownTdFile
+            if (freshTd != null) {
+                lastKnownTdFile = freshTd
+                recordCellularDelta(downloadManager, freshTd)
+                val effectiveLimit = runBlockingSafely(Dispatchers.IO) {
+                    downloadManager?.getEffectiveTempLimitBytes() ?: (300L * 1024L * 1024L)
+                }
+                val tempUsed = computeTempUsedForFile(freshTd)
+                if (tempUsed > effectiveLimit) {
+                    val dao = daoProvider()
+                    val target = currentTarget ?: throw TelegramStreamException("Missing stream metadata.")
+                    val rolled = rolloverStreamAtCurrentPosition(
+                        clientManager = clientManagerProvider(),
+                        dao = dao,
+                        target = target,
+                        title = target.fileName,
+                        downloadManager = downloadManager,
+                        minBytesNeeded = if (totalFileSize > 0L) {
+                            minOf(READ_REBUFFER_BYTES, (totalFileSize - readPosition).coerceAtLeast(1L))
+                        } else {
+                            READ_REBUFFER_BYTES
+                        }
+                    )
+                    lastKnownTdFile = rolled
+                } else {
+                    maybeAdvanceLookaheadWindow(freshTd, clientManagerProvider())
+                }
+            }
+        }
+
         var tdFile = lastKnownTdFile
         var availableNow = availableBytesAt(tdFile, readPosition, currentLocalFile)
         if (availableNow <= 0L) {
@@ -305,8 +365,8 @@ class TelegramDataSource(
                 timeoutMs = READ_TIMEOUT_MS
             )
             lastKnownTdFile = tdFile
+            recordCellularDelta(downloadManager, tdFile)
             totalFileSize = maxOf(totalFileSize, tdFile.size, tdFile.expectedSize)
-            isLocalCompleted = tdFile.local?.isDownloadingCompleted == true
             val newPath = tdFile.local?.path?.takeIf { it.isNotBlank() }
             if (newPath != null && newPath != currentLocalFile?.absolutePath) {
                 val f = File(newPath)
@@ -317,7 +377,7 @@ class TelegramDataSource(
                 }
             }
             availableNow = availableBytesAt(tdFile, readPosition, currentLocalFile)
-            if (availableNow <= 0L && isLocalCompleted) {
+            if (availableNow <= 0L && tdFile.local?.isDownloadingCompleted == true) {
                 return C.RESULT_END_OF_INPUT
             }
             if (availableNow <= 0L) {
@@ -333,7 +393,9 @@ class TelegramDataSource(
         activeRaf.seek(readPosition)
         val n = activeRaf.read(buffer, offset, toRead)
         if (n <= 0) {
-            return if (isLocalCompleted || (totalFileSize > 0L && readPosition >= totalFileSize)) {
+            return if (lastKnownTdFile?.local?.isDownloadingCompleted == true ||
+                (totalFileSize > 0L && readPosition >= totalFileSize)
+            ) {
                 C.RESULT_END_OF_INPUT
             } else {
                 throw TelegramStreamException(
@@ -352,7 +414,6 @@ class TelegramDataSource(
         val now = System.currentTimeMillis()
         if (now - lastUiUpdateMs >= 450L) {
             lastUiUpdateMs = now
-            // Refresh file metadata cheaply without blocking when downloading
             val updated = lastKnownTdFile
             if (updated != null) {
                 emitProgressState(
@@ -375,7 +436,10 @@ class TelegramDataSource(
         if (raf != null) {
             runCatching { raf.close() }
         }
-        downloadManagerProvider?.invoke()?.clearStreamBufferStateIfMatching(sourceToken)
+        downloadManagerProvider?.invoke()?.let { dm ->
+            dm.flushPendingMobileDataBytes()
+            dm.clearStreamBufferStateIfMatching(sourceToken)
+        }
         if (isOpened) {
             isOpened = false
             transferEnded()
@@ -457,12 +521,13 @@ class TelegramDataSource(
             safeOffset <= curLocal.downloadOffset + curLocal.downloadedPrefixSize + CATCHUP_WINDOW_BYTES
 
         if (!alreadyCatchingUp) {
+            val lookaheadLimit = computeStreamLookaheadLimit(safeOffset, totalFileSize)
             val startRes = runBlockingSafely(Dispatchers.IO) {
                 clientManager.startDownload(
                     fileId = activeFileId,
                     priority = 32,
                     offset = safeOffset,
-                    limit = 0L
+                    limit = lookaheadLimit
                 )
             }
             if (startRes.isFailure) {
@@ -472,7 +537,7 @@ class TelegramDataSource(
                     val refreshed = tryRefreshFileReference(clientManager, dao, target)
                     if (refreshed != null) {
                         val retryRes = runBlockingSafely(Dispatchers.IO) {
-                            clientManager.startDownload(activeFileId, 32, safeOffset, 0L)
+                            clientManager.startDownload(activeFileId, 32, safeOffset, lookaheadLimit)
                         }
                         if (retryRes.isFailure) {
                             throw mapToStreamException(retryRes.exceptionOrNull(), "File reference expired.")
@@ -535,6 +600,107 @@ class TelegramDataSource(
 
     private fun latestOrNull(): TdApi.File? = lastKnownTdFile
 
+    private fun maybeRolloverIfOverLimit(
+        clientManager: TelegramClientManager,
+        dao: PixashDao,
+        target: TelegramPlaybackTarget,
+        currentTdFile: TdApi.File,
+        title: String,
+        downloadManager: TelegramDownloadManager?,
+        minBytesNeeded: Long
+    ): TdApi.File {
+        if (isOfflinePinned) return currentTdFile
+        val effectiveLimit = runBlockingSafely(Dispatchers.IO) {
+            downloadManager?.getEffectiveTempLimitBytes() ?: (300L * 1024L * 1024L)
+        }
+        val used = computeTempUsedForFile(currentTdFile)
+        if (used <= effectiveLimit) return currentTdFile
+        return rolloverStreamAtCurrentPosition(
+            clientManager = clientManager,
+            dao = dao,
+            target = target,
+            title = title,
+            downloadManager = downloadManager,
+            minBytesNeeded = minBytesNeeded
+        )
+    }
+
+    private fun rolloverStreamAtCurrentPosition(
+        clientManager: TelegramClientManager,
+        dao: PixashDao,
+        target: TelegramPlaybackTarget,
+        title: String,
+        downloadManager: TelegramDownloadManager?,
+        minBytesNeeded: Long
+    ): TdApi.File {
+        val restartOffset = readPosition.coerceAtLeast(0L)
+        val oldPath = currentLocalFile?.absolutePath ?: lastKnownTdFile?.local?.path
+        runCatching { randomAccessFile?.close() }
+        randomAccessFile = null
+        currentLocalFile = null
+        lastKnownTdFile = null
+        lastTrackedDownloadedBytes = 0L
+
+        runBlockingSafely(Dispatchers.IO) {
+            clientManager.cancelAndDeleteFile(activeFileId, oldPath)
+        }
+
+        val freshFile = requestOffsetAndWait(
+            clientManager = clientManager,
+            dao = dao,
+            target = target,
+            offset = restartOffset,
+            minBytesNeeded = minBytesNeeded.coerceAtLeast(1L),
+            title = title,
+            downloadManager = downloadManager,
+            timeoutMs = READ_TIMEOUT_MS
+        )
+        val freshPath = freshFile.local?.path?.takeIf { it.isNotBlank() }
+        if (freshPath != null) {
+            val disk = File(freshPath)
+            if (disk.exists()) {
+                currentLocalFile = disk
+                randomAccessFile = RandomAccessFile(disk, "r").apply { seek(restartOffset) }
+            }
+        }
+        recordCellularDelta(downloadManager, freshFile)
+        return freshFile
+    }
+
+    private fun maybeAdvanceLookaheadWindow(tdFile: TdApi.File, clientManager: TelegramClientManager) {
+        if (isOfflinePinned) return
+        val loc = tdFile.local ?: return
+        if (loc.isDownloadingCompleted || loc.isDownloadingActive) return
+        val end = loc.downloadOffset + loc.downloadedPrefixSize
+        if (totalFileSize in 1L..end) return
+        if (readPosition in loc.downloadOffset..end && (end - readPosition) < LOOKAHEAD_REFILL_THRESHOLD_BYTES) {
+            val nextLimit = computeStreamLookaheadLimit(readPosition, totalFileSize)
+            runBlockingSafely(Dispatchers.IO) {
+                clientManager.startDownload(
+                    fileId = activeFileId,
+                    priority = 32,
+                    offset = readPosition,
+                    limit = nextLimit
+                )
+            }
+        }
+    }
+
+    private fun computeTempUsedForFile(file: TdApi.File?): Long {
+        val loc = file?.local ?: return 0L
+        return maxOf(loc.downloadedSize, loc.downloadedPrefixSize, 0L)
+    }
+
+    private fun recordCellularDelta(downloadManager: TelegramDownloadManager?, file: TdApi.File) {
+        if (downloadManager == null || isOfflinePinned) return
+        val current = maxOf(file.local?.downloadedSize ?: 0L, 0L)
+        if (current > lastTrackedDownloadedBytes) {
+            val delta = current - lastTrackedDownloadedBytes
+            lastTrackedDownloadedBytes = current
+            downloadManager.recordStreamedBytesIfCellular(delta)
+        }
+    }
+
     private fun emitProgressState(
         downloadManager: TelegramDownloadManager?,
         tdFile: TdApi.File,
@@ -550,7 +716,8 @@ class TelegramDataSource(
                 downloadedBytes = computeDownloadedAmount(tdFile),
                 requestedOffset = readPosition,
                 isBuffering = buffering,
-                isLocalPlayback = tdFile.local?.isDownloadingCompleted == true
+                isLocalPlayback = isOfflinePinned && tdFile.local?.isDownloadingCompleted == true,
+                isLowStorageWarning = downloadManager.isLowStorage.value
             )
         )
     }
@@ -624,10 +791,16 @@ class TelegramDataSource(
     class Factory(
         private val clientManagerProvider: () -> TelegramClientManager,
         private val daoProvider: () -> PixashDao,
-        private val downloadManagerProvider: (() -> TelegramDownloadManager)? = null
+        private val downloadManagerProvider: (() -> TelegramDownloadManager)? = null,
+        private val preferencesRepositoryProvider: (() -> PreferencesRepository)? = null
     ) : DataSource.Factory {
         override fun createDataSource(): DataSource =
-            TelegramDataSource(clientManagerProvider, daoProvider, downloadManagerProvider)
+            TelegramDataSource(
+                clientManagerProvider = clientManagerProvider,
+                daoProvider = daoProvider,
+                downloadManagerProvider = downloadManagerProvider,
+                preferencesRepositoryProvider = preferencesRepositoryProvider
+            )
     }
 
     companion object {
@@ -635,9 +808,18 @@ class TelegramDataSource(
         private const val INITIAL_BUFFER_BYTES = 192L * 1024L
         private const val READ_REBUFFER_BYTES = 64L * 1024L
         private const val CATCHUP_WINDOW_BYTES = 256L * 1024L
+        const val LOOKAHEAD_WINDOW_BYTES = 28L * 1024L * 1024L // 28 MB (20-40 MB window)
+        private const val LOOKAHEAD_REFILL_THRESHOLD_BYTES = 8L * 1024L * 1024L
         private const val OPEN_TIMEOUT_MS = 22_000L
         private const val READ_TIMEOUT_MS = 20_000L
     }
+}
+
+fun computeStreamLookaheadLimit(readPosition: Long, totalSize: Long): Long {
+    val defaultWindow = TelegramDataSource.LOOKAHEAD_WINDOW_BYTES
+    if (totalSize <= 0L) return defaultWindow
+    val remaining = (totalSize - readPosition.coerceAtLeast(0L)).coerceAtLeast(1L)
+    return minOf(defaultWindow, remaining).coerceAtLeast(1L)
 }
 
 @OptIn(UnstableApi::class)

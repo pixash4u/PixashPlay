@@ -1520,4 +1520,84 @@ class PixashUnitTests {
         assertEquals(16, digest16.length)
         assertTrue(digest16.all { it in '0'..'9' || it in 'A'..'F' })
     }
+
+    @Test
+    fun telegramStreamOnlyAndPlayedLists_workCorrectly() {
+        assertEquals(11, PixashDatabase.MIGRATION_11_12.startVersion)
+        assertEquals(12, PixashDatabase.MIGRATION_11_12.endVersion)
+
+        // Low storage (< 500 MB free) clamps temp limit to 100 MB
+        assertTrue(com.example.data.telegram.isLowDeviceStorageBytes(350L * 1024L * 1024L))
+        assertFalse(com.example.data.telegram.isLowDeviceStorageBytes(600L * 1024L * 1024L))
+        assertEquals(100, com.example.data.telegram.resolveEffectiveTempLimitMb(300, 250L * 1024L * 1024L))
+        assertEquals(100, com.example.data.telegram.resolveEffectiveTempLimitMb(1024, 499L * 1024L * 1024L))
+        assertEquals(500, com.example.data.telegram.resolveEffectiveTempLimitMb(500, 2000L * 1024L * 1024L))
+        assertEquals(300, com.example.data.telegram.resolveEffectiveTempLimitMb(999, 2000L * 1024L * 1024L))
+
+        // Bounded lookahead window (28 MB max or remaining file size)
+        val lookaheadFull = com.example.data.telegram.computeStreamLookaheadLimit(0L, 500L * 1024L * 1024L)
+        assertEquals(28L * 1024L * 1024L, lookaheadFull)
+        val lookaheadTail = com.example.data.telegram.computeStreamLookaheadLimit(95L * 1024L * 1024L, 100L * 1024L * 1024L)
+        assertEquals(5L * 1024L * 1024L, lookaheadTail)
+
+        val p1 = com.example.data.local.TelegramPlayedItemEntity(
+            messageKey = "-1001_10",
+            chatId = -1001L,
+            messageId = 10L,
+            fileId = 55,
+            title = "Zebra Song",
+            fileName = "zebra.mp3",
+            isVideo = false,
+            mimeType = "audio/mpeg",
+            channelTitle = "Alpha Radio",
+            lastPlayedAt = 2000L,
+            addedAt = 1000L
+        )
+        val p2 = com.example.data.local.TelegramPlayedItemEntity(
+            messageKey = "-1002_20",
+            chatId = -1002L,
+            messageId = 20L,
+            fileId = 66,
+            title = "Alpha Track",
+            fileName = "alpha.mp3",
+            isVideo = false,
+            mimeType = "audio/mpeg",
+            channelTitle = "Zeta Club",
+            lastPlayedAt = 5000L,
+            addedAt = 500L
+        )
+
+        val byLastPlayed = com.example.data.telegram.sortAndFilterTelegramPlayedItems(
+            listOf(p1, p2),
+            com.example.data.model.TelegramPlayedSortOption.LAST_PLAYED,
+            selectedChatId = null
+        )
+        assertEquals(listOf("-1002_20", "-1001_10"), byLastPlayed.map { it.messageKey })
+
+        val byName = com.example.data.telegram.sortAndFilterTelegramPlayedItems(
+            listOf(p1, p2),
+            com.example.data.model.TelegramPlayedSortOption.NAME,
+            selectedChatId = null
+        )
+        assertEquals(listOf("-1002_20", "-1001_10"), byName.map { it.messageKey })
+
+        val byChannel = com.example.data.telegram.sortAndFilterTelegramPlayedItems(
+            listOf(p1, p2),
+            com.example.data.model.TelegramPlayedSortOption.CHANNEL,
+            selectedChatId = null
+        )
+        assertEquals(listOf("-1001_10", "-1002_20"), byChannel.map { it.messageKey })
+
+        val filteredByChannel = com.example.data.telegram.sortAndFilterTelegramPlayedItems(
+            listOf(p1, p2),
+            com.example.data.model.TelegramPlayedSortOption.LAST_PLAYED,
+            selectedChatId = -1001L
+        )
+        assertEquals(listOf("-1001_10"), filteredByChannel.map { it.messageKey })
+
+        val mappedModel = com.example.data.telegram.telegramPlayedItemToModel(p1)
+        assertTrue(mappedModel.uri.startsWith("tg://"))
+        assertEquals("", mappedModel.filePath)
+        assertEquals(com.example.data.model.VirtualFolders.TELEGRAM_SONGS_PATH, mappedModel.folderPath)
+    }
 }

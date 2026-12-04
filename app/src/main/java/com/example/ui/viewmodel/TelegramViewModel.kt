@@ -15,6 +15,7 @@ import com.example.data.model.formatDuration
 import com.example.data.model.formatFileSize
 import com.example.data.repository.MediaEditHelper
 import com.example.data.repository.MediaRepository
+import com.example.data.repository.PreferencesRepository
 import com.example.data.telegram.TdApiException
 import com.example.data.telegram.TelegramAuthState
 import com.example.data.telegram.TelegramClientManager
@@ -149,6 +150,7 @@ data class TelegramUiState(
     val selectedChannelTitle: String? = null,
     val isFoldersView: Boolean = true,
     val isDownloadsView: Boolean = false,
+    val activePlayedListIsVideo: Boolean? = null,
     val isSearchActive: Boolean = false,
     val searchQuery: String = "",
     val sortOption: SortOption = SortOption.DATE,
@@ -169,6 +171,9 @@ data class TelegramUiState(
     val hasMore: Boolean = false,
     val floodWaitSeconds: Int? = null,
     val isOffline: Boolean = false,
+    val isLowStorage: Boolean = false,
+    val tempStorageUsedBytes: Long = 0L,
+    val streamWifiOnly: Boolean = false,
     val errorMessage: String? = null,
     val statusMessage: String? = null
 )
@@ -183,12 +188,15 @@ class TelegramViewModel(
         (appContext.applicationContext as? PixashApplication)?.telegramDownloadManager,
     private val mediaRepository: MediaRepository? =
         (appContext.applicationContext as? PixashApplication)?.mediaRepository,
+    private val preferencesRepository: PreferencesRepository? =
+        (appContext.applicationContext as? PixashApplication)?.preferencesRepository,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) : ViewModel() {
 
     private val selectedChatId = MutableStateFlow<Long?>(null)
     private val isFoldersView = MutableStateFlow(true)
     private val isDownloadsView = MutableStateFlow(false)
+    private val activePlayedListIsVideo = MutableStateFlow<Boolean?>(null)
     private val isSearchActive = MutableStateFlow(false)
     private val searchQuery = MutableStateFlow("")
     private val sortOption = MutableStateFlow(SortOption.DATE)
@@ -228,6 +236,7 @@ class TelegramViewModel(
         val selectedChatId: Long?,
         val isFoldersView: Boolean,
         val isDownloadsView: Boolean,
+        val activePlayedListIsVideo: Boolean?,
         val isSearchActive: Boolean,
         val searchQuery: String,
         val sortOption: SortOption,
@@ -235,8 +244,14 @@ class TelegramViewModel(
     )
 
     private val browseControlFlow = combine(
-        combine(selectedChatId, isFoldersView, isDownloadsView, isSearchActive) { chatId, folders, downloads, search ->
-            BrowseFlags(chatId, folders, downloads, search)
+        combine(
+            selectedChatId,
+            isFoldersView,
+            isDownloadsView,
+            activePlayedListIsVideo,
+            isSearchActive
+        ) { chatId, folders, downloads, playedListIsVideo, search ->
+            BrowseFlags(chatId, folders, downloads, playedListIsVideo, search)
         },
         combine(searchQuery, sortOption, sortOrder) { query, sortOpt, sortOrd ->
             Triple(query, sortOpt, sortOrd)
@@ -246,6 +261,7 @@ class TelegramViewModel(
             selectedChatId = flags.selectedChatId,
             isFoldersView = flags.isFoldersView,
             isDownloadsView = flags.isDownloadsView,
+            activePlayedListIsVideo = flags.activePlayedListIsVideo,
             isSearchActive = flags.isSearchActive,
             searchQuery = query,
             sortOption = sortOpt,
@@ -257,6 +273,7 @@ class TelegramViewModel(
         val selectedChatId: Long?,
         val isFoldersView: Boolean,
         val isDownloadsView: Boolean,
+        val activePlayedListIsVideo: Boolean?,
         val isSearchActive: Boolean
     )
 
@@ -429,6 +446,7 @@ class TelegramViewModel(
             selectedChannelTitle = selectedTitle,
             isFoldersView = ctrl.isFoldersView,
             isDownloadsView = ctrl.isDownloadsView,
+            activePlayedListIsVideo = ctrl.activePlayedListIsVideo,
             isSearchActive = ctrl.isSearchActive,
             searchQuery = ctrl.searchQuery,
             sortOption = ctrl.sortOption,
@@ -449,6 +467,9 @@ class TelegramViewModel(
             hasMore = hasMore,
             floodWaitSeconds = loadErr.floodWaitSeconds,
             isOffline = loadErr.isOffline,
+            isLowStorage = downloadManager?.isLowStorage?.value == true,
+            tempStorageUsedBytes = downloadManager?.cacheUsedBytes?.value ?: 0L,
+            streamWifiOnly = preferencesRepository?.preferencesFlow?.let { false } ?: false,
             errorMessage = loadErr.localError ?: loadErr.managerError,
             statusMessage = loadErr.status
         )
@@ -468,6 +489,7 @@ class TelegramViewModel(
         clientManager.acquireUi()
         repository.ensureLiveUpdatesAttached()
         downloadManager?.ensureObserverAttached()
+        downloadManager?.refreshStorageStats()
         clientManager.ensureStarted()
 
         viewModelScope.launch {
@@ -554,9 +576,11 @@ class TelegramViewModel(
             isSubmittingAuth.value = true
             selectedChatId.value = null
             isDownloadsView.value = false
+            activePlayedListIsVideo.value = null
             selectedMessageKeys.value = emptySet()
             repository.setActiveViewingChat(null)
             hasSyncedChannelsThisOpen = false
+            downloadManager?.cleanupAllNonPinnedStreamingTempFilesAsync()
             clientManager.logOut()
                 .onSuccess {
                     repository.clearAllCacheOnLogout()
@@ -571,6 +595,7 @@ class TelegramViewModel(
 
     fun selectChannel(chatId: Long?) {
         isDownloadsView.value = false
+        activePlayedListIsVideo.value = null
         selectedMessageKeys.value = emptySet()
         selectedChatId.value = chatId
         repository.setActiveViewingChat(chatId)
@@ -592,6 +617,7 @@ class TelegramViewModel(
 
     fun toggleFoldersView() {
         isDownloadsView.value = false
+        activePlayedListIsVideo.value = null
         selectedMessageKeys.value = emptySet()
         val next = !isFoldersView.value
         isFoldersView.value = next
@@ -603,12 +629,24 @@ class TelegramViewModel(
 
     fun toggleDownloadsView() {
         selectedMessageKeys.value = emptySet()
+        activePlayedListIsVideo.value = null
         isDownloadsView.value = !isDownloadsView.value
     }
 
     fun setDownloadsView(enabled: Boolean) {
         selectedMessageKeys.value = emptySet()
+        if (enabled) activePlayedListIsVideo.value = null
         isDownloadsView.value = enabled
+    }
+
+    fun openPlayedList(isVideo: Boolean?) {
+        selectedMessageKeys.value = emptySet()
+        if (isVideo != null) {
+            isDownloadsView.value = false
+            selectedChatId.value = null
+            repository.setActiveViewingChat(null)
+        }
+        activePlayedListIsVideo.value = isVideo
     }
 
     fun toggleItemSelection(messageKey: String) {

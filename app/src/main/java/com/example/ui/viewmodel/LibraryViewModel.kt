@@ -43,12 +43,15 @@ import com.example.data.repository.MediaRepository
 import com.example.data.repository.PreferencesRepository
 import com.example.data.repository.UserPreferences
 import com.example.PixashApplication
+import com.example.data.local.TelegramPlayedItemEntity
+import com.example.data.model.TelegramPlayedSortOption
 import com.example.data.telegram.TelegramClientManager
 import com.example.data.telegram.TelegramCredentialsStatus
 import com.example.data.telegram.TelegramCredentialsStore
 import com.example.data.telegram.TelegramDownloadManager
 import com.example.data.telegram.TelegramRepository
 import com.example.data.telegram.TelegramSyncWorker
+import com.example.data.telegram.sortAndFilterTelegramPlayedItems
 import com.example.playback.CastHelper
 import com.example.playback.PlaybackContentionGuard
 import com.example.playback.VideoQueueManager
@@ -207,8 +210,23 @@ data class LibraryUiState(
     val telegramSyncIntervalMinutes: Int = 0,
     val telegramUnseenCount: Int = 0,
     val telegramHasSession: Boolean = false,
-    val telegramCacheLimitMb: Int = 1024,
-    val telegramCacheUsedBytes: Long = 0L,
+    val telegramTempStorageLimitMb: Int = 300,
+    val telegramTempStorageUsedBytes: Long = 0L,
+    val telegramDeviceFreeBytes: Long = Long.MAX_VALUE,
+    val telegramIsLowStorage: Boolean = false,
+    val autoAddPlayedTelegramToList: Boolean = true,
+    val streamTelegramWifiOnly: Boolean = false,
+    val telegramMobileDataBytes: Long = 0L,
+    val telegramPlayedSongs: List<TelegramPlayedItemEntity> = emptyList(),
+    val telegramPlayedVideos: List<TelegramPlayedItemEntity> = emptyList(),
+    val telegramPlayedSongsTotalCount: Int = 0,
+    val telegramPlayedVideosTotalCount: Int = 0,
+    val telegramPlayedSongsSort: TelegramPlayedSortOption = TelegramPlayedSortOption.LAST_PLAYED,
+    val telegramPlayedVideosSort: TelegramPlayedSortOption = TelegramPlayedSortOption.LAST_PLAYED,
+    val telegramPlayedSongsChannelFilter: Long? = null,
+    val telegramPlayedVideosChannelFilter: Long? = null,
+    val telegramPlayedChannelsSongs: List<Pair<Long, String>> = emptyList(),
+    val telegramPlayedChannelsVideos: List<Pair<Long, String>> = emptyList(),
     val hasLoadedCache: Boolean = false,
     val hasCompletedInitialScan: Boolean = false,
     val scrollPositions: Map<String, TabScrollPosition> = emptyMap()
@@ -260,6 +278,10 @@ class LibraryViewModel(
     private val lastLibraryLoadMs = MutableStateFlow(0L)
     private val libraryRefreshCount = MutableStateFlow(0)
     private val telegramSessionVersion = MutableStateFlow(0)
+    private val telegramPlayedSongsSort = MutableStateFlow(TelegramPlayedSortOption.LAST_PLAYED)
+    private val telegramPlayedVideosSort = MutableStateFlow(TelegramPlayedSortOption.LAST_PLAYED)
+    private val telegramPlayedSongsChannelFilter = MutableStateFlow<Long?>(null)
+    private val telegramPlayedVideosChannelFilter = MutableStateFlow<Long?>(null)
     private val hasLoadedCache = MutableStateFlow(false)
     private val hasCompletedInitialScanState = MutableStateFlow(false)
     private val scanMutex = Mutex()
@@ -548,24 +570,46 @@ class LibraryViewModel(
         val credsStatus: TelegramCredentialsStatus,
         val unseenCount: Int,
         val hasSession: Boolean,
-        val cacheUsedBytes: Long
+        val tempStorageUsedBytes: Long,
+        val deviceFreeBytes: Long,
+        val isLowStorage: Boolean
     )
+
+    private data class TelegramPlayedSlice(
+        val songs: List<TelegramPlayedItemEntity>,
+        val videos: List<TelegramPlayedItemEntity>,
+        val songsSort: TelegramPlayedSortOption,
+        val videosSort: TelegramPlayedSortOption,
+        val songsChannelFilter: Long?,
+        val videosChannelFilter: Long?
+    )
+
+    private fun resolveDownloadManager(): TelegramDownloadManager? =
+        telegramDownloadManagerProvider?.invoke()
+            ?: (appContext.applicationContext as? PixashApplication)?.telegramDownloadManager
 
     private val telegramCredsFlow = telegramCredentialsStore?.statusFlow
         ?: MutableStateFlow(TelegramCredentialsStatus())
 
     private val telegramCacheUsedFlow: StateFlow<Long> by lazy {
-        telegramDownloadManagerProvider?.invoke()?.cacheUsedBytes
-            ?: (appContext.applicationContext as? PixashApplication)?.telegramDownloadManager?.cacheUsedBytes
-            ?: MutableStateFlow(0L)
+        resolveDownloadManager()?.cacheUsedBytes ?: MutableStateFlow(0L)
+    }
+
+    private val telegramDeviceFreeFlow: StateFlow<Long> by lazy {
+        resolveDownloadManager()?.deviceFreeBytes ?: MutableStateFlow(Long.MAX_VALUE)
+    }
+
+    private val telegramLowStorageFlow: StateFlow<Boolean> by lazy {
+        resolveDownloadManager()?.isLowStorage ?: MutableStateFlow(false)
     }
 
     private val telegramSettingsFlow = combine(
         telegramCredsFlow,
         mediaRepository.observeTelegramUnseenCount(),
         telegramSessionVersion,
-        telegramCacheUsedFlow
-    ) { creds, unseen, _, cacheUsed ->
+        telegramCacheUsedFlow,
+        combine(telegramDeviceFreeFlow, telegramLowStorageFlow) { freeBytes, low -> freeBytes to low }
+    ) { creds, unseen, _, cacheUsed, (freeBytes, lowStorage) ->
         val dbDir = File(appContext.filesDir, "tdlib_db")
         val hasSession = creds.hasCredentials &&
             (File(dbDir, "td.binlog").exists() || File(dbDir, "db.sqlite").exists())
@@ -573,7 +617,25 @@ class LibraryViewModel(
             credsStatus = creds,
             unseenCount = unseen,
             hasSession = hasSession,
-            cacheUsedBytes = cacheUsed
+            tempStorageUsedBytes = cacheUsed,
+            deviceFreeBytes = freeBytes,
+            isLowStorage = lowStorage
+        )
+    }.distinctUntilChanged()
+
+    private val telegramPlayedFlow = combine(
+        mediaRepository.observeTelegramPlayedSongs(),
+        mediaRepository.observeTelegramPlayedVideos(),
+        combine(telegramPlayedSongsSort, telegramPlayedVideosSort) { sSort, vSort -> sSort to vSort },
+        combine(telegramPlayedSongsChannelFilter, telegramPlayedVideosChannelFilter) { sCh, vCh -> sCh to vCh }
+    ) { songs, videos, (sSort, vSort), (sCh, vCh) ->
+        TelegramPlayedSlice(
+            songs = songs,
+            videos = videos,
+            songsSort = sSort,
+            videosSort = vSort,
+            songsChannelFilter = sCh,
+            videosChannelFilter = vCh
         )
     }.distinctUntilChanged()
 
@@ -609,8 +671,9 @@ class LibraryViewModel(
         filterAndSortFlow,
         staticLibraryFlow,
         overlayFlow,
-        combinedExtrasFlow
-    ) { params, data, overlay, extras ->
+        combinedExtrasFlow,
+        telegramPlayedFlow
+    ) { params, data, overlay, extras, tgPlayed ->
         val queueState = extras.queueState
         val netSlice = extras.netSlice
         val castSlice = extras.castSlice
@@ -656,6 +719,27 @@ class LibraryViewModel(
                     title = customTitle ?: hist.title
                 )
             }
+
+        val tgSongsChannels = tgPlayed.songs
+            .map { it.chatId to it.channelTitle.ifBlank { "Telegram" } }
+            .distinctBy { it.first }
+            .sortedBy { it.second.lowercase() }
+        val tgVideosChannels = tgPlayed.videos
+            .map { it.chatId to it.channelTitle.ifBlank { "Telegram" } }
+            .distinctBy { it.first }
+            .sortedBy { it.second.lowercase() }
+        val filteredTgSongs = sortAndFilterTelegramPlayedItems(
+            items = tgPlayed.songs,
+            sortOption = tgPlayed.songsSort,
+            selectedChatId = tgPlayed.songsChannelFilter,
+            query = if (params.tab == MediaTab.SONGS) params.query else ""
+        )
+        val filteredTgVideos = sortAndFilterTelegramPlayedItems(
+            items = tgPlayed.videos,
+            sortOption = tgPlayed.videosSort,
+            selectedChatId = tgPlayed.videosChannelFilter,
+            query = if (params.tab == MediaTab.VIDEOS) params.query else ""
+        )
 
         LibraryUiState(
             currentTab = params.tab,
@@ -732,8 +816,23 @@ class LibraryViewModel(
             telegramSyncIntervalMinutes = prefs.telegramSyncIntervalMinutes,
             telegramUnseenCount = extras.telegramSlice.unseenCount,
             telegramHasSession = extras.telegramSlice.hasSession,
-            telegramCacheLimitMb = prefs.telegramCacheLimitMb,
-            telegramCacheUsedBytes = extras.telegramSlice.cacheUsedBytes,
+            telegramTempStorageLimitMb = prefs.telegramTempStorageLimitMb,
+            telegramTempStorageUsedBytes = extras.telegramSlice.tempStorageUsedBytes,
+            telegramDeviceFreeBytes = extras.telegramSlice.deviceFreeBytes,
+            telegramIsLowStorage = extras.telegramSlice.isLowStorage,
+            autoAddPlayedTelegramToList = prefs.autoAddPlayedTelegramToList,
+            streamTelegramWifiOnly = prefs.streamTelegramWifiOnly,
+            telegramMobileDataBytes = prefs.telegramMobileDataBytes,
+            telegramPlayedSongs = filteredTgSongs,
+            telegramPlayedVideos = filteredTgVideos,
+            telegramPlayedSongsTotalCount = tgPlayed.songs.size,
+            telegramPlayedVideosTotalCount = tgPlayed.videos.size,
+            telegramPlayedSongsSort = tgPlayed.songsSort,
+            telegramPlayedVideosSort = tgPlayed.videosSort,
+            telegramPlayedSongsChannelFilter = tgPlayed.songsChannelFilter,
+            telegramPlayedVideosChannelFilter = tgPlayed.videosChannelFilter,
+            telegramPlayedChannelsSongs = tgSongsChannels,
+            telegramPlayedChannelsVideos = tgVideosChannels,
             hasLoadedCache = overlay.cacheLoaded,
             hasCompletedInitialScan = overlay.initialScanDone,
             scrollPositions = prefs.scrollPositions
@@ -1101,31 +1200,122 @@ class LibraryViewModel(
 
     fun refreshTelegramCacheUsage() {
         viewModelScope.launch(Dispatchers.IO) {
-            val mgr = telegramDownloadManagerProvider?.invoke()
-                ?: (appContext.applicationContext as? PixashApplication)?.telegramDownloadManager
+            val mgr = resolveDownloadManager()
+            mgr?.refreshStorageStats()
             mgr?.calculateCacheUsedBytes()
         }
     }
 
-    fun setTelegramCacheLimitMb(limitMb: Int) {
+    fun setTelegramTempStorageLimitMb(limitMb: Int) {
         viewModelScope.launch {
-            preferencesRepository.setTelegramCacheLimitMb(limitMb)
-            val mgr = telegramDownloadManagerProvider?.invoke()
-                ?: (appContext.applicationContext as? PixashApplication)?.telegramDownloadManager
+            preferencesRepository.setTelegramTempStorageLimitMb(limitMb)
+            val mgr = resolveDownloadManager()
+            mgr?.refreshStorageStats()
             mgr?.enforceCacheLimit(limitMb)
+            val lowStorage = mgr?.isLowStorage?.value == true
             val label = if (limitMb >= 1024) "${limitMb / 1024} GB" else "$limitMb MB"
-            statusMessage.value = "Telegram cache limit set to $label"
+            statusMessage.value = if (lowStorage && limitMb > 100) {
+                "Limit saved ($label); capped at 100 MB while device storage is low"
+            } else {
+                "Temporary storage limit set to $label"
+            }
         }
     }
 
     fun clearTelegramCache() {
         viewModelScope.launch {
-            val mgr = telegramDownloadManagerProvider?.invoke()
-                ?: (appContext.applicationContext as? PixashApplication)?.telegramDownloadManager
+            val mgr = resolveDownloadManager()
             mgr?.clearStreamedCache()
-            statusMessage.value = "Telegram streamed cache cleared"
+            runCatching {
+                val cm = telegramClientManagerProvider?.invoke()
+                    ?: (appContext.applicationContext as? PixashApplication)?.telegramClientManager
+                if (cm != null && cm.authState.value is com.example.data.telegram.TelegramAuthState.Ready) {
+                    cm.optimizeStorage(
+                        maxSizeBytes = 20L * 1024L * 1024L,
+                        ttlSeconds = 60,
+                        immunityDelaySeconds = 0
+                    )
+                }
+            }
+            mgr?.refreshStorageStats()
+            statusMessage.value = "Temporary Telegram files cleared"
         }
     }
+
+    fun setAutoAddPlayedTelegramToList(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setAutoAddPlayedTelegramToList(enabled)
+        }
+    }
+
+    fun setStreamTelegramWifiOnly(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setStreamTelegramWifiOnly(enabled)
+        }
+    }
+
+    fun resetTelegramMobileDataBytes() {
+        viewModelScope.launch {
+            preferencesRepository.resetTelegramMobileDataBytes()
+            statusMessage.value = "Telegram mobile data counter reset"
+        }
+    }
+
+    fun setTelegramPlayedSort(isVideo: Boolean, option: TelegramPlayedSortOption) {
+        if (isVideo) {
+            telegramPlayedVideosSort.value = option
+        } else {
+            telegramPlayedSongsSort.value = option
+        }
+    }
+
+    fun setTelegramPlayedChannelFilter(isVideo: Boolean, chatId: Long?) {
+        if (isVideo) {
+            telegramPlayedVideosChannelFilter.value = chatId
+        } else {
+            telegramPlayedSongsChannelFilter.value = chatId
+        }
+    }
+
+    fun removeTelegramPlayedItem(messageKey: String) {
+        viewModelScope.launch {
+            mediaRepository.removeTelegramPlayedItem(messageKey)
+            statusMessage.value = "Removed from Telegram list"
+        }
+    }
+
+    fun clearTelegramPlayedList(isVideo: Boolean) {
+        viewModelScope.launch {
+            mediaRepository.clearTelegramPlayedList(isVideo)
+            if (isVideo) {
+                telegramPlayedVideosChannelFilter.value = null
+            } else {
+                telegramPlayedSongsChannelFilter.value = null
+            }
+            statusMessage.value = if (isVideo) "Telegram Videos list cleared" else "Telegram Songs list cleared"
+        }
+    }
+
+    suspend fun resolveTelegramPlayedItem(item: TelegramPlayedItemEntity): TelegramClientManager.ResolvedTelegramMedia {
+        val cm = telegramClientManagerProvider?.invoke()
+            ?: (appContext.applicationContext as? PixashApplication)?.telegramClientManager
+            ?: return TelegramClientManager.ResolvedTelegramMedia.Unavailable("Telegram client unavailable.")
+        val res = cm.resolveFreshMessageMedia(
+            chatId = item.chatId,
+            messageId = item.messageId,
+            channelTitleFallback = item.channelTitle
+        )
+        if (res is TelegramClientManager.ResolvedTelegramMedia.Ready) {
+            val repo = telegramRepositoryProvider?.invoke()
+                ?: (appContext.applicationContext as? PixashApplication)?.telegramRepository
+            runCatching { repo?.upsertResolvedMedia(res.entity) }
+        }
+        return res
+    }
+
+    fun isOnUnmeteredWifi(): Boolean = resolveDownloadManager()?.isOnUnmeteredWifi() == true
+
+    fun isOnMobileOrMeteredNetwork(): Boolean = resolveDownloadManager()?.isOnMobileOrMeteredNetwork() == true
 
     // Video Queue Operations
     fun playVideoNext(item: MediaItemModel) {

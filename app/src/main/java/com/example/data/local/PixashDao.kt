@@ -374,4 +374,84 @@ interface PixashDao {
         clearTelegramMedia()
         clearTelegramChannels()
     }
+
+    // Auto-added Telegram Played Items (lightweight references only, never stores media bytes)
+    @Query("SELECT * FROM telegram_played_items WHERE isVideo = :isVideo ORDER BY lastPlayedAt DESC, addedAt DESC")
+    fun observePlayedTelegramItems(isVideo: Boolean): Flow<List<TelegramPlayedItemEntity>>
+
+    @Query("SELECT * FROM telegram_played_items WHERE messageKey = :messageKey LIMIT 1")
+    suspend fun getPlayedTelegramItem(messageKey: String): TelegramPlayedItemEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlayedTelegramItem(item: TelegramPlayedItemEntity)
+
+    @Transaction
+    suspend fun recordPlayedTelegramItem(
+        messageKey: String,
+        chatId: Long,
+        messageId: Long,
+        fileId: Int,
+        title: String,
+        caption: String,
+        fileName: String,
+        isVideo: Boolean,
+        mimeType: String,
+        formatLabel: String,
+        durationSec: Int,
+        sizeBytes: Long,
+        dateSec: Long,
+        channelTitle: String,
+        thumbnailPath: String?,
+        miniThumbnailBase64: String?,
+        playedAt: Long = System.currentTimeMillis()
+    ) {
+        val existing = getPlayedTelegramItem(messageKey)
+        upsertPlayedTelegramItem(
+            TelegramPlayedItemEntity(
+                messageKey = messageKey,
+                chatId = chatId,
+                messageId = messageId,
+                fileId = if (fileId != 0) fileId else (existing?.fileId ?: 0),
+                title = title.ifBlank { existing?.title ?: "Telegram Media" },
+                caption = caption.ifBlank { existing?.caption ?: "" },
+                fileName = fileName.ifBlank { existing?.fileName ?: "" },
+                isVideo = isVideo,
+                mimeType = mimeType.ifBlank { existing?.mimeType ?: if (isVideo) "video/mp4" else "audio/mpeg" },
+                formatLabel = formatLabel.ifBlank { existing?.formatLabel ?: if (isVideo) "VIDEO" else "AUDIO" },
+                durationSec = if (durationSec > 0) durationSec else (existing?.durationSec ?: 0),
+                sizeBytes = if (sizeBytes > 0L) sizeBytes else (existing?.sizeBytes ?: 0L),
+                dateSec = if (dateSec > 0L) dateSec else (existing?.dateSec ?: 0L),
+                channelTitle = channelTitle.ifBlank { existing?.channelTitle ?: "Telegram" },
+                thumbnailPath = thumbnailPath ?: existing?.thumbnailPath,
+                miniThumbnailBase64 = miniThumbnailBase64 ?: existing?.miniThumbnailBase64,
+                lastPlayedAt = playedAt,
+                playCount = (existing?.playCount ?: 0) + 1,
+                lastPositionMs = existing?.lastPositionMs ?: 0L,
+                addedAt = existing?.addedAt ?: playedAt
+            )
+        )
+    }
+
+    @Query("UPDATE telegram_played_items SET lastPositionMs = :positionMs, lastPlayedAt = :playedAt WHERE messageKey = :messageKey")
+    suspend fun updatePlayedTelegramPosition(
+        messageKey: String,
+        positionMs: Long,
+        playedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("UPDATE telegram_played_items SET fileId = :fileId, title = :title, durationSec = :durationSec, sizeBytes = :sizeBytes WHERE messageKey = :messageKey")
+    suspend fun updatePlayedTelegramMetadata(
+        messageKey: String,
+        fileId: Int,
+        title: String,
+        durationSec: Int,
+        sizeBytes: Long
+    )
+
+    @Query("DELETE FROM telegram_played_items WHERE messageKey = :messageKey")
+    suspend fun deletePlayedTelegramItem(messageKey: String)
+
+    @Query("DELETE FROM telegram_played_items WHERE isVideo = :isVideo")
+    suspend fun clearPlayedTelegramItems(isVideo: Boolean)
 }
+

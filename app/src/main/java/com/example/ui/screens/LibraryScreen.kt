@@ -108,6 +108,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.PlaybackHistoryEntity
 import com.example.data.local.PlaylistSummary
+import com.example.data.local.TelegramPlayedItemEntity
 import com.example.data.model.DamagedVideoAction
 import com.example.data.model.FolderGroup
 import com.example.data.model.MediaItemModel
@@ -115,9 +116,11 @@ import com.example.data.model.MediaTab
 import com.example.data.model.ScrollTabKeys
 import com.example.data.model.SubtitleSizeOption
 import com.example.data.model.TabScrollPosition
+import com.example.data.model.TelegramPlayedSortOption
 import com.example.data.model.ThemeMode
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoFilterOption
+import com.example.data.model.VirtualFolders
 import com.example.data.model.VolumeBoostOption
 import com.example.playback.AudioPlaybackState
 import com.example.ui.components.ContinueWatchingVideoChip
@@ -131,6 +134,8 @@ import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.MultiSelectTopBar
 import com.example.ui.components.PlaylistGlassCard
 import com.example.ui.components.RecentHistoryChip
+import com.example.ui.components.TelegramPlayedListView
+import com.example.ui.components.TelegramVirtualFolderCard
 import com.example.ui.components.VideoGridCard
 import com.example.ui.components.VideoListCard
 import com.example.ui.theme.LocalPixashColors
@@ -206,10 +211,21 @@ fun LibraryScreen(
     onSaveTelegramCredentials: (String, String) -> Unit = { _, _ -> },
     onClearTelegramCredentials: () -> Unit = {},
     onSelectTelegramSyncInterval: (Int) -> Unit = {},
-    onSelectTelegramCacheLimit: (Int) -> Unit = {},
+    onSelectTelegramTempLimit: (Int) -> Unit = {},
     onClearTelegramCache: () -> Unit = {},
     onRefreshTelegramCacheUsage: () -> Unit = {},
+    onSetAutoAddPlayedTelegram: (Boolean) -> Unit = {},
+    onSetStreamTelegramWifiOnly: (Boolean) -> Unit = {},
+    onResetTelegramMobileData: () -> Unit = {},
     onLogOutTelegram: () -> Unit = {},
+    onPlayTelegramPlayedItem: (TelegramPlayedItemEntity, List<TelegramPlayedItemEntity>) -> Unit = { _, _ -> },
+    onPlayAllTelegramPlayed: (Boolean, Boolean) -> Unit = { _, _ -> },
+    onToggleFavoriteTelegramPlayedItem: (TelegramPlayedItemEntity) -> Unit = {},
+    onAddTelegramPlayedToPlaylist: (TelegramPlayedItemEntity) -> Unit = {},
+    onRemoveTelegramPlayedItem: (String) -> Unit = {},
+    onClearTelegramPlayedList: (Boolean) -> Unit = {},
+    onSelectTelegramPlayedSort: (Boolean, TelegramPlayedSortOption) -> Unit = { _, _ -> },
+    onSelectTelegramPlayedChannel: (Boolean, Long?) -> Unit = { _, _ -> },
     onSaveScrollPosition: (String, Int, Int) -> Unit = { _, _, _ -> },
     isTelegramSearchActive: Boolean = false,
     telegramSearchQuery: String = "",
@@ -370,9 +386,11 @@ fun LibraryScreen(
     }
     BackHandler(
         enabled = selectedMediaUris.isEmpty() &&
-            uiState.folderViewEnabled &&
             uiState.selectedFolderPath != null &&
-            (uiState.currentTab == MediaTab.SONGS || uiState.currentTab == MediaTab.VIDEOS)
+            (uiState.currentTab == MediaTab.SONGS || uiState.currentTab == MediaTab.VIDEOS) &&
+            (uiState.folderViewEnabled ||
+                uiState.selectedFolderPath == VirtualFolders.TELEGRAM_SONGS_PATH ||
+                uiState.selectedFolderPath == VirtualFolders.TELEGRAM_VIDEOS_PATH)
     ) {
         onSelectFolder(null)
     }
@@ -522,7 +540,15 @@ fun LibraryScreen(
                                 onPlaySong = onPlaySong,
                                 onOpenRecent = onOpenRecent,
                                 onToggleFavorite = onToggleFavorite,
-                                onMoreClick = onItemMoreClick
+                                onMoreClick = onItemMoreClick,
+                                onPlayTelegramPlayedItem = onPlayTelegramPlayedItem,
+                                onPlayAllTelegramSongs = { shuffle -> onPlayAllTelegramPlayed(false, shuffle) },
+                                onToggleFavoriteTelegramPlayed = onToggleFavoriteTelegramPlayedItem,
+                                onAddTelegramPlayedToPlaylist = onAddTelegramPlayedToPlaylist,
+                                onRemoveTelegramPlayedItem = onRemoveTelegramPlayedItem,
+                                onClearTelegramSongs = { onClearTelegramPlayedList(false) },
+                                onSelectTelegramSongsSort = { opt -> onSelectTelegramPlayedSort(false, opt) },
+                                onSelectTelegramSongsChannel = { chatId -> onSelectTelegramPlayedChannel(false, chatId) }
                             )
 
                             MediaTab.VIDEOS -> VideosTabContent(
@@ -548,7 +574,15 @@ fun LibraryScreen(
                                 onPlayVideo = onPlayVideo,
                                 onOpenRecent = onOpenRecent,
                                 onToggleFavorite = onToggleFavorite,
-                                onMoreClick = onItemMoreClick
+                                onMoreClick = onItemMoreClick,
+                                onPlayTelegramPlayedItem = onPlayTelegramPlayedItem,
+                                onPlayAllTelegramVideos = { shuffle -> onPlayAllTelegramPlayed(true, shuffle) },
+                                onToggleFavoriteTelegramPlayed = onToggleFavoriteTelegramPlayedItem,
+                                onAddTelegramPlayedToPlaylist = onAddTelegramPlayedToPlaylist,
+                                onRemoveTelegramPlayedItem = onRemoveTelegramPlayedItem,
+                                onClearTelegramVideos = { onClearTelegramPlayedList(true) },
+                                onSelectTelegramVideosSort = { opt -> onSelectTelegramPlayedSort(true, opt) },
+                                onSelectTelegramVideosChannel = { chatId -> onSelectTelegramPlayedChannel(true, chatId) }
                             )
 
                             MediaTab.PLAYLISTS -> PlaylistsTabContent(
@@ -603,9 +637,12 @@ fun LibraryScreen(
                                 onSaveTelegramCredentials = onSaveTelegramCredentials,
                                 onClearTelegramCredentials = onClearTelegramCredentials,
                                 onSelectTelegramSyncInterval = onSelectTelegramSyncInterval,
-                                onSelectTelegramCacheLimit = onSelectTelegramCacheLimit,
+                                onSelectTelegramTempLimit = onSelectTelegramTempLimit,
                                 onClearTelegramCache = onClearTelegramCache,
                                 onRefreshTelegramCacheUsage = onRefreshTelegramCacheUsage,
+                                onSetAutoAddPlayedTelegram = onSetAutoAddPlayedTelegram,
+                                onSetStreamTelegramWifiOnly = onSetStreamTelegramWifiOnly,
+                                onResetTelegramMobileData = onResetTelegramMobileData,
                                 onOpenTelegram = onOpenTelegram,
                                 onLogOutTelegram = onLogOutTelegram,
                                 bottomPadding = bottomOverlayPadding,
@@ -1093,10 +1130,42 @@ private fun SongsTabContent(
     onPlaySong: (List<MediaItemModel>, Int) -> Unit,
     onOpenRecent: (PlaybackHistoryEntity) -> Unit,
     onToggleFavorite: (MediaItemModel) -> Unit,
-    onMoreClick: (MediaItemModel) -> Unit
+    onMoreClick: (MediaItemModel) -> Unit,
+    onPlayTelegramPlayedItem: (TelegramPlayedItemEntity, List<TelegramPlayedItemEntity>) -> Unit,
+    onPlayAllTelegramSongs: (Boolean) -> Unit,
+    onToggleFavoriteTelegramPlayed: (TelegramPlayedItemEntity) -> Unit,
+    onAddTelegramPlayedToPlaylist: (TelegramPlayedItemEntity) -> Unit,
+    onRemoveTelegramPlayedItem: (String) -> Unit,
+    onClearTelegramSongs: () -> Unit,
+    onSelectTelegramSongsSort: (TelegramPlayedSortOption) -> Unit,
+    onSelectTelegramSongsChannel: (Long?) -> Unit
 ) {
     val glass = LocalPixashColors.current
     val audioDenied = !uiState.hasAudioAccess && uiState.permissionState != PermissionState.UNKNOWN
+
+    if (uiState.selectedFolderPath == VirtualFolders.TELEGRAM_SONGS_PATH) {
+        TelegramPlayedListView(
+            title = "Telegram Songs",
+            isVideo = false,
+            items = uiState.telegramPlayedSongs,
+            totalCount = uiState.telegramPlayedSongsTotalCount,
+            sortOption = uiState.telegramPlayedSongsSort,
+            selectedChannelId = uiState.telegramPlayedSongsChannelFilter,
+            channels = uiState.telegramPlayedChannelsSongs,
+            favoriteUris = uiState.favoriteUris,
+            bottomPadding = bottomPadding,
+            onBack = { onSelectFolder(null) },
+            onSelectSort = onSelectTelegramSongsSort,
+            onSelectChannelFilter = onSelectTelegramSongsChannel,
+            onPlayAll = onPlayAllTelegramSongs,
+            onPlayItem = onPlayTelegramPlayedItem,
+            onToggleFavorite = onToggleFavoriteTelegramPlayed,
+            onAddToPlaylist = onAddTelegramPlayedToPlaylist,
+            onRemoveItem = onRemoveTelegramPlayedItem,
+            onClearAll = onClearTelegramSongs
+        )
+        return
+    }
 
     if (uiState.folderViewEnabled && uiState.selectedFolderPath == null) {
         PullToRefreshBox(
@@ -1121,7 +1190,18 @@ private fun SongsTabContent(
                 onFolderMoreClick = onFolderMoreClick,
                 emptyTitle = stringResource(R.string.empty_songs_title),
                 emptySubtitle = stringResource(R.string.empty_songs_subtitle),
-                onOpenExternalFile = onOpenExternalFile
+                onOpenExternalFile = onOpenExternalFile,
+                headerContent = if (uiState.telegramPlayedSongsTotalCount > 0 || uiState.autoAddPlayedTelegramToList) {
+                    {
+                        TelegramVirtualFolderCard(
+                            title = "Telegram Songs",
+                            itemCount = uiState.telegramPlayedSongsTotalCount,
+                            isVideo = false,
+                            onClick = { onSelectFolder(VirtualFolders.TELEGRAM_SONGS_PATH) },
+                            testTag = "songs_telegram_virtual_folder"
+                        )
+                    }
+                } else null
             )
         }
         return
@@ -1228,6 +1308,20 @@ private fun SongsTabContent(
                         }
                     }
 
+                    if (!songsFavoritesOnly && !uiState.folderViewEnabled && uiState.selectedFolderPath == null &&
+                        uiState.searchQuery.isBlank() && (uiState.telegramPlayedSongsTotalCount > 0 || uiState.autoAddPlayedTelegramToList)
+                    ) {
+                        item(key = "songs_telegram_virtual_folder_row", contentType = "telegram_virtual_folder") {
+                            TelegramVirtualFolderCard(
+                                title = "Telegram Songs",
+                                itemCount = uiState.telegramPlayedSongsTotalCount,
+                                isVideo = false,
+                                onClick = { onSelectFolder(VirtualFolders.TELEGRAM_SONGS_PATH) },
+                                testTag = "songs_telegram_virtual_folder"
+                            )
+                        }
+                    }
+
                     val showSongsEmpty = shouldShowEmptyLibraryState(
                         isEmpty = songs.isEmpty(),
                         isPermissionDenied = audioDenied,
@@ -1303,7 +1397,15 @@ private fun VideosTabContent(
     onPlayVideo: (MediaItemModel) -> Unit,
     onOpenRecent: (PlaybackHistoryEntity) -> Unit,
     onToggleFavorite: (MediaItemModel) -> Unit,
-    onMoreClick: (MediaItemModel) -> Unit
+    onMoreClick: (MediaItemModel) -> Unit,
+    onPlayTelegramPlayedItem: (TelegramPlayedItemEntity, List<TelegramPlayedItemEntity>) -> Unit,
+    onPlayAllTelegramVideos: (Boolean) -> Unit,
+    onToggleFavoriteTelegramPlayed: (TelegramPlayedItemEntity) -> Unit,
+    onAddTelegramPlayedToPlaylist: (TelegramPlayedItemEntity) -> Unit,
+    onRemoveTelegramPlayedItem: (String) -> Unit,
+    onClearTelegramVideos: () -> Unit,
+    onSelectTelegramVideosSort: (TelegramPlayedSortOption) -> Unit,
+    onSelectTelegramVideosChannel: (Long?) -> Unit
 ) {
     val glass = LocalPixashColors.current
     val videoDenied = !uiState.hasVideoAccess && !uiState.isPartialVideoAccess &&
@@ -1311,6 +1413,31 @@ private fun VideosTabContent(
     val showPartialCard = uiState.isPartialVideoAccess && !uiState.hasVideoAccess
 
     val showContinueWatching = uiState.continueWatchingVideos.isNotEmpty() && uiState.searchQuery.isBlank()
+    val showTelegramVideosFolder = uiState.telegramPlayedVideosTotalCount > 0 || uiState.autoAddPlayedTelegramToList
+
+    if (uiState.selectedFolderPath == VirtualFolders.TELEGRAM_VIDEOS_PATH) {
+        TelegramPlayedListView(
+            title = "Telegram Videos",
+            isVideo = true,
+            items = uiState.telegramPlayedVideos,
+            totalCount = uiState.telegramPlayedVideosTotalCount,
+            sortOption = uiState.telegramPlayedVideosSort,
+            selectedChannelId = uiState.telegramPlayedVideosChannelFilter,
+            channels = uiState.telegramPlayedChannelsVideos,
+            favoriteUris = uiState.favoriteUris,
+            bottomPadding = bottomPadding,
+            onBack = { onSelectFolder(null) },
+            onSelectSort = onSelectTelegramVideosSort,
+            onSelectChannelFilter = onSelectTelegramVideosChannel,
+            onPlayAll = onPlayAllTelegramVideos,
+            onPlayItem = onPlayTelegramPlayedItem,
+            onToggleFavorite = onToggleFavoriteTelegramPlayed,
+            onAddToPlaylist = onAddTelegramPlayedToPlaylist,
+            onRemoveItem = onRemoveTelegramPlayedItem,
+            onClearAll = onClearTelegramVideos
+        )
+        return
+    }
 
     if (uiState.folderViewEnabled && uiState.selectedFolderPath == null) {
         PullToRefreshBox(
@@ -1336,12 +1463,25 @@ private fun VideosTabContent(
                 emptyTitle = stringResource(R.string.empty_videos_title),
                 emptySubtitle = stringResource(R.string.empty_videos_subtitle),
                 onOpenExternalFile = onOpenExternalFile,
-                headerContent = if (showContinueWatching) {
+                headerContent = if (showContinueWatching || showTelegramVideosFolder) {
                     {
-                        ContinueWatchingStrip(
-                            items = uiState.continueWatchingVideos,
-                            onClick = onOpenRecent
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (showContinueWatching) {
+                                ContinueWatchingStrip(
+                                    items = uiState.continueWatchingVideos,
+                                    onClick = onOpenRecent
+                                )
+                            }
+                            if (showTelegramVideosFolder) {
+                                TelegramVirtualFolderCard(
+                                    title = "Telegram Videos",
+                                    itemCount = uiState.telegramPlayedVideosTotalCount,
+                                    isVideo = true,
+                                    onClick = { onSelectFolder(VirtualFolders.TELEGRAM_VIDEOS_PATH) },
+                                    testTag = "videos_telegram_virtual_folder"
+                                )
+                            }
+                        }
                     }
                 } else null
             )
@@ -1522,6 +1662,24 @@ private fun VideosTabContent(
                             contentType = "recent_strip"
                         ) {
                             RecentlyPlayedStrip(items = videoRecents, onClick = onOpenRecent)
+                        }
+                    }
+
+                    if (!videosFavoritesOnly && !uiState.folderViewEnabled && uiState.selectedFolderPath == null &&
+                        uiState.searchQuery.isBlank() && uiState.videoFilter == VideoFilterOption.ALL && showTelegramVideosFolder
+                    ) {
+                        item(
+                            key = "videos_telegram_virtual_folder_row",
+                            span = { GridItemSpan(maxLineSpan) },
+                            contentType = "telegram_virtual_folder"
+                        ) {
+                            TelegramVirtualFolderCard(
+                                title = "Telegram Videos",
+                                itemCount = uiState.telegramPlayedVideosTotalCount,
+                                isVideo = true,
+                                onClick = { onSelectFolder(VirtualFolders.TELEGRAM_VIDEOS_PATH) },
+                                testTag = "videos_telegram_virtual_folder"
+                            )
                         }
                     }
 

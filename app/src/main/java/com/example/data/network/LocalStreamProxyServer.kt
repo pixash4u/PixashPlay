@@ -3,9 +3,12 @@ package com.example.data.network
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
+import com.example.data.repository.PreferencesRepository
 import com.example.data.telegram.TelegramClientManager
+import com.example.data.telegram.TelegramDownloadManager
 import com.example.util.CrashLogManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.BufferedOutputStream
@@ -31,7 +34,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class LocalStreamProxyServer(
     private val appContext: Context,
-    private val telegramClientManagerProvider: (() -> TelegramClientManager)? = null
+    private val telegramClientManagerProvider: (() -> TelegramClientManager)? = null,
+    private val telegramDownloadManagerProvider: (() -> TelegramDownloadManager)? = null,
+    private val preferencesRepositoryProvider: (() -> PreferencesRepository)? = null
 ) {
 
     private val running = AtomicBoolean(false)
@@ -453,6 +458,15 @@ class LocalStreamProxyServer(
             out.flush()
             return
         }
+        val downloadManager = telegramDownloadManagerProvider?.invoke()
+        val wifiOnly = runBlocking {
+            runCatching { preferencesRepositoryProvider?.invoke()?.preferencesFlow?.first()?.streamTelegramWifiOnly }.getOrNull() ?: false
+        }
+        if (downloadManager != null && !downloadManager.isStreamAllowed(wifiOnly, isLocalOfflineFile = false)) {
+            out.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n".toByteArray())
+            out.flush()
+            return
+        }
         val (reqStart, reqEndHint) = parseRangeHeader(rangeHeader, hintSize)
         val initialFile = runBlocking {
             manager.ensureFileAvailableForStreaming(
@@ -485,14 +499,17 @@ class LocalStreamProxyServer(
         out.flush()
         if (method == "HEAD") return
 
-        val filePath = initialFile.local?.path ?: return
-        val diskFile = File(filePath)
+        var filePath = initialFile.local?.path ?: return
+        var diskFile = File(filePath)
         if (!diskFile.exists()) return
 
         val targetEndExclusive = if (totalSize > 0L && end >= start) end + 1L else Long.MAX_VALUE
         var cursor = start
+        var lastTrackedDownloaded = maxOf(initialFile.local?.downloadedSize ?: 0L, 0L)
+        var lastRolloverCheckMs = 0L
         val buf = ByteArray(64 * 1024)
-        RandomAccessFile(diskFile, "r").use { raf ->
+        var raf: RandomAccessFile? = RandomAccessFile(diskFile, "r")
+        try {
             while (running.get() && cursor < targetEndExclusive) {
                 val maxRead = if (targetEndExclusive == Long.MAX_VALUE) {
                     buf.size
@@ -500,6 +517,36 @@ class LocalStreamProxyServer(
                     minOf(buf.size.toLong(), targetEndExclusive - cursor).toInt()
                 }
                 if (maxRead <= 0) break
+
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastRolloverCheckMs >= 1_200L && downloadManager != null) {
+                    lastRolloverCheckMs = nowMs
+                    val checkFile = runBlocking { manager.getFile(fileId).getOrNull() }
+                    val usedNow = checkFile?.local?.downloadedSize ?: 0L
+                    if (usedNow > lastTrackedDownloaded) {
+                        downloadManager.recordStreamedBytesIfCellular(usedNow - lastTrackedDownloaded)
+                        lastTrackedDownloaded = usedNow
+                    }
+                    val effectiveLimit = runBlocking { downloadManager.getEffectiveTempLimitBytes() }
+                    if (usedNow > effectiveLimit) {
+                        runCatching { raf?.close() }
+                        raf = null
+                        runBlocking { manager.cancelAndDeleteFile(fileId, filePath) }
+                        lastTrackedDownloaded = 0L
+                        val reloaded = runBlocking {
+                            manager.ensureFileAvailableForStreaming(
+                                fileId = fileId,
+                                offset = cursor,
+                                minBytesNeeded = 1L,
+                                timeoutMs = 15_000L
+                            )
+                        } ?: break
+                        filePath = reloaded.local?.path ?: break
+                        diskFile = File(filePath)
+                        if (!diskFile.exists()) break
+                        raf = RandomAccessFile(diskFile, "r")
+                    }
+                }
 
                 val latest = runBlocking {
                     manager.ensureFileAvailableForStreaming(
@@ -510,7 +557,22 @@ class LocalStreamProxyServer(
                     )
                 } ?: break
 
+                val newPath = latest.local?.path?.takeIf { it.isNotBlank() }
+                if (newPath != null && newPath != filePath) {
+                    val f = File(newPath)
+                    if (f.exists()) {
+                        runCatching { raf?.close() }
+                        filePath = newPath
+                        diskFile = f
+                        raf = RandomAccessFile(f, "r")
+                    }
+                }
+
                 val local = latest.local ?: break
+                if (local.downloadedSize > lastTrackedDownloaded) {
+                    downloadManager?.recordStreamedBytesIfCellular(local.downloadedSize - lastTrackedDownloaded)
+                    lastTrackedDownloaded = local.downloadedSize
+                }
                 val availableEnd = if (local.isDownloadingCompleted) {
                     if (totalSize > 0L) totalSize else diskFile.length()
                 } else {
@@ -523,8 +585,9 @@ class LocalStreamProxyServer(
                     continue
                 }
 
-                raf.seek(cursor)
-                val read = raf.read(buf, 0, canReadNow)
+                val activeRaf = raf ?: break
+                activeRaf.seek(cursor)
+                val read = activeRaf.read(buf, 0, canReadNow)
                 if (read <= 0) {
                     if (local.isDownloadingCompleted) break
                     Thread.sleep(50L)
@@ -538,6 +601,9 @@ class LocalStreamProxyServer(
                 if (!wrote) break
                 cursor += read
             }
+        } finally {
+            runCatching { raf?.close() }
+            downloadManager?.flushPendingMobileDataBytes()
         }
         if (reqEndHint >= 0L) Unit
     }
