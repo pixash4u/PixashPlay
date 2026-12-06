@@ -30,17 +30,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
@@ -53,18 +49,11 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayCircleOutline
-import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Swipe
-import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.ZoomOutMap
 import com.example.BuildConfig
 import com.example.util.SigningInfoHelper
@@ -72,15 +61,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,9 +80,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -108,7 +90,6 @@ import com.example.data.model.SubtitleSizeOption
 import com.example.data.model.ThemeMode
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VolumeBoostOption
-import com.example.data.model.formatFileSize
 import com.example.ui.components.LiquidGlassDialog
 import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.LiquidGlassPill
@@ -167,17 +148,6 @@ fun SettingsScreen(
     onSetRestoreLastSession: (Boolean) -> Unit = {},
     onUnhideFolder: (String) -> Unit = {},
     onDismissBatteryHint: () -> Unit = {},
-    onSaveTelegramCredentials: (String, String) -> Unit = { _, _ -> },
-    onClearTelegramCredentials: () -> Unit = {},
-    onSelectTelegramSyncInterval: (Int) -> Unit = {},
-    onSelectTelegramTempLimit: (Int) -> Unit = {},
-    onClearTelegramCache: () -> Unit = {},
-    onRefreshTelegramCacheUsage: () -> Unit = {},
-    onSetAutoAddPlayedTelegram: (Boolean) -> Unit = {},
-    onSetStreamTelegramWifiOnly: (Boolean) -> Unit = {},
-    onResetTelegramMobileData: () -> Unit = {},
-    onOpenTelegram: () -> Unit = {},
-    onLogOutTelegram: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -252,17 +222,6 @@ fun SettingsScreen(
             onSetRestoreLastSession = onSetRestoreLastSession,
             onUnhideFolder = onUnhideFolder,
             onDismissBatteryHint = onDismissBatteryHint,
-            onSaveTelegramCredentials = onSaveTelegramCredentials,
-            onClearTelegramCredentials = onClearTelegramCredentials,
-            onSelectTelegramSyncInterval = onSelectTelegramSyncInterval,
-            onSelectTelegramTempLimit = onSelectTelegramTempLimit,
-            onClearTelegramCache = onClearTelegramCache,
-            onRefreshTelegramCacheUsage = onRefreshTelegramCacheUsage,
-            onSetAutoAddPlayedTelegram = onSetAutoAddPlayedTelegram,
-            onSetStreamTelegramWifiOnly = onSetStreamTelegramWifiOnly,
-            onResetTelegramMobileData = onResetTelegramMobileData,
-            onOpenTelegram = onOpenTelegram,
-            onLogOutTelegram = onLogOutTelegram,
             bottomPadding = 24.dp,
             modifier = Modifier
                 .weight(1f)
@@ -298,17 +257,6 @@ fun SettingsContent(
     onSetRestoreLastSession: (Boolean) -> Unit = {},
     onUnhideFolder: (String) -> Unit = {},
     onDismissBatteryHint: () -> Unit = {},
-    onSaveTelegramCredentials: (String, String) -> Unit = { _, _ -> },
-    onClearTelegramCredentials: () -> Unit = {},
-    onSelectTelegramSyncInterval: (Int) -> Unit = {},
-    onSelectTelegramTempLimit: (Int) -> Unit = {},
-    onClearTelegramCache: () -> Unit = {},
-    onRefreshTelegramCacheUsage: () -> Unit = {},
-    onSetAutoAddPlayedTelegram: (Boolean) -> Unit = {},
-    onSetStreamTelegramWifiOnly: (Boolean) -> Unit = {},
-    onResetTelegramMobileData: () -> Unit = {},
-    onOpenTelegram: () -> Unit = {},
-    onLogOutTelegram: () -> Unit = {},
     bottomPadding: Dp = 24.dp,
     headerContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -1050,34 +998,6 @@ fun SettingsContent(
             }
         }
 
-        // Telegram Integration
-        item(key = "telegram_section", contentType = "settings_card") {
-            TelegramSettingsCard(
-                hasCredentials = uiState.telegramHasCredentials,
-                maskedApiId = uiState.telegramMaskedApiId,
-                syncIntervalMinutes = uiState.telegramSyncIntervalMinutes,
-                hasSession = uiState.telegramHasSession,
-                tempLimitMb = uiState.telegramTempStorageLimitMb,
-                tempUsedBytes = uiState.telegramTempStorageUsedBytes,
-                deviceFreeBytes = uiState.telegramDeviceFreeBytes,
-                isLowStorage = uiState.telegramIsLowStorage,
-                autoAddPlayedToList = uiState.autoAddPlayedTelegramToList,
-                streamWifiOnly = uiState.streamTelegramWifiOnly,
-                mobileDataBytes = uiState.telegramMobileDataBytes,
-                onSaveCredentials = onSaveTelegramCredentials,
-                onClearCredentials = onClearTelegramCredentials,
-                onSelectSyncInterval = onSelectTelegramSyncInterval,
-                onSelectTempLimit = onSelectTelegramTempLimit,
-                onClearCache = onClearTelegramCache,
-                onRefreshCacheUsage = onRefreshTelegramCacheUsage,
-                onSetAutoAddPlayed = onSetAutoAddPlayedTelegram,
-                onSetStreamWifiOnly = onSetStreamTelegramWifiOnly,
-                onResetMobileData = onResetTelegramMobileData,
-                onOpenTelegram = onOpenTelegram,
-                onLogOutTelegram = onLogOutTelegram
-            )
-        }
-
         // About & Diagnostics
         item(key = "about_section", contentType = "settings_card") {
             val signingSha256Prefix16 = remember(context) {
@@ -1415,458 +1335,5 @@ private fun SettingsMetricRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-    }
-}
-
-@Composable
-private fun TelegramSettingsCard(
-    hasCredentials: Boolean,
-    maskedApiId: String,
-    syncIntervalMinutes: Int,
-    hasSession: Boolean,
-    tempLimitMb: Int,
-    tempUsedBytes: Long,
-    deviceFreeBytes: Long,
-    isLowStorage: Boolean,
-    autoAddPlayedToList: Boolean,
-    streamWifiOnly: Boolean,
-    mobileDataBytes: Long,
-    onSaveCredentials: (String, String) -> Unit,
-    onClearCredentials: () -> Unit,
-    onSelectSyncInterval: (Int) -> Unit,
-    onSelectTempLimit: (Int) -> Unit,
-    onClearCache: () -> Unit,
-    onRefreshCacheUsage: () -> Unit,
-    onSetAutoAddPlayed: (Boolean) -> Unit,
-    onSetStreamWifiOnly: (Boolean) -> Unit,
-    onResetMobileData: () -> Unit,
-    onOpenTelegram: () -> Unit,
-    onLogOutTelegram: () -> Unit
-) {
-    val glass = LocalPixashColors.current
-    var apiIdInput by remember { mutableStateOf("") }
-    var apiHashInput by remember { mutableStateOf("") }
-    var showHash by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        onRefreshCacheUsage()
-    }
-
-    LiquidGlassSurface(
-        shape = RoundedCornerShape(24.dp),
-        modifier = Modifier.testTag("settings_telegram_card")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                SettingsSectionTitle(
-                    icon = Icons.Rounded.Send,
-                    title = stringResource(R.string.telegram_title),
-                    tint = glass.folderTintIcon
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (hasCredentials) glass.selectedContainer else glass.cardElevated)
-                        .border(0.75.dp, glass.dividerColor, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = if (hasCredentials) {
-                            "Saved ($maskedApiId)"
-                        } else {
-                            "Not configured"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (hasCredentials) glass.onSelectedContainer else glass.textSecondary
-                    )
-                }
-            }
-
-            Text(
-                text = stringResource(R.string.telegram_api_help),
-                style = MaterialTheme.typography.bodySmall,
-                color = glass.folderTintIcon
-            )
-
-            OutlinedTextField(
-                value = apiIdInput,
-                onValueChange = { value -> apiIdInput = value.filter { it.isDigit() } },
-                label = { Text("api_id") },
-                placeholder = { Text(if (hasCredentials) maskedApiId else "12345678") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = glass.folderTintIcon,
-                    unfocusedBorderColor = glass.dividerColor
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_telegram_api_id")
-            )
-
-            OutlinedTextField(
-                value = apiHashInput,
-                onValueChange = { apiHashInput = it },
-                label = { Text("api_hash") },
-                placeholder = { Text(if (hasCredentials) "Encrypted with Keystore" else "32-char hex string") },
-                singleLine = true,
-                visualTransformation = if (showHash) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = {
-                    IconButton(
-                        onClick = { showHash = !showHash },
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Icon(
-                            imageVector = if (showHash) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            contentDescription = if (showHash) "Hide api_hash" else "Show api_hash"
-                        )
-                    }
-                },
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = glass.folderTintIcon,
-                    unfocusedBorderColor = glass.dividerColor
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_telegram_api_hash")
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                LiquidGlassPill(
-                    selected = true,
-                    onClick = {
-                        onSaveCredentials(apiIdInput, apiHashInput)
-                        if (apiIdInput.isNotBlank() && apiHashInput.isNotBlank()) {
-                            apiIdInput = ""
-                            apiHashInput = ""
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(42.dp)
-                        .testTag("settings_telegram_save_button")
-                ) {
-                    Text(
-                        text = if (hasCredentials) "Update Keys" else "Save Keys",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = glass.onSelectedContainer
-                    )
-                }
-
-                if (hasCredentials) {
-                    LiquidGlassPill(
-                        selected = false,
-                        onClick = {
-                            apiIdInput = ""
-                            apiHashInput = ""
-                            onClearCredentials()
-                        },
-                        modifier = Modifier
-                            .height(42.dp)
-                            .testTag("settings_telegram_clear_button")
-                    ) {
-                        Text(
-                            text = "Clear",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = glass.textPrimary,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                    }
-                }
-            }
-
-            HorizontalDivider(color = glass.dividerColor)
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.Sync,
-                    contentDescription = null,
-                    tint = glass.textSecondary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Background channel sync",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = glass.textSecondary
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(
-                    0 to stringResource(R.string.telegram_sync_off),
-                    15 to "15m",
-                    30 to "30m",
-                    60 to "60m"
-                ).forEach { (minutes, label) ->
-                    val selected = syncIntervalMinutes == minutes
-                    LiquidGlassPill(
-                        selected = selected,
-                        onClick = { onSelectSyncInterval(minutes) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(38.dp)
-                            .testTag("settings_telegram_sync_$minutes")
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (selected) glass.onSelectedContainer else glass.textPrimary
-                        )
-                    }
-                }
-            }
-
-            HorizontalDivider(color = glass.dividerColor)
-
-            if (isLowStorage) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(VolumeBoostWarning.copy(alpha = 0.16f))
-                        .border(0.75.dp, VolumeBoostWarning.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .testTag("settings_telegram_low_storage_warning"),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.WarningAmber,
-                        contentDescription = null,
-                        tint = VolumeBoostWarning,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Low phone storage (${formatFileSize(deviceFreeBytes)} free). Temporary buffer capped at 100 MB automatically.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = glass.textPrimary
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Storage,
-                        contentDescription = null,
-                        tint = glass.textSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Temporary storage limit",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = glass.textSecondary
-                    )
-                }
-                Text(
-                    text = "Used: ${formatFileSize(tempUsedBytes)}",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = glass.folderTintIcon,
-                    modifier = Modifier.testTag("settings_telegram_cache_usage")
-                )
-            }
-
-            Text(
-                text = "Temporary storage used right now: ${formatFileSize(tempUsedBytes)}. Streamed parts auto-delete when playback stops or exceeds the limit.",
-                style = MaterialTheme.typography.bodySmall,
-                color = glass.textSecondary
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(
-                    100 to "100 MB",
-                    300 to "300 MB",
-                    500 to "500 MB",
-                    1024 to "1 GB"
-                ).forEach { (limitMb, label) ->
-                    val selected = tempLimitMb == limitMb
-                    LiquidGlassPill(
-                        selected = selected,
-                        onClick = { onSelectTempLimit(limitMb) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(38.dp)
-                            .testTag("settings_telegram_temp_limit_$limitMb")
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) glass.onSelectedContainer else glass.textPrimary,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-
-            LiquidGlassPill(
-                selected = false,
-                onClick = onClearCache,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(40.dp)
-                    .testTag("settings_telegram_clear_cache_button")
-            ) {
-                Text(
-                    text = "Clear temporary files now",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = glass.textPrimary
-                )
-            }
-
-            HorizontalDivider(color = glass.dividerColor)
-
-            SettingsSwitchRow(
-                icon = Icons.Rounded.AutoAwesome,
-                title = "Auto add played Telegram items to my lists",
-                subtitle = "Keep lightweight Telegram Songs and Telegram Videos lists without saving media bytes",
-                checked = autoAddPlayedToList,
-                onCheckedChange = onSetAutoAddPlayed,
-                testTag = "settings_telegram_auto_add_played"
-            )
-
-            HorizontalDivider(color = glass.dividerColor)
-
-            SettingsSwitchRow(
-                icon = Icons.Rounded.Wifi,
-                title = "Stream only on Wi-Fi",
-                subtitle = "Prevent Telegram streaming when on mobile or metered connections",
-                checked = streamWifiOnly,
-                onCheckedChange = onSetStreamWifiOnly,
-                testTag = "settings_telegram_wifi_only"
-            )
-
-            HorizontalDivider(color = glass.dividerColor)
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DataUsage,
-                        contentDescription = null,
-                        tint = glass.textSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            text = "Mobile data used (streaming)",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = glass.textPrimary
-                        )
-                        Text(
-                            text = formatFileSize(mobileDataBytes),
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = glass.folderTintIcon,
-                            modifier = Modifier.testTag("settings_telegram_mobile_data_value")
-                        )
-                    }
-                }
-                LiquidGlassPill(
-                    selected = false,
-                    onClick = onResetMobileData,
-                    modifier = Modifier
-                        .height(34.dp)
-                        .testTag("settings_telegram_reset_mobile_data")
-                ) {
-                    Text(
-                        text = "Reset",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = glass.textPrimary,
-                        modifier = Modifier.padding(horizontal = 14.dp)
-                    )
-                }
-            }
-
-            HorizontalDivider(color = glass.dividerColor)
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                LiquidGlassPill(
-                    selected = false,
-                    onClick = onOpenTelegram,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(42.dp)
-                        .testTag("settings_open_telegram_button")
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.Send,
-                            contentDescription = null,
-                            tint = glass.folderTintIcon,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Open Telegram",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = glass.textPrimary
-                        )
-                    }
-                }
-
-                if (hasSession) {
-                    LiquidGlassPill(
-                        selected = false,
-                        onClick = onLogOutTelegram,
-                        modifier = Modifier
-                            .height(42.dp)
-                            .testTag("settings_telegram_logout_button")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 14.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Logout,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.telegram_logout),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }

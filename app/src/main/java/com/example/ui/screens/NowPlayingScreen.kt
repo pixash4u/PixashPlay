@@ -1231,7 +1231,6 @@ private fun NowPlayingStreamStatusBanner(
 ) {
     val glass = LocalPixashColors.current
     val err = audioState.errorMessage
-    val buf = audioState.telegramBufferState
     when {
         !err.isNullOrBlank() -> {
             LiquidGlassSurface(
@@ -1283,18 +1282,7 @@ private fun NowPlayingStreamStatusBanner(
                 }
             }
         }
-        audioState.isBuffering || (buf?.isBuffering == true) -> {
-            val baseLabel = if (buf != null && !buf.isLocalPlayback && buf.totalBytes > 0L) {
-                val pct = (buf.progress * 100f).toInt().coerceIn(0, 100)
-                "Buffering $pct% • ${formatFileSize(buf.downloadedBytes)} / ${formatFileSize(buf.totalBytes)}"
-            } else {
-                "Buffering stream…"
-            }
-            val label = if (buf?.isLowStorageWarning == true && !buf.isLocalPlayback) {
-                "$baseLabel • Low storage (100 MB cap)"
-            } else {
-                baseLabel
-            }
+        audioState.isBuffering -> {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1308,7 +1296,7 @@ private fun NowPlayingStreamStatusBanner(
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
-                    text = label,
+                    text = "Buffering stream…",
                     style = MaterialTheme.typography.labelSmall,
                     color = glass.textSecondary,
                     maxLines = 1,

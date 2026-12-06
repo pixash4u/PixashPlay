@@ -31,7 +31,6 @@ import com.example.PixashApplication
 import com.example.R
 import com.example.data.repository.decodeAudioQueueJson
 import com.example.data.repository.resolveRestoredAudioQueue
-import com.example.data.telegram.RoutingDataSourceFactory
 import com.example.util.CrashLogManager
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
@@ -159,13 +158,8 @@ class PixashPlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        val dataSourceFactory = RoutingDataSourceFactory(
-            defaultFactory = DefaultDataSource.Factory(this),
-            telegramFactory = app.telegramDataSourceFactory
-        )
-
         val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this)))
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -316,9 +310,6 @@ class PixashPlaybackService : MediaSessionService() {
             pendingStopRunnable = null
             val currentPlayer = player
             if (currentPlayer == null || !currentPlayer.playWhenReady) {
-                runCatching {
-                    (application as? PixashApplication)?.telegramDownloadManager?.cleanupAllNonPinnedStreamingTempFilesAsync()
-                }
                 runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
                 CrashLogManager.logEvent(
                     applicationContext,
@@ -393,9 +384,6 @@ class PixashPlaybackService : MediaSessionService() {
             TaskRemovedAction.KEEP_PLAYING -> cancelPendingStop()
             TaskRemovedAction.KEEP_PAUSED_WITH_GRACE -> schedulePausedGraceStop()
             TaskRemovedAction.STOP_IMMEDIATELY -> {
-                runCatching {
-                    (application as? PixashApplication)?.telegramDownloadManager?.cleanupAllNonPinnedStreamingTempFilesAsync()
-                }
                 CrashLogManager.logEvent(applicationContext, "MediaNotification", "Notification dismissed (empty onTaskRemoved)")
                 stopSelf()
             }
@@ -405,11 +393,6 @@ class PixashPlaybackService : MediaSessionService() {
     override fun onDestroy() {
         cancelPendingStop()
         persistCurrentPlaybackSnapshot()
-        runCatching {
-            val app = application as PixashApplication
-            app.telegramDownloadManager.stopActiveNonPinnedStreamingDownloads()
-            app.telegramDownloadManager.cleanupAllNonPinnedStreamingTempFilesAsync()
-        }
         serviceScope.cancel()
         CrashLogManager.logEvent(applicationContext, "MediaNotification", "Notification dismissed / Service onDestroy")
         mediaSession?.run {

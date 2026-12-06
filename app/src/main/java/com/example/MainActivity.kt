@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
@@ -64,19 +63,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.data.local.PlaylistSummary
-import com.example.data.local.TelegramPlayedItemEntity
 import com.example.data.model.FolderGroup
 import com.example.data.model.MediaItemModel
 import com.example.data.model.MediaTab
 import com.example.data.model.ScrollTabKeys
 import com.example.data.model.TabScrollPosition
-import com.example.data.model.formatFileSize
 import com.example.data.repository.MediaDetailsInfo
-import com.example.data.telegram.TelegramAuthState
-import com.example.data.telegram.TelegramClientManager
-import com.example.data.telegram.TelegramSyncWorker
-import com.example.data.telegram.telegramMediaToModel
-import com.example.data.telegram.telegramPlayedItemToModel
 import com.example.playback.AudioPlaybackState
 import com.example.playback.EqualizerUiState
 import com.example.playback.PixashPlaybackService
@@ -111,7 +103,6 @@ import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.PlaylistDetailScreen
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.screens.TelegramScreen
 import com.example.ui.screens.VideoPlayerScreen
 import com.example.ui.theme.LocalPixashColors
 import com.example.ui.theme.PixashTheme
@@ -122,7 +113,6 @@ import com.example.ui.viewmodel.LyricsUiState
 import com.example.ui.viewmodel.PendingSystemAction
 import com.example.ui.viewmodel.PermissionAccess
 import com.example.ui.viewmodel.PermissionState
-import com.example.ui.viewmodel.TelegramViewModel
 import com.example.ui.viewmodel.VideoPlayerUiState
 import com.example.ui.viewmodel.VideoPlayerViewModel
 import com.example.ui.viewmodel.findMatchingVideoForAudio
@@ -156,7 +146,6 @@ class MainActivity : ComponentActivity() {
     private var externalUriState = mutableStateOf<Uri?>(null)
     private var openNowPlayingTrigger = mutableStateOf(false)
     private var openVideoPlayerTrigger = mutableStateOf(false)
-    private var openTelegramTrigger = mutableStateOf(false)
     private var inPipModeState = mutableStateOf(false)
     @Volatile
     private var keepSplashOnScreen = true
@@ -176,11 +165,7 @@ class MainActivity : ComponentActivity() {
                     mediaRepository = app.mediaRepository,
                     preferencesRepository = app.preferencesRepository,
                     videoQueueManager = app.videoQueueManager,
-                    localStreamProxyServer = app.localStreamProxyServer,
-                    telegramCredentialsStore = app.telegramCredentialsStore,
-                    telegramClientManagerProvider = { app.telegramClientManager },
-                    telegramRepositoryProvider = { app.telegramRepository },
-                    telegramDownloadManagerProvider = { app.telegramDownloadManager }
+                    localStreamProxyServer = app.localStreamProxyServer
                 )
             )
             val audioViewModel: AudioPlayerViewModel = viewModel(
@@ -196,9 +181,7 @@ class MainActivity : ComponentActivity() {
                     mediaRepository = app.mediaRepository,
                     preferencesRepository = app.preferencesRepository,
                     videoQueueManager = app.videoQueueManager,
-                    localStreamProxyServer = app.localStreamProxyServer,
-                    telegramDataSourceFactoryProvider = { app.telegramDataSourceFactory },
-                    telegramDownloadManagerProvider = { app.telegramDownloadManager }
+                    localStreamProxyServer = app.localStreamProxyServer
                 )
             )
 
@@ -277,8 +260,6 @@ class MainActivity : ComponentActivity() {
                         onConsumeOpenNowPlaying = { openNowPlayingTrigger.value = false },
                         openVideoPlayer = openVideoPlayerTrigger.value,
                         onConsumeOpenVideoPlayer = { openVideoPlayerTrigger.value = false },
-                        openTelegram = openTelegramTrigger.value,
-                        onConsumeOpenTelegram = { openTelegramTrigger.value = false },
                         onVideoRouteActiveChange = { isVideoRouteActive = it }
                     )
                 } else {
@@ -308,9 +289,6 @@ class MainActivity : ComponentActivity() {
         }
         if (intent.getBooleanExtra(VideoBackgroundService.EXTRA_OPEN_VIDEO_PLAYER, false)) {
             openVideoPlayerTrigger.value = true
-        }
-        if (intent.getBooleanExtra(TelegramSyncWorker.EXTRA_OPEN_TELEGRAM, false)) {
-            openTelegramTrigger.value = true
         }
         when (intent.action) {
             Intent.ACTION_VIEW -> {
@@ -351,8 +329,6 @@ private fun PixashRoot(
     onConsumeOpenNowPlaying: () -> Unit,
     openVideoPlayer: Boolean,
     onConsumeOpenVideoPlayer: () -> Unit,
-    openTelegram: Boolean,
-    onConsumeOpenTelegram: () -> Unit,
     onVideoRouteActiveChange: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
@@ -429,12 +405,6 @@ private fun PixashRoot(
     var deleteFolderTarget by remember { mutableStateOf<FolderGroup?>(null) }
     var batchPlaylistItems by remember { mutableStateOf<List<MediaItemModel>?>(null) }
     var requestedOnLaunch by remember { mutableStateOf(false) }
-    var showWifiOnlyBlockedDialog by remember { mutableStateOf(false) }
-    var pendingCellularVideoConfirm by remember { mutableStateOf<Pair<MediaItemModel, List<MediaItemModel>>?>(null) }
-    var pendingPlayedResolveError by remember {
-        mutableStateOf<Triple<TelegramPlayedItemEntity, List<TelegramPlayedItemEntity>, TelegramClientManager.ResolvedTelegramMedia>?>(null)
-    }
-    var isResolvingTelegramItem by remember { mutableStateOf(false) }
 
     var hasRequestedNotificationOnPlayback by remember { mutableStateOf(false) }
 
@@ -585,94 +555,6 @@ private fun PixashRoot(
         }
     }
 
-    fun isRemoteTelegramStream(item: MediaItemModel): Boolean {
-        if (!item.uri.startsWith("tg://", ignoreCase = true)) return false
-        val path = item.filePath
-        return path.isNullOrBlank() || !java.io.File(path).exists()
-    }
-
-    fun playVideoWithTelegramChecks(item: MediaItemModel, queue: List<MediaItemModel> = listOf(item)) {
-        if (isRemoteTelegramStream(item)) {
-            if (libraryState.streamTelegramWifiOnly && !libraryViewModel.isOnUnmeteredWifi()) {
-                showWifiOnlyBlockedDialog = true
-                return
-            }
-            if (libraryViewModel.isOnMobileOrMeteredNetwork()) {
-                pendingCellularVideoConfirm = item to queue
-                return
-            }
-        }
-        playVideoItem(item, queue)
-    }
-
-    fun playAudioWithTelegramChecks(
-        queue: List<MediaItemModel>,
-        index: Int,
-        sourceLabel: String = "Songs",
-        navigateToNowPlaying: Boolean = true
-    ) {
-        val target = queue.getOrNull(index) ?: queue.firstOrNull()
-        if (target != null && isRemoteTelegramStream(target) &&
-            libraryState.streamTelegramWifiOnly && !libraryViewModel.isOnUnmeteredWifi()
-        ) {
-            showWifiOnlyBlockedDialog = true
-            return
-        }
-        videoViewModel.stopBackgroundPlayIfActive()
-        audioViewModel.playAudio(queue, index, sourceLabel = sourceLabel)
-        if (navigateToNowPlaying) {
-            navController.navigate(NowPlayingRoute) { launchSingleTop = true }
-        }
-    }
-
-    fun playFromTelegramPlayedItem(
-        item: TelegramPlayedItemEntity,
-        listItems: List<TelegramPlayedItemEntity>,
-        shuffle: Boolean = false
-    ) {
-        val target = if (shuffle && listItems.isNotEmpty()) listItems.random() else item
-        if (libraryState.streamTelegramWifiOnly && !libraryViewModel.isOnUnmeteredWifi()) {
-            showWifiOnlyBlockedDialog = true
-            return
-        }
-        scope.launch {
-            isResolvingTelegramItem = true
-            val res = try {
-                libraryViewModel.resolveTelegramPlayedItem(target)
-            } finally {
-                isResolvingTelegramItem = false
-            }
-            when (res) {
-                is TelegramClientManager.ResolvedTelegramMedia.Ready -> {
-                    val freshModel = telegramMediaToModel(res.entity)
-                    val baseQueue = listItems
-                        .filter { it.isVideo == target.isVideo }
-                        .map { played ->
-                            if (played.messageKey == target.messageKey) freshModel
-                            else telegramPlayedItemToModel(played)
-                        }
-                        .ifEmpty { listOf(freshModel) }
-                    val orderedQueue = if (shuffle && baseQueue.size > 1) {
-                        listOf(freshModel) + baseQueue.filter { it.uri != freshModel.uri }.shuffled()
-                    } else {
-                        baseQueue
-                    }
-                    if (freshModel.isVideo) {
-                        playVideoWithTelegramChecks(freshModel, orderedQueue)
-                    } else {
-                        val idx = orderedQueue.indexOfFirst { it.uri == freshModel.uri }.coerceAtLeast(0)
-                        playAudioWithTelegramChecks(orderedQueue, idx, sourceLabel = "Telegram")
-                    }
-                }
-                is TelegramClientManager.ResolvedTelegramMedia.Unavailable,
-                is TelegramClientManager.ResolvedTelegramMedia.LoggedOut,
-                is TelegramClientManager.ResolvedTelegramMedia.NetworkError -> {
-                    pendingPlayedResolveError = Triple(target, listItems, res)
-                }
-            }
-        }
-    }
-
     fun openAndSavePickedMedia(uri: Uri) {
         scope.launch {
             val scheme = uri.scheme?.lowercase().orEmpty()
@@ -795,14 +677,6 @@ private fun PixashRoot(
         }
     }
 
-    LaunchedEffect(openTelegram) {
-        if (openTelegram) {
-            libraryViewModel.selectTab(MediaTab.TELEGRAM)
-            navController.popBackStack(LibraryRoute, inclusive = false)
-            onConsumeOpenTelegram()
-        }
-    }
-
     LaunchedEffect(libraryState.statusMessage) {
         val msg = libraryState.statusMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
@@ -842,10 +716,6 @@ private fun PixashRoot(
                 startDestination = LibraryRoute
             ) {
                 composable<LibraryRoute> {
-                    var activeTelegramVm by remember { mutableStateOf<TelegramViewModel?>(null) }
-                    var tgSearchActive by remember { mutableStateOf(false) }
-                    var tgSearchQuery by remember { mutableStateOf("") }
-
                     LibraryScreen(
                         uiState = libraryState,
                         audioState = audioState,
@@ -892,7 +762,7 @@ private fun PixashRoot(
                         },
                         onPlayVideo = { video ->
                             val videoQueue = libraryState.videos
-                            playVideoWithTelegramChecks(video, videoQueue.ifEmpty { listOf(video) })
+                            playVideoItem(video, videoQueue.ifEmpty { listOf(video) })
                         },
                         onOpenRecent = { history ->
                             val found = libraryViewModel.findMediaByUri(history.mediaUri)
@@ -913,14 +783,10 @@ private fun PixashRoot(
                                     formatLabel = if (history.isVideo) "VIDEO" else "AUDIO"
                                 )
                             if (found.isVideo) {
-                                playVideoWithTelegramChecks(found, libraryState.videos.ifEmpty { listOf(found) })
+                                playVideoItem(found, libraryState.videos.ifEmpty { listOf(found) })
                             } else {
-                                playAudioWithTelegramChecks(
-                                    queue = listOf(found),
-                                    index = 0,
-                                    sourceLabel = if (found.uri.startsWith("tg://", ignoreCase = true)) "Telegram" else "Recent",
-                                    navigateToNowPlaying = false
-                                )
+                                videoViewModel.stopBackgroundPlayIfActive()
+                                audioViewModel.playAudio(listOf(found), 0, sourceLabel = "Recent")
                             }
                         },
                         onToggleFavorite = libraryViewModel::toggleFavorite,
@@ -981,246 +847,7 @@ private fun PixashRoot(
                         onSetRestoreLastSession = libraryViewModel::setRestoreLastSessionOnLaunch,
                         onUnhideFolder = libraryViewModel::unhideFolder,
                         onDismissBatteryHint = libraryViewModel::dismissBatteryHint,
-                        onOpenTelegram = {
-                            libraryViewModel.selectTab(MediaTab.TELEGRAM)
-                        },
-                        onSaveTelegramCredentials = libraryViewModel::saveTelegramCredentials,
-                        onClearTelegramCredentials = libraryViewModel::clearTelegramCredentials,
-                        onSelectTelegramSyncInterval = libraryViewModel::setTelegramSyncIntervalMinutes,
-                        onSelectTelegramTempLimit = libraryViewModel::setTelegramTempStorageLimitMb,
-                        onClearTelegramCache = libraryViewModel::clearTelegramCache,
-                        onRefreshTelegramCacheUsage = libraryViewModel::refreshTelegramCacheUsage,
-                        onSetAutoAddPlayedTelegram = libraryViewModel::setAutoAddPlayedTelegramToList,
-                        onSetStreamTelegramWifiOnly = libraryViewModel::setStreamTelegramWifiOnly,
-                        onResetTelegramMobileData = libraryViewModel::resetTelegramMobileDataBytes,
-                        onLogOutTelegram = libraryViewModel::logOutTelegramFromSettings,
-                        onPlayTelegramPlayedItem = { item, list ->
-                            playFromTelegramPlayedItem(item, list, shuffle = false)
-                        },
-                        onPlayAllTelegramPlayed = { isVideo, shuffle ->
-                            val list = if (isVideo) libraryState.telegramPlayedVideos else libraryState.telegramPlayedSongs
-                            val first = list.firstOrNull()
-                            if (first != null) {
-                                playFromTelegramPlayedItem(first, list, shuffle = shuffle)
-                            }
-                        },
-                        onToggleFavoriteTelegramPlayedItem = { item ->
-                            libraryViewModel.toggleFavorite(telegramPlayedItemToModel(item))
-                        },
-                        onAddTelegramPlayedToPlaylist = { item ->
-                            playlistTargetItem = telegramPlayedItemToModel(item)
-                        },
-                        onRemoveTelegramPlayedItem = libraryViewModel::removeTelegramPlayedItem,
-                        onClearTelegramPlayedList = libraryViewModel::clearTelegramPlayedList,
-                        onSelectTelegramPlayedSort = libraryViewModel::setTelegramPlayedSort,
-                        onSelectTelegramPlayedChannel = libraryViewModel::setTelegramPlayedChannelFilter,
-                        onSaveScrollPosition = libraryViewModel::saveScrollPosition,
-                        isTelegramSearchActive = tgSearchActive,
-                        telegramSearchQuery = tgSearchQuery,
-                        onToggleTelegramSearch = { active ->
-                            tgSearchActive = active
-                            if (!active) tgSearchQuery = ""
-                            activeTelegramVm?.setSearchActive(active)
-                            if (!active) activeTelegramVm?.setSearchQuery("")
-                        },
-                        onTelegramSearchQueryChange = { q ->
-                            tgSearchQuery = q
-                            activeTelegramVm?.setSearchQuery(q)
-                        },
-                        onRefreshTelegram = {
-                            activeTelegramVm?.refreshCurrent()
-                        },
-                        telegramContent = { bottomOverlayPadding ->
-                            val app = context.applicationContext as PixashApplication
-                            val telegramViewModel: TelegramViewModel = viewModel(
-                                factory = TelegramViewModel.Factory(
-                                    appContext = app,
-                                    credentialsStore = app.telegramCredentialsStore,
-                                    clientManager = app.telegramClientManager,
-                                    repository = app.telegramRepository,
-                                    downloadManager = app.telegramDownloadManager,
-                                    mediaRepository = app.mediaRepository
-                                )
-                            )
-                            val tgState by telegramViewModel.uiState.collectAsStateWithLifecycle()
-
-                            DisposableEffect(telegramViewModel) {
-                                activeTelegramVm = telegramViewModel
-                                telegramViewModel.setSearchActive(tgSearchActive)
-                                telegramViewModel.setSearchQuery(tgSearchQuery)
-                                onDispose {
-                                    if (activeTelegramVm === telegramViewModel) {
-                                        activeTelegramVm = null
-                                    }
-                                    libraryViewModel.refreshTelegramSessionBadge()
-                                }
-                            }
-                            LaunchedEffect(tgState.isSearchActive, tgState.searchQuery) {
-                                tgSearchActive = tgState.isSearchActive
-                                tgSearchQuery = tgState.searchQuery
-                            }
-                            LaunchedEffect(tgState.statusMessage) {
-                                val msg = tgState.statusMessage ?: return@LaunchedEffect
-                                snackbarHostState.showSnackbar(msg)
-                                telegramViewModel.clearStatus()
-                            }
-                            LaunchedEffect(tgState.pendingShareLink) {
-                                val link = tgState.pendingShareLink ?: return@LaunchedEffect
-                                telegramViewModel.consumePendingShareLink()
-                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, link)
-                                }
-                                runCatching {
-                                    context.startActivity(Intent.createChooser(sendIntent, "Share Telegram link"))
-                                }.onFailure {
-                                    libraryViewModel.showError("No app available to share this link.")
-                                }
-                            }
-                            LaunchedEffect(tgState.pendingOpenLink) {
-                                val link = tgState.pendingOpenLink ?: return@LaunchedEffect
-                                telegramViewModel.consumePendingOpenLink()
-                                val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(link))
-                                runCatching {
-                                    context.startActivity(viewIntent)
-                                }.onFailure {
-                                    libraryViewModel.showError("Unable to open link in Telegram or browser.")
-                                }
-                            }
-                            LaunchedEffect(tgState.authState is TelegramAuthState.Ready) {
-                                libraryViewModel.refreshTelegramSessionBadge()
-                            }
-
-                            TelegramScreen(
-                                uiState = tgState,
-                                onBack = { libraryViewModel.selectTab(MediaTab.SONGS) },
-                                onOpenSettings = {
-                                    navController.navigate(SettingsRoute) { launchSingleTop = true }
-                                },
-                                onRetryConnect = telegramViewModel::retryConnect,
-                                onSubmitPhone = telegramViewModel::submitPhoneNumber,
-                                onSubmitCode = telegramViewModel::submitAuthCode,
-                                onSubmitPassword = telegramViewModel::submitPassword,
-                                onLogOut = telegramViewModel::logOut,
-                                onSelectChannel = telegramViewModel::selectChannel,
-                                onTogglePinChannel = telegramViewModel::togglePinChannel,
-                                onToggleFoldersView = telegramViewModel::toggleFoldersView,
-                                onToggleSearch = telegramViewModel::setSearchActive,
-                                onSearchQueryChange = telegramViewModel::setSearchQuery,
-                                onSelectSort = telegramViewModel::setSort,
-                                onRefresh = telegramViewModel::refreshCurrent,
-                                onLoadMore = telegramViewModel::loadNextPage,
-                                onPlayVideo = { video, queue ->
-                                    playVideoWithTelegramChecks(video, queue)
-                                },
-                                onPlayAudio = { queue, index ->
-                                    playAudioWithTelegramChecks(queue, index, sourceLabel = "Telegram")
-                                },
-                                onDismissError = telegramViewModel::clearError,
-                                onToggleDownloadsView = telegramViewModel::toggleDownloadsView,
-                                onToggleSelectItem = telegramViewModel::toggleItemSelection,
-                                onSelectAll = telegramViewModel::selectAllVisible,
-                                onClearSelection = telegramViewModel::clearSelection,
-                                onDownloadItem = telegramViewModel::downloadMedia,
-                                onDownloadSelected = telegramViewModel::downloadSelected,
-                                onPauseDownload = telegramViewModel::pauseDownload,
-                                onResumeDownload = telegramViewModel::resumeDownload,
-                                onCancelDownload = telegramViewModel::cancelDownload,
-                                onRemoveDownload = telegramViewModel::removeDownload,
-                                onSaveToDevice = telegramViewModel::saveToDevice,
-                                onPlayNext = { tgItem ->
-                                    val model = tgItem.mediaModel
-                                    if (model.isVideo) {
-                                        libraryViewModel.playVideoNext(model)
-                                    } else {
-                                        audioViewModel.playNext(model)
-                                        libraryViewModel.showStatus("Playing next: ${model.title}")
-                                    }
-                                },
-                                onAddToQueue = { tgItem ->
-                                    val model = tgItem.mediaModel
-                                    if (model.isVideo) {
-                                        libraryViewModel.addVideoToQueue(model)
-                                    } else {
-                                        audioViewModel.addToQueue(model)
-                                        libraryViewModel.showStatus("Added to queue: ${model.title}")
-                                    }
-                                },
-                                onAddToPlaylist = { tgItem ->
-                                    playlistTargetItem = tgItem.mediaModel
-                                },
-                                onToggleFavorite = telegramViewModel::toggleFavorite,
-                                onShareLink = { tgItem ->
-                                    telegramViewModel.requestShareLink(tgItem.chatId, tgItem.messageId)
-                                },
-                                onShowDetails = telegramViewModel::showDetails,
-                                onDismissDetails = telegramViewModel::dismissDetails,
-                                onOpenInTelegram = { tgItem ->
-                                    telegramViewModel.requestOpenInTelegram(tgItem.chatId, tgItem.messageId)
-                                },
-                                onPlayAll = {
-                                    val plan = telegramViewModel.buildPlayQueueFor(item = null, shuffle = false)
-                                    if (plan != null) {
-                                        if (plan.isVideo) {
-                                            playVideoWithTelegramChecks(plan.queue[plan.startIndex], plan.queue)
-                                        } else {
-                                            playAudioWithTelegramChecks(plan.queue, plan.startIndex, sourceLabel = plan.channelTitle)
-                                        }
-                                    }
-                                },
-                                onShuffleAll = {
-                                    val plan = telegramViewModel.buildPlayQueueFor(item = null, shuffle = true)
-                                    if (plan != null) {
-                                        if (plan.isVideo) {
-                                            playVideoWithTelegramChecks(plan.queue[plan.startIndex], plan.queue)
-                                        } else {
-                                            playAudioWithTelegramChecks(plan.queue, plan.startIndex, sourceLabel = plan.channelTitle)
-                                        }
-                                    }
-                                },
-                                embeddedInTab = true,
-                                bottomContentPadding = bottomOverlayPadding,
-                                channelsScrollPosition = libraryState.scrollPositions[ScrollTabKeys.TELEGRAM_CHANNELS] ?: TabScrollPosition(),
-                                mediaScrollPosition = libraryState.scrollPositions[ScrollTabKeys.TELEGRAM_MEDIA] ?: TabScrollPosition(),
-                                onSaveChannelsScroll = { idx, off ->
-                                    libraryViewModel.saveScrollPosition(ScrollTabKeys.TELEGRAM_CHANNELS, idx, off)
-                                },
-                                onSaveMediaScroll = { idx, off ->
-                                    libraryViewModel.saveScrollPosition(ScrollTabKeys.TELEGRAM_MEDIA, idx, off)
-                                },
-                                playedSongs = libraryState.telegramPlayedSongs,
-                                playedVideos = libraryState.telegramPlayedVideos,
-                                playedSongsTotalCount = libraryState.telegramPlayedSongsTotalCount,
-                                playedVideosTotalCount = libraryState.telegramPlayedVideosTotalCount,
-                                playedSongsSort = libraryState.telegramPlayedSongsSort,
-                                playedVideosSort = libraryState.telegramPlayedVideosSort,
-                                playedSongsChannelFilter = libraryState.telegramPlayedSongsChannelFilter,
-                                playedVideosChannelFilter = libraryState.telegramPlayedVideosChannelFilter,
-                                playedChannelsSongs = libraryState.telegramPlayedChannelsSongs,
-                                playedChannelsVideos = libraryState.telegramPlayedChannelsVideos,
-                                onOpenPlayedList = telegramViewModel::openPlayedList,
-                                onPlayPlayedItem = { item, list ->
-                                    playFromTelegramPlayedItem(item, list, shuffle = false)
-                                },
-                                onPlayAllPlayedList = { isVideo, shuffle ->
-                                    val list = if (isVideo) libraryState.telegramPlayedVideos else libraryState.telegramPlayedSongs
-                                    val first = list.firstOrNull()
-                                    if (first != null) {
-                                        playFromTelegramPlayedItem(first, list, shuffle = shuffle)
-                                    }
-                                },
-                                onToggleFavoritePlayedItem = { item ->
-                                    libraryViewModel.toggleFavorite(telegramPlayedItemToModel(item))
-                                },
-                                onAddPlayedItemToPlaylist = { item ->
-                                    playlistTargetItem = telegramPlayedItemToModel(item)
-                                },
-                                onRemovePlayedItem = libraryViewModel::removeTelegramPlayedItem,
-                                onClearPlayedList = libraryViewModel::clearTelegramPlayedList,
-                                onSelectPlayedSort = libraryViewModel::setTelegramPlayedSort,
-                                onSelectPlayedChannel = libraryViewModel::setTelegramPlayedChannelFilter
-                            )
-                        }
+                        onSaveScrollPosition = libraryViewModel::saveScrollPosition
                     )
                 }
 
@@ -1344,21 +971,7 @@ private fun PixashRoot(
                         onSetFolderViewVideos = libraryViewModel::setFolderViewVideos,
                         onSetRestoreLastSession = libraryViewModel::setRestoreLastSessionOnLaunch,
                         onUnhideFolder = libraryViewModel::unhideFolder,
-                        onDismissBatteryHint = libraryViewModel::dismissBatteryHint,
-                        onSaveTelegramCredentials = libraryViewModel::saveTelegramCredentials,
-                        onClearTelegramCredentials = libraryViewModel::clearTelegramCredentials,
-                        onSelectTelegramSyncInterval = libraryViewModel::setTelegramSyncIntervalMinutes,
-                        onSelectTelegramTempLimit = libraryViewModel::setTelegramTempStorageLimitMb,
-                        onClearTelegramCache = libraryViewModel::clearTelegramCache,
-                        onRefreshTelegramCacheUsage = libraryViewModel::refreshTelegramCacheUsage,
-                        onSetAutoAddPlayedTelegram = libraryViewModel::setAutoAddPlayedTelegramToList,
-                        onSetStreamTelegramWifiOnly = libraryViewModel::setStreamTelegramWifiOnly,
-                        onResetTelegramMobileData = libraryViewModel::resetTelegramMobileDataBytes,
-                        onOpenTelegram = {
-                            libraryViewModel.selectTab(MediaTab.TELEGRAM)
-                            navController.popBackStack(LibraryRoute, inclusive = false)
-                        },
-                        onLogOutTelegram = libraryViewModel::logOutTelegramFromSettings
+                        onDismissBatteryHint = libraryViewModel::dismissBatteryHint
                     )
                 }
 
@@ -1386,15 +999,17 @@ private fun PixashRoot(
                         allLibraryMedia = libraryState.songs + libraryState.videos,
                         onBack = { navController.popBackStack() },
                         onPlayAudioList = { list, index ->
-                            playAudioWithTelegramChecks(
-                                queue = list,
-                                index = index,
+                            videoViewModel.stopBackgroundPlayIfActive()
+                            audioViewModel.playAudio(
+                                list,
+                                index,
                                 sourceLabel = "Playlist: ${playlist?.name ?: "Playlist"}"
                             )
+                            navController.navigate(NowPlayingRoute) { launchSingleTop = true }
                         },
                         onPlayVideo = { video ->
                             val playlistVideos = items.filter { it.isVideo }
-                            playVideoWithTelegramChecks(video, playlistVideos.ifEmpty { listOf(video) })
+                            playVideoItem(video, playlistVideos.ifEmpty { listOf(video) })
                         },
                         onRenamePlaylist = { newName ->
                             libraryViewModel.renamePlaylist(route.playlistId, newName)
@@ -1506,9 +1121,11 @@ private fun PixashRoot(
                         formatLabel = if (entry.isVideo) "VIDEO" else "AUDIO"
                     )
                 if (found.isVideo) {
-                    playVideoWithTelegramChecks(found, libraryState.videos.ifEmpty { listOf(found) })
+                    playVideoItem(found, libraryState.videos.ifEmpty { listOf(found) })
                 } else {
-                    playAudioWithTelegramChecks(listOf(found), 0, sourceLabel = "History")
+                    videoViewModel.stopBackgroundPlayIfActive()
+                    audioViewModel.playAudio(listOf(found), 0, sourceLabel = "History")
+                    navController.navigate(NowPlayingRoute) { launchSingleTop = true }
                 }
             },
             onClearHistory = libraryViewModel::clearAllHistory,
@@ -1820,208 +1437,6 @@ private fun PixashRoot(
             },
             onDismiss = { deleteTarget = null }
         )
-    }
-
-    if (isResolvingTelegramItem) {
-        val glass = LocalPixashColors.current
-        LiquidGlassDialog(onDismissRequest = {}) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                CircularProgressIndicator(
-                    color = glass.folderTintIcon,
-                    modifier = Modifier.size(24.dp),
-                    strokeWidth = 2.4.dp
-                )
-                Text(
-                    text = "Connecting to Telegram stream…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = glass.textPrimary
-                )
-            }
-        }
-    }
-
-    if (showWifiOnlyBlockedDialog) {
-        val glass = LocalPixashColors.current
-        LiquidGlassDialog(onDismissRequest = { showWifiOnlyBlockedDialog = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    text = "Wi-Fi Only Streaming",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = glass.textPrimary
-                )
-                Text(
-                    text = "Streaming Telegram files on mobile data is turned off in Settings > Telegram.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = glass.textSecondary
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(onClick = { showWifiOnlyBlockedDialog = false }) {
-                        Text("Close", color = glass.textSecondary)
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    LiquidGlassPill(
-                        selected = true,
-                        onClick = {
-                            showWifiOnlyBlockedDialog = false
-                            navController.navigate(SettingsRoute) { launchSingleTop = true }
-                        },
-                        modifier = Modifier
-                            .height(40.dp)
-                            .testTag("wifi_only_open_settings_button")
-                    ) {
-                        Text(
-                            text = "Settings",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = glass.onSelectedContainer,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    pendingCellularVideoConfirm?.let { (video, queue) ->
-        val glass = LocalPixashColors.current
-        LiquidGlassDialog(onDismissRequest = { pendingCellularVideoConfirm = null }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    text = "Stream on mobile data?",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = glass.textPrimary
-                )
-                val sizeLabel = if (video.sizeBytes > 0L) formatFileSize(video.sizeBytes) else "Unknown size"
-                Text(
-                    text = "\"${video.title}\" ($sizeLabel) will stream over mobile data.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = glass.textSecondary
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(onClick = { pendingCellularVideoConfirm = null }) {
-                        Text("Cancel", color = glass.textSecondary)
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    LiquidGlassPill(
-                        selected = true,
-                        onClick = {
-                            pendingCellularVideoConfirm = null
-                            playVideoItem(video, queue)
-                        },
-                        modifier = Modifier
-                            .height(40.dp)
-                            .testTag("confirm_cellular_stream_button")
-                    ) {
-                        Text(
-                            text = "Stream Video",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = glass.onSelectedContainer,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    pendingPlayedResolveError?.let { (item, listItems, errResult) ->
-        val glass = LocalPixashColors.current
-        LiquidGlassDialog(onDismissRequest = { pendingPlayedResolveError = null }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                val (title, body, actionLabel) = when (errResult) {
-                    is TelegramClientManager.ResolvedTelegramMedia.Unavailable -> Triple(
-                        "No longer available",
-                        errResult.message,
-                        "Remove"
-                    )
-                    is TelegramClientManager.ResolvedTelegramMedia.LoggedOut -> Triple(
-                        "Sign in to Telegram",
-                        errResult.message,
-                        "Login"
-                    )
-                    is TelegramClientManager.ResolvedTelegramMedia.NetworkError -> Triple(
-                        "Unable to reach Telegram",
-                        errResult.message,
-                        "Retry"
-                    )
-                    is TelegramClientManager.ResolvedTelegramMedia.Ready -> Triple("", "", "")
-                }
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = glass.textPrimary
-                )
-                Text(
-                    text = body,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = glass.textSecondary
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(onClick = { pendingPlayedResolveError = null }) {
-                        Text("Close", color = glass.textSecondary)
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    LiquidGlassPill(
-                        selected = true,
-                        onClick = {
-                            pendingPlayedResolveError = null
-                            when (errResult) {
-                                is TelegramClientManager.ResolvedTelegramMedia.Unavailable -> {
-                                    libraryViewModel.removeTelegramPlayedItem(item.messageKey)
-                                }
-                                is TelegramClientManager.ResolvedTelegramMedia.LoggedOut -> {
-                                    libraryViewModel.selectTab(MediaTab.TELEGRAM)
-                                    navController.popBackStack(LibraryRoute, inclusive = false)
-                                }
-                                is TelegramClientManager.ResolvedTelegramMedia.NetworkError -> {
-                                    playFromTelegramPlayedItem(item, listItems, shuffle = false)
-                                }
-                                is TelegramClientManager.ResolvedTelegramMedia.Ready -> Unit
-                            }
-                        },
-                        modifier = Modifier
-                            .height(40.dp)
-                            .testTag("tg_played_resolve_action_button")
-                    ) {
-                        Text(
-                            text = actionLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = glass.onSelectedContainer,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                    }
-                }
-            }
-        }
     }
 
     pendingCrashReport?.let { crashText ->

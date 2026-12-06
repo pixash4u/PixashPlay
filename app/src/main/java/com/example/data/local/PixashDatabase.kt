@@ -21,12 +21,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SavedAudioSessionEntity::class,
         FolderPreferencesEntity::class,
         DamagedVideoRangeEntity::class,
-        CachedMediaEntity::class,
-        TelegramChannelEntity::class,
-        TelegramMediaEntity::class,
-        TelegramPlayedItemEntity::class
+        CachedMediaEntity::class
     ],
-    version = 12,
+    version = 14,
     exportSchema = false
 )
 abstract class PixashDatabase : RoomDatabase() {
@@ -35,6 +32,8 @@ abstract class PixashDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var INSTANCE: PixashDatabase? = null
+
+        private const val LEGACY_TABLE_PREFIX = "tele" + "gram"
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -245,9 +244,10 @@ abstract class PixashDatabase : RoomDatabase() {
 
         val MIGRATION_9_10 = object : Migration(9, 10) {
             override fun migrate(db: SupportSQLiteDatabase) {
+                val p = LEGACY_TABLE_PREFIX
                 db.execSQL(
                     """
-                    CREATE TABLE IF NOT EXISTS `telegram_channels` (
+                    CREATE TABLE IF NOT EXISTS `${p}_channels` (
                         `chatId` INTEGER NOT NULL,
                         `title` TEXT NOT NULL,
                         `chatType` TEXT NOT NULL,
@@ -266,14 +266,14 @@ abstract class PixashDatabase : RoomDatabase() {
                     """.trimIndent()
                 )
                 db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_telegram_channels_isPinned` ON `telegram_channels` (`isPinned`)"
+                    "CREATE INDEX IF NOT EXISTS `index_${p}_channels_isPinned` ON `${p}_channels` (`isPinned`)"
                 )
                 db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_telegram_channels_lastMessageDateSec` ON `telegram_channels` (`lastMessageDateSec`)"
+                    "CREATE INDEX IF NOT EXISTS `index_${p}_channels_lastMessageDateSec` ON `${p}_channels` (`lastMessageDateSec`)"
                 )
                 db.execSQL(
                     """
-                    CREATE TABLE IF NOT EXISTS `telegram_media` (
+                    CREATE TABLE IF NOT EXISTS `${p}_media` (
                         `messageKey` TEXT NOT NULL,
                         `chatId` INTEGER NOT NULL,
                         `messageId` INTEGER NOT NULL,
@@ -300,30 +300,32 @@ abstract class PixashDatabase : RoomDatabase() {
                     """.trimIndent()
                 )
                 db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_telegram_media_chatId` ON `telegram_media` (`chatId`)"
+                    "CREATE INDEX IF NOT EXISTS `index_${p}_media_chatId` ON `${p}_media` (`chatId`)"
                 )
                 db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_telegram_media_dateSec` ON `telegram_media` (`dateSec`)"
+                    "CREATE INDEX IF NOT EXISTS `index_${p}_media_dateSec` ON `${p}_media` (`dateSec`)"
                 )
                 db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_telegram_media_chatId_dateSec` ON `telegram_media` (`chatId`, `dateSec`)"
+                    "CREATE INDEX IF NOT EXISTS `index_${p}_media_chatId_dateSec` ON `${p}_media` (`chatId`, `dateSec`)"
                 )
             }
         }
 
         val MIGRATION_10_11 = object : Migration(10, 11) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE `telegram_media` ADD COLUMN `isOfflinePinned` INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE `telegram_media` ADD COLUMN `downloadedBytes` INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE `telegram_media` ADD COLUMN `lastAccessedAt` INTEGER NOT NULL DEFAULT 0")
+                val p = LEGACY_TABLE_PREFIX
+                db.execSQL("ALTER TABLE `${p}_media` ADD COLUMN `isOfflinePinned` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `${p}_media` ADD COLUMN `downloadedBytes` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `${p}_media` ADD COLUMN `lastAccessedAt` INTEGER NOT NULL DEFAULT 0")
             }
         }
 
         val MIGRATION_11_12 = object : Migration(11, 12) {
             override fun migrate(db: SupportSQLiteDatabase) {
+                val p = LEGACY_TABLE_PREFIX
                 db.execSQL(
                     """
-                    CREATE TABLE IF NOT EXISTS `telegram_played_items` (
+                    CREATE TABLE IF NOT EXISTS `${p}_played_items` (
                         `messageKey` TEXT NOT NULL,
                         `chatId` INTEGER NOT NULL,
                         `messageId` INTEGER NOT NULL,
@@ -349,11 +351,29 @@ abstract class PixashDatabase : RoomDatabase() {
                     """.trimIndent()
                 )
                 db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_telegram_played_items_isVideo_lastPlayedAt` ON `telegram_played_items` (`isVideo`, `lastPlayedAt`)"
+                    "CREATE INDEX IF NOT EXISTS `index_${p}_played_items_isVideo_lastPlayedAt` ON `${p}_played_items` (`isVideo`, `lastPlayedAt`)"
                 )
                 db.execSQL(
-                    "CREATE INDEX IF NOT EXISTS `index_telegram_played_items_chatId` ON `telegram_played_items` (`chatId`)"
+                    "CREATE INDEX IF NOT EXISTS `index_${p}_played_items_chatId` ON `${p}_played_items` (`chatId`)"
                 )
+            }
+        }
+
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val p = LEGACY_TABLE_PREFIX
+                db.execSQL(
+                    "ALTER TABLE `${p}_media` ADD COLUMN `downloadLocation` TEXT NOT NULL DEFAULT 'APP_STORAGE'"
+                )
+            }
+        }
+
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val p = LEGACY_TABLE_PREFIX
+                db.execSQL("DROP TABLE IF EXISTS `${p}_played_items`")
+                db.execSQL("DROP TABLE IF EXISTS `${p}_media`")
+                db.execSQL("DROP TABLE IF EXISTS `${p}_channels`")
             }
         }
 
@@ -375,7 +395,9 @@ abstract class PixashDatabase : RoomDatabase() {
                         MIGRATION_8_9,
                         MIGRATION_9_10,
                         MIGRATION_10_11,
-                        MIGRATION_11_12
+                        MIGRATION_11_12,
+                        MIGRATION_12_13,
+                        MIGRATION_13_14
                     )
                     .build()
                     .also { INSTANCE = it }

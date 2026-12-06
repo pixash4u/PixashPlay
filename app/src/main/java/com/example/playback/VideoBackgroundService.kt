@@ -17,7 +17,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
-import com.example.PixashApplication
 import com.example.R
 import com.example.util.CrashLogManager
 import java.util.concurrent.atomic.AtomicBoolean
@@ -101,7 +100,6 @@ class VideoBackgroundService : Service() {
             ACTION_NEXT -> PixashVideoSessionBridge.callbacks?.onNotificationNext()
             ACTION_STOP -> {
                 PixashVideoSessionBridge.callbacks?.onNotificationStopBackgroundPlay()
-                (applicationContext as? PixashApplication)?.telegramDownloadManager?.cleanupAllNonPinnedStreamingTempFilesAsync()
                 stopForegroundNow("ACTION_STOP")
                 return START_NOT_STICKY
             }
@@ -177,7 +175,6 @@ class VideoBackgroundService : Service() {
             "onTaskRemoved isPlaying=${PixashVideoSessionBridge.isPlaying}"
         )
         if (!PixashVideoSessionBridge.isPlaying) {
-            (applicationContext as? PixashApplication)?.telegramDownloadManager?.cleanupAllNonPinnedStreamingTempFilesAsync()
             stopForegroundNow("onTaskRemoved")
         }
     }

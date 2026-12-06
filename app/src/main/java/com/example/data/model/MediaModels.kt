@@ -8,7 +8,6 @@ enum class MediaTab {
     SONGS,
     VIDEOS,
     PLAYLISTS,
-    TELEGRAM,
     SETTINGS
 }
 
@@ -25,8 +24,6 @@ object ScrollTabKeys {
     const val VIDEO_FOLDERS = "video_folders"
     const val PLAYLISTS = "playlists"
     const val FAVORITES = "favorites"
-    const val TELEGRAM_CHANNELS = "telegram_channels"
-    const val TELEGRAM_MEDIA = "telegram_media"
 }
 
 enum class SortOption {
@@ -39,20 +36,6 @@ enum class SortOption {
 enum class SortOrder {
     ASC,
     DESC
-}
-
-enum class TelegramPlayedSortOption(val label: String) {
-    LAST_PLAYED("Last played"),
-    NAME("Name"),
-    CHANNEL("Channel"),
-    DATE_ADDED("Date added")
-}
-
-object VirtualFolders {
-    const val TELEGRAM_SONGS_PATH = "__pixash_virtual_telegram_songs__"
-    const val TELEGRAM_VIDEOS_PATH = "__pixash_virtual_telegram_videos__"
-    const val TELEGRAM_SONGS_NAME = "Telegram Songs"
-    const val TELEGRAM_VIDEOS_NAME = "Telegram Videos"
 }
 
 enum class ThemeMode {

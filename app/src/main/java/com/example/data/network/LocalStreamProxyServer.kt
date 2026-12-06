@@ -3,13 +3,8 @@ package com.example.data.network
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
-import com.example.data.repository.PreferencesRepository
-import com.example.data.telegram.TelegramClientManager
-import com.example.data.telegram.TelegramDownloadManager
 import com.example.util.CrashLogManager
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.BufferedOutputStream
 import java.io.BufferedReader
@@ -17,7 +12,6 @@ import java.io.File
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.OutputStream
-import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -33,10 +27,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 class LocalStreamProxyServer(
-    private val appContext: Context,
-    private val telegramClientManagerProvider: (() -> TelegramClientManager)? = null,
-    private val telegramDownloadManagerProvider: (() -> TelegramDownloadManager)? = null,
-    private val preferencesRepositoryProvider: (() -> PreferencesRepository)? = null
+    private val appContext: Context
 ) {
 
     private val running = AtomicBoolean(false)
@@ -99,18 +90,6 @@ class LocalStreamProxyServer(
         val token = Base64.encodeToString("$username:$password".toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
         val encAuth = URLEncoder.encode(token, "UTF-8")
         return "http://127.0.0.1:$p/proxy?url=$encUrl&auth=$encAuth"
-    }
-
-    fun buildTelegramProxyUrl(
-        fileId: Int,
-        sizeBytes: Long,
-        mimeType: String,
-        fileName: String = ""
-    ): String {
-        val p = ensureStarted()
-        val encMime = URLEncoder.encode(mimeType.ifBlank { "video/mp4" }, "UTF-8")
-        val encName = URLEncoder.encode(fileName, "UTF-8")
-        return "http://127.0.0.1:$p/tg?fileId=$fileId&size=$sizeBytes&mime=$encMime&name=$encName"
     }
 
     suspend fun buildLanUrlForLocalMedia(uriString: String, mimeType: String): String? =
@@ -180,12 +159,6 @@ class LocalStreamProxyServer(
                     val uriStr = queryParams["uri"] ?: return
                     val mime = queryParams["mime"] ?: "video/mp4"
                     serveLocalContentUri(uriStr, mime, method, rangeHeader, out)
-                }
-                "/tg" -> {
-                    val fileId = queryParams["fileId"]?.toIntOrNull() ?: return
-                    val hintSize = queryParams["size"]?.toLongOrNull() ?: 0L
-                    val mime = queryParams["mime"] ?: "video/mp4"
-                    serveTelegramStream(fileId, hintSize, mime, method, rangeHeader, out)
                 }
                 else -> {
                     out.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n".toByteArray())
@@ -443,169 +416,6 @@ class LocalStreamProxyServer(
                 copyBounded(inp, out, if (totalSize > 0 && end >= start) (end - start + 1) else Long.MAX_VALUE)
             }
         }
-    }
-
-    private fun serveTelegramStream(
-        fileId: Int,
-        hintSize: Long,
-        mime: String,
-        method: String,
-        rangeHeader: String?,
-        out: OutputStream
-    ) {
-        val manager = telegramClientManagerProvider?.invoke() ?: run {
-            out.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n".toByteArray())
-            out.flush()
-            return
-        }
-        val downloadManager = telegramDownloadManagerProvider?.invoke()
-        val wifiOnly = runBlocking {
-            runCatching { preferencesRepositoryProvider?.invoke()?.preferencesFlow?.first()?.streamTelegramWifiOnly }.getOrNull() ?: false
-        }
-        if (downloadManager != null && !downloadManager.isStreamAllowed(wifiOnly, isLocalOfflineFile = false)) {
-            out.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n".toByteArray())
-            out.flush()
-            return
-        }
-        val (reqStart, reqEndHint) = parseRangeHeader(rangeHeader, hintSize)
-        val initialFile = runBlocking {
-            manager.ensureFileAvailableForStreaming(
-                fileId = fileId,
-                offset = reqStart,
-                minBytesNeeded = 64L * 1024L,
-                timeoutMs = 20_000L
-            )
-        } ?: run {
-            out.write("HTTP/1.1 504 Gateway Timeout\r\nConnection: close\r\n\r\n".toByteArray())
-            out.flush()
-            return
-        }
-
-        val totalSize = maxOf(initialFile.size, initialFile.expectedSize, hintSize)
-        val (start, end) = parseRangeHeader(rangeHeader, totalSize)
-        val headers = StringBuilder()
-        if (rangeHeader != null && totalSize > 0L) {
-            headers.append("HTTP/1.1 206 Partial Content\r\n")
-            headers.append("Content-Range: bytes $start-$end/$totalSize\r\n")
-            headers.append("Content-Length: ${(end - start + 1).coerceAtLeast(0L)}\r\n")
-        } else {
-            headers.append("HTTP/1.1 200 OK\r\n")
-            if (totalSize > 0L) headers.append("Content-Length: $totalSize\r\n")
-        }
-        headers.append("Content-Type: $mime\r\n")
-        headers.append("Accept-Ranges: bytes\r\n")
-        headers.append("Connection: close\r\n\r\n")
-        out.write(headers.toString().toByteArray())
-        out.flush()
-        if (method == "HEAD") return
-
-        var filePath = initialFile.local?.path ?: return
-        var diskFile = File(filePath)
-        if (!diskFile.exists()) return
-
-        val targetEndExclusive = if (totalSize > 0L && end >= start) end + 1L else Long.MAX_VALUE
-        var cursor = start
-        var lastTrackedDownloaded = maxOf(initialFile.local?.downloadedSize ?: 0L, 0L)
-        var lastRolloverCheckMs = 0L
-        val buf = ByteArray(64 * 1024)
-        var raf: RandomAccessFile? = RandomAccessFile(diskFile, "r")
-        try {
-            while (running.get() && cursor < targetEndExclusive) {
-                val maxRead = if (targetEndExclusive == Long.MAX_VALUE) {
-                    buf.size
-                } else {
-                    minOf(buf.size.toLong(), targetEndExclusive - cursor).toInt()
-                }
-                if (maxRead <= 0) break
-
-                val nowMs = System.currentTimeMillis()
-                if (nowMs - lastRolloverCheckMs >= 1_200L && downloadManager != null) {
-                    lastRolloverCheckMs = nowMs
-                    val checkFile = runBlocking { manager.getFile(fileId).getOrNull() }
-                    val usedNow = checkFile?.local?.downloadedSize ?: 0L
-                    if (usedNow > lastTrackedDownloaded) {
-                        downloadManager.recordStreamedBytesIfCellular(usedNow - lastTrackedDownloaded)
-                        lastTrackedDownloaded = usedNow
-                    }
-                    val effectiveLimit = runBlocking { downloadManager.getEffectiveTempLimitBytes() }
-                    if (usedNow > effectiveLimit) {
-                        runCatching { raf?.close() }
-                        raf = null
-                        runBlocking { manager.cancelAndDeleteFile(fileId, filePath) }
-                        lastTrackedDownloaded = 0L
-                        val reloaded = runBlocking {
-                            manager.ensureFileAvailableForStreaming(
-                                fileId = fileId,
-                                offset = cursor,
-                                minBytesNeeded = 1L,
-                                timeoutMs = 15_000L
-                            )
-                        } ?: break
-                        filePath = reloaded.local?.path ?: break
-                        diskFile = File(filePath)
-                        if (!diskFile.exists()) break
-                        raf = RandomAccessFile(diskFile, "r")
-                    }
-                }
-
-                val latest = runBlocking {
-                    manager.ensureFileAvailableForStreaming(
-                        fileId = fileId,
-                        offset = cursor,
-                        minBytesNeeded = 1L,
-                        timeoutMs = 15_000L
-                    )
-                } ?: break
-
-                val newPath = latest.local?.path?.takeIf { it.isNotBlank() }
-                if (newPath != null && newPath != filePath) {
-                    val f = File(newPath)
-                    if (f.exists()) {
-                        runCatching { raf?.close() }
-                        filePath = newPath
-                        diskFile = f
-                        raf = RandomAccessFile(f, "r")
-                    }
-                }
-
-                val local = latest.local ?: break
-                if (local.downloadedSize > lastTrackedDownloaded) {
-                    downloadManager?.recordStreamedBytesIfCellular(local.downloadedSize - lastTrackedDownloaded)
-                    lastTrackedDownloaded = local.downloadedSize
-                }
-                val availableEnd = if (local.isDownloadingCompleted) {
-                    if (totalSize > 0L) totalSize else diskFile.length()
-                } else {
-                    local.downloadOffset + local.downloadedPrefixSize
-                }
-                val canReadNow = (availableEnd - cursor).toInt().coerceAtMost(maxRead)
-                if (canReadNow <= 0) {
-                    if (local.isDownloadingCompleted) break
-                    Thread.sleep(50L)
-                    continue
-                }
-
-                val activeRaf = raf ?: break
-                activeRaf.seek(cursor)
-                val read = activeRaf.read(buf, 0, canReadNow)
-                if (read <= 0) {
-                    if (local.isDownloadingCompleted) break
-                    Thread.sleep(50L)
-                    continue
-                }
-                val wrote = runCatching {
-                    out.write(buf, 0, read)
-                    out.flush()
-                    true
-                }.getOrDefault(false)
-                if (!wrote) break
-                cursor += read
-            }
-        } finally {
-            runCatching { raf?.close() }
-            downloadManager?.flushPendingMobileDataBytes()
-        }
-        if (reqEndHint >= 0L) Unit
     }
 
     private fun copyBounded(inp: InputStream, out: OutputStream, maxBytes: Long) {

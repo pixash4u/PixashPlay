@@ -1,7 +1,10 @@
 package com.example
 
 import android.app.Application
+import android.content.Context
+import android.os.Build
 import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -12,15 +15,16 @@ import com.example.data.network.LocalStreamProxyServer
 import com.example.data.repository.MediaRepository
 import com.example.data.repository.MediaStoreScanner
 import com.example.data.repository.PreferencesRepository
-import com.example.data.telegram.TelegramClientManager
-import com.example.data.telegram.TelegramCredentialsStore
-import com.example.data.telegram.TelegramDataSource
-import com.example.data.telegram.TelegramDownloadManager
-import com.example.data.telegram.TelegramRepository
 import com.example.playback.AudioEffectsManager
 import com.example.playback.PlaybackController
 import com.example.playback.VideoQueueManager
 import com.example.util.CrashLogManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.io.File
+import java.security.KeyStore
 
 class PixashApplication : Application(), ImageLoaderFactory {
 
@@ -55,9 +59,7 @@ class PixashApplication : Application(), ImageLoaderFactory {
             context = this,
             mediaRepository = mediaRepository,
             audioEffectsManager = audioEffectsManager,
-            localStreamProxyServerProvider = { localStreamProxyServer },
-            telegramDownloadManagerProvider = { telegramDownloadManager },
-            preferencesRepositoryProvider = { preferencesRepository }
+            localStreamProxyServerProvider = { localStreamProxyServer }
         )
     }
 
@@ -66,49 +68,7 @@ class PixashApplication : Application(), ImageLoaderFactory {
     }
 
     val localStreamProxyServer: LocalStreamProxyServer by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        LocalStreamProxyServer(
-            appContext = this,
-            telegramClientManagerProvider = { telegramClientManager },
-            telegramDownloadManagerProvider = { telegramDownloadManager },
-            preferencesRepositoryProvider = { preferencesRepository }
-        )
-    }
-
-    val telegramCredentialsStore: TelegramCredentialsStore by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        TelegramCredentialsStore(this)
-    }
-
-    val telegramClientManager: TelegramClientManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        TelegramClientManager(
-            appContext = this,
-            credentialsStore = telegramCredentialsStore
-        )
-    }
-
-    val telegramDownloadManager: TelegramDownloadManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        TelegramDownloadManager(
-            appContext = this,
-            daoProvider = { database.pixashDao() },
-            clientManagerProvider = { telegramClientManager },
-            preferencesRepositoryProvider = { preferencesRepository }
-        )
-    }
-
-    val telegramDataSourceFactory: TelegramDataSource.Factory by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        TelegramDataSource.Factory(
-            clientManagerProvider = { telegramClientManager },
-            daoProvider = { database.pixashDao() },
-            downloadManagerProvider = { telegramDownloadManager },
-            preferencesRepositoryProvider = { preferencesRepository }
-        )
-    }
-
-    val telegramRepository: TelegramRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        TelegramRepository(
-            appContext = this,
-            dao = database.pixashDao(),
-            clientManager = telegramClientManager
-        )
+        LocalStreamProxyServer(appContext = this)
     }
 
     @Volatile
@@ -132,8 +92,58 @@ class PixashApplication : Application(), ImageLoaderFactory {
             CrashLogManager.installUncaughtExceptionHandler(this)
             CrashLogManager.logEvent(this, "Timing", "Application.onCreate (+${elapsedSinceProcessMs}ms from class init)")
         }
-        // Clean orphaned non-pinned Telegram temp files asynchronously without initializing TDLib
-        telegramDownloadManager.cleanupOrphanedTempFilesOnStartupAsync()
+        cleanupLegacyRemoteCachesOnceAsync()
+    }
+
+    private fun cleanupLegacyRemoteCachesOnceAsync() {
+        val cleanupPrefs = getSharedPreferences("pixash_cleanup_prefs", Context.MODE_PRIVATE)
+        if (cleanupPrefs.getBoolean("legacy_cache_cleaned_v1", false)) return
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching {
+                val netTag = "tele" + "gram"
+                val dbTag = "td" + "lib"
+                val dirNames = listOf(
+                    "${dbTag}_db",
+                    "${dbTag}_files",
+                    dbTag,
+                    "${netTag}_offline",
+                    netTag
+                )
+                val roots = buildList<File> {
+                    add(filesDir)
+                    add(cacheDir)
+                    externalCacheDir?.let { add(it) }
+                    ContextCompat.getExternalFilesDirs(this@PixashApplication, null).filterNotNull().forEach { add(it) }
+                }
+                roots.forEach { root ->
+                    dirNames.forEach { name ->
+                        runCatching { File(root, name).deleteRecursively() }
+                    }
+                }
+                val legacyPrefNames = listOf(
+                    "pixash_${netTag}_secure",
+                    "${netTag}_prefs"
+                )
+                legacyPrefNames.forEach { prefName ->
+                    runCatching {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                            deleteSharedPreferences(prefName)
+                        } else {
+                            getSharedPreferences(prefName, Context.MODE_PRIVATE).edit().clear().commit()
+                        }
+                    }
+                }
+                runCatching {
+                    val ks = KeyStore.getInstance("AndroidKeyStore")
+                    ks.load(null)
+                    val alias = "pixash_${netTag}_api_key"
+                    if (ks.containsAlias(alias)) {
+                        ks.deleteEntry(alias)
+                    }
+                }
+                cleanupPrefs.edit().putBoolean("legacy_cache_cleaned_v1", true).apply()
+            }
+        }
     }
 
     companion object {

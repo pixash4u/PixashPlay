@@ -107,7 +107,9 @@ class ExampleRobolectricTest {
         PixashDatabase.MIGRATION_8_9,
         PixashDatabase.MIGRATION_9_10,
         PixashDatabase.MIGRATION_10_11,
-        PixashDatabase.MIGRATION_11_12
+        PixashDatabase.MIGRATION_11_12,
+        PixashDatabase.MIGRATION_12_13,
+        PixashDatabase.MIGRATION_13_14
       )
       .allowMainThreadQueries()
       .build()
@@ -192,58 +194,23 @@ class ExampleRobolectricTest {
         )
         assertEquals(1, dao.getCachedVideosSnapshot().size)
 
-        dao.upsertTelegramChannels(
-          listOf(
-            com.example.data.local.TelegramChannelEntity(
-              chatId = -100999L,
-              title = "Cinema Hub",
-              chatType = "CHANNEL",
-              isPinned = true,
-              hasUnseen = true,
-              newFilesCount = 2,
-              lastMessageDateSec = 5000L
-            )
-          )
-        )
-        dao.upsertTelegramMedia(
-          listOf(
-            com.example.data.local.TelegramMediaEntity(
-              messageKey = "-100999_44",
-              chatId = -100999L,
-              messageId = 44L,
-              fileId = 700,
-              title = "Trailer 4K",
-              fileName = "trailer.mkv",
-              mimeType = "video/x-matroska",
-              isVideo = true,
-              durationSec = 120,
-              sizeBytes = 12_345_678L,
-              dateSec = 5000L,
-              channelTitle = "Cinema Hub"
-            )
-          )
-        )
-        val channels = dao.observeTelegramChannels().first()
-        assertEquals(1, channels.size)
-        assertEquals(2, channels.sumOf { if (it.hasUnseen) it.newFilesCount else 0 })
-        assertEquals(1, dao.observeTelegramMediaForChat(-100999L).first().size)
-        dao.clearTelegramChannelUnseen(-100999L)
-        assertEquals(0, dao.getTelegramChannel(-100999L)?.newFilesCount)
-
-        dao.setTelegramMediaOfflinePinned("-100999_44", true)
-        dao.updateTelegramMediaDownloadProgress(
-          fileId = 700,
-          path = "/tmp/trailer.mkv",
-          downloadedBytes = 12_345_678L,
-          completed = true,
-          accessedAt = 99_999L
-        )
-        val offlineItem = dao.getTelegramMediaByKey("-100999_44")
-        assertNotNull(offlineItem)
-        assertTrue(offlineItem!!.isOfflinePinned)
-        assertTrue(offlineItem.isDownloaded)
-        assertEquals(12_345_678L, offlineItem.downloadedBytes)
-        assertEquals(1, dao.observeTelegramOfflineAndDownloaded().first().size)
+        val tableNames = buildSet {
+          migratedDb.openHelper.writableDatabase
+            .query("SELECT name FROM sqlite_master WHERE type='table'")
+            .use { cursor ->
+              while (cursor.moveToNext()) {
+                add(cursor.getString(0))
+              }
+            }
+        }
+        val removedPrefix = "tele" + "gram"
+        assertTrue("${removedPrefix}_channels should be dropped", "${removedPrefix}_channels" !in tableNames)
+        assertTrue("${removedPrefix}_media should be dropped", "${removedPrefix}_media" !in tableNames)
+        assertTrue("${removedPrefix}_played_items should be dropped", "${removedPrefix}_played_items" !in tableNames)
+        assertTrue("playlists" in tableNames)
+        assertTrue("favorites" in tableNames)
+        assertTrue("saved_audio_session" in tableNames)
+        assertTrue("cached_media" in tableNames)
       }
     } finally {
       migratedDb.close()

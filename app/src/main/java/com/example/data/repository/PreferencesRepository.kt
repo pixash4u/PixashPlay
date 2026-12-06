@@ -7,7 +7,6 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -65,11 +64,6 @@ data class UserPreferences(
     val restoreLastSessionOnLaunch: Boolean = true,
     val damagedVideoAction: DamagedVideoAction = DamagedVideoAction.SKIP_AUTO,
     val recentNetworkStreams: List<String> = emptyList(),
-    val telegramSyncIntervalMinutes: Int = 0,
-    val telegramTempStorageLimitMb: Int = 300,
-    val autoAddPlayedTelegramToList: Boolean = true,
-    val streamTelegramWifiOnly: Boolean = false,
-    val telegramMobileDataBytes: Long = 0L,
     val lastSelectedTab: MediaTab = MediaTab.SONGS,
     val scrollPositions: Map<String, TabScrollPosition> = emptyMap()
 )
@@ -121,11 +115,6 @@ class PreferencesRepository(private val context: Context) {
         val RESTORE_LAST_SESSION = booleanPreferencesKey("restore_last_session_on_launch")
         val DAMAGED_VIDEO_ACTION = stringPreferencesKey("damaged_video_action")
         val RECENT_NETWORK_STREAMS = stringPreferencesKey("recent_network_streams")
-        val TELEGRAM_SYNC_INTERVAL_MINUTES = intPreferencesKey("telegram_sync_interval_minutes")
-        val TELEGRAM_TEMP_STORAGE_LIMIT_MB = intPreferencesKey("telegram_temp_storage_limit_mb")
-        val TELEGRAM_AUTO_ADD_PLAYED_LIST = booleanPreferencesKey("telegram_auto_add_played_list")
-        val TELEGRAM_STREAM_WIFI_ONLY = booleanPreferencesKey("telegram_stream_wifi_only")
-        val TELEGRAM_MOBILE_DATA_BYTES = longPreferencesKey("telegram_mobile_data_bytes")
         val LAST_SELECTED_TAB = stringPreferencesKey("last_selected_tab")
         val TAB_SCROLL_POSITIONS = stringPreferencesKey("tab_scroll_positions")
     }
@@ -214,15 +203,6 @@ class PreferencesRepository(private val context: Context) {
                 runCatching { DamagedVideoAction.valueOf(it) }.getOrNull()
             } ?: DamagedVideoAction.SKIP_AUTO,
             recentNetworkStreams = rawStreams,
-            telegramSyncIntervalMinutes = (prefs[Keys.TELEGRAM_SYNC_INTERVAL_MINUTES] ?: 0).let {
-                if (it in setOf(0, 15, 30, 60)) it else 0
-            },
-            telegramTempStorageLimitMb = (prefs[Keys.TELEGRAM_TEMP_STORAGE_LIMIT_MB] ?: 300).let {
-                if (it in setOf(100, 300, 500, 1024)) it else 300
-            },
-            autoAddPlayedTelegramToList = prefs[Keys.TELEGRAM_AUTO_ADD_PLAYED_LIST] ?: true,
-            streamTelegramWifiOnly = prefs[Keys.TELEGRAM_STREAM_WIFI_ONLY] ?: false,
-            telegramMobileDataBytes = (prefs[Keys.TELEGRAM_MOBILE_DATA_BYTES] ?: 0L).coerceAtLeast(0L),
             lastSelectedTab = parseMediaTab(prefs[Keys.LAST_SELECTED_TAB]),
             scrollPositions = decodeScrollPositions(prefs[Keys.TAB_SCROLL_POSITIONS])
         )
@@ -400,36 +380,6 @@ class PreferencesRepository(private val context: Context) {
                 .filter { it.isNotEmpty() && !it.equals(url.trim(), ignoreCase = true) }
             prefs[Keys.RECENT_NETWORK_STREAMS] = updated.joinToString("\n")
         }
-    }
-
-    suspend fun setTelegramSyncIntervalMinutes(minutes: Int) {
-        val valid = if (minutes in setOf(0, 15, 30, 60)) minutes else 0
-        context.pixashDataStore.edit { it[Keys.TELEGRAM_SYNC_INTERVAL_MINUTES] = valid }
-    }
-
-    suspend fun setTelegramTempStorageLimitMb(limitMb: Int) {
-        val valid = if (limitMb in setOf(100, 300, 500, 1024)) limitMb else 300
-        context.pixashDataStore.edit { it[Keys.TELEGRAM_TEMP_STORAGE_LIMIT_MB] = valid }
-    }
-
-    suspend fun setAutoAddPlayedTelegramToList(enabled: Boolean) {
-        context.pixashDataStore.edit { it[Keys.TELEGRAM_AUTO_ADD_PLAYED_LIST] = enabled }
-    }
-
-    suspend fun setStreamTelegramWifiOnly(enabled: Boolean) {
-        context.pixashDataStore.edit { it[Keys.TELEGRAM_STREAM_WIFI_ONLY] = enabled }
-    }
-
-    suspend fun addTelegramMobileDataBytes(deltaBytes: Long) {
-        if (deltaBytes <= 0L) return
-        context.pixashDataStore.edit { prefs ->
-            val current = (prefs[Keys.TELEGRAM_MOBILE_DATA_BYTES] ?: 0L).coerceAtLeast(0L)
-            prefs[Keys.TELEGRAM_MOBILE_DATA_BYTES] = current + deltaBytes
-        }
-    }
-
-    suspend fun resetTelegramMobileDataBytes() {
-        context.pixashDataStore.edit { it[Keys.TELEGRAM_MOBILE_DATA_BYTES] = 0L }
     }
 
     suspend fun setLastSelectedTab(tab: MediaTab) {

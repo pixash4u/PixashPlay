@@ -8,7 +8,6 @@
     <string name="tab_playlists">Playlists</string>
     <string name="tab_favorites">Favorites</string>
     <string name="tab_search">Search</string>
-    <string name="tab_telegram">Telegram</string>
     <string name="tab_settings">Settings</string>
     <string name="playback_notification_channel_name">Playback</string>
     <string name="playback_notification_channel_desc">Media playback controls and lock screen notification</string>
@@ -195,12 +194,6 @@
     <string name="video_queue_title">Video Queue</string>
     <string name="chapters_and_bookmarks">Chapters &amp; Bookmarks</string>
     <string name="settings_subtitle">Playback, decoder, gestures &amp; appearance</string>
-
-    <!-- Telegram -->
-    <string name="telegram_title">Telegram</string>
-    <string name="telegram_api_help">Get them from my.telegram.org &gt; API development tools</string>
-    <string name="telegram_logout">Log out</string>
-    <string name="telegram_sync_off">Off</string>
 
     <!-- Errors -->
     <string name="error_playback_generic">Unable to play this file. It may be unsupported, moved, or deleted.</string>

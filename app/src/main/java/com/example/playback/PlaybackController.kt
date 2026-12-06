@@ -30,11 +30,6 @@ import com.example.data.repository.PreferencesRepository
 import com.example.data.repository.decodeAudioQueueJson
 import com.example.data.repository.encodeAudioQueueJson
 import com.example.data.repository.resolveRestoredAudioQueue
-import com.example.data.telegram.TelegramDownloadManager
-import com.example.data.telegram.TelegramStreamBufferState
-import com.example.data.telegram.extractTelegramStreamException
-import com.example.data.telegram.parseTelegramUri
-import java.io.File
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.CoroutineScope
@@ -82,7 +77,6 @@ data class AudioPlaybackState(
     val sleepRemainingSeconds: Int = 0,
     val sleepTotalMinutes: Int = 0,
     val isBuffering: Boolean = false,
-    val telegramBufferState: TelegramStreamBufferState? = null,
     val errorMessage: String? = null
 )
 
@@ -90,9 +84,7 @@ class PlaybackController(
     private val context: Context,
     private val mediaRepository: MediaRepository,
     val audioEffectsManager: AudioEffectsManager,
-    private val localStreamProxyServerProvider: (() -> LocalStreamProxyServer)? = null,
-    private val telegramDownloadManagerProvider: (() -> TelegramDownloadManager)? = null,
-    private val preferencesRepositoryProvider: (() -> PreferencesRepository)? = null
+    private val localStreamProxyServerProvider: (() -> LocalStreamProxyServer)? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -118,12 +110,8 @@ class PlaybackController(
 
     private var cachedQueueRef: List<MediaItemModel>? = null
     private var cachedQueueJson: String = "[]"
-    private var bufferObserverJob: Job? = null
     private var artworkLoadJob: Job? = null
     private val artworkBytesCache = LruCache<String, ByteArray>(8)
-
-    @Volatile
-    private var activeTelegramAudioFileId: Int = 0
 
     @Volatile
     private var playbackNotificationCheckHandler: (() -> Unit)? = null
@@ -293,10 +281,6 @@ class PlaybackController(
                     stopTicker()
                     stopPersistenceTicker()
                     schedulePersistSession(positionOverrideMs = pos)
-                    val cur = _state.value.currentItem
-                    if (cur != null && cur.uri.startsWith("tg://", ignoreCase = true)) {
-                        ioScope.launch { mediaRepository.savePlaybackProgress(cur, pos) }
-                    }
                 }
             }
 
@@ -309,19 +293,10 @@ class PlaybackController(
                 }
                 syncStateFromPlayer(controller)
                 val current = _state.value.currentItem
-                val newTgFileId = current?.let { parseTelegramUri(it.uri)?.fileId } ?: 0
-                val prevTgFileId = activeTelegramAudioFileId
-                if (prevTgFileId > 0 && prevTgFileId != newTgFileId) {
-                    ioScope.launch {
-                        telegramDownloadManagerProvider?.invoke()?.cleanupTempFileForStream(prevTgFileId)
-                    }
-                }
-                activeTelegramAudioFileId = newTgFileId
                 if (current != null) {
                     loadAndAttachArtworkAsync(current)
                     ioScope.launch {
                         mediaRepository.savePlaybackProgress(current, 0L)
-                        recordTelegramPlayedIfEnabled(current)
                     }
                     schedulePersistSession(positionOverrideMs = controller.currentPosition.coerceAtLeast(0L))
                 }
@@ -335,15 +310,6 @@ class PlaybackController(
                     )
                 }
                 if (playbackState == Player.STATE_ENDED) {
-                    if (controller.repeatMode == Player.REPEAT_MODE_OFF && !controller.hasNextMediaItem()) {
-                        val endedTgId = activeTelegramAudioFileId
-                        if (endedTgId > 0) {
-                            activeTelegramAudioFileId = 0
-                            ioScope.launch {
-                                telegramDownloadManagerProvider?.invoke()?.cleanupTempFileForStream(endedTgId)
-                            }
-                        }
-                    }
                     if (_state.value.sleepTimerOption == SleepTimerOption.END_OF_TRACK) {
                         onSleepTimerExpired()
                     }
@@ -366,9 +332,7 @@ class PlaybackController(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                val tgErr = extractTelegramStreamException(error.cause)
-                val friendly = tgErr?.message?.takeIf { it.isNotBlank() }
-                    ?: "Unable to play audio file (${error.errorCodeName}). It may be unsupported or missing."
+                val friendly = "Unable to play audio file (${error.errorCodeName}). It may be unsupported or missing."
                 _state.update {
                     it.copy(
                         isPlaying = false,
@@ -399,25 +363,12 @@ class PlaybackController(
                 return@launch
             }
 
-            val prevTgFileId = activeTelegramAudioFileId
-            val nextTgFileId = parseTelegramUri(target.uri)?.fileId ?: 0
-            if (prevTgFileId > 0 && prevTgFileId != nextTgFileId) {
-                ioScope.launch {
-                    telegramDownloadManagerProvider?.invoke()?.cleanupTempFileForStream(prevTgFileId)
-                }
-            }
-            activeTelegramAudioFileId = nextTgFileId
-
             queueItems = items
             currentSourceLabel = resolvedSource
-            if (items.any { it.uri.startsWith("tg://", ignoreCase = true) }) {
-                attachTelegramBufferObserverIfNeeded()
-            }
             val mediaItems = items.map { it.toPlayableMedia3AudioItem() }
 
             ioScope.launch {
                 mediaRepository.savePlaybackProgress(target, 0L)
-                recordTelegramPlayedIfEnabled(target)
             }
 
             val execute: (MediaController) -> Unit = { controller ->
@@ -725,8 +676,6 @@ class PlaybackController(
         stopPersistenceTicker()
         persistSessionNow()
         runCatching { mediaController?.pause() }
-        telegramDownloadManagerProvider?.invoke()?.stopActiveNonPinnedStreamingDownloads()
-        activeTelegramAudioFileId = 0
         _state.update {
             it.copy(
                 isPlaying = false,
@@ -753,16 +702,6 @@ class PlaybackController(
         _closeAppEvents.tryEmit(Unit)
     }
 
-    private suspend fun recordTelegramPlayedIfEnabled(item: MediaItemModel) {
-        if (!item.uri.startsWith("tg://", ignoreCase = true)) return
-        val enabled = runCatching {
-            preferencesRepositoryProvider?.invoke()?.preferencesFlow?.first()?.autoAddPlayedTelegramToList
-        }.getOrNull() ?: true
-        if (enabled) {
-            runCatching { mediaRepository.recordTelegramPlayedItem(item) }
-        }
-    }
-
     fun cancelSleepTimer() = setSleepTimer(SleepTimerOption.OFF)
 
     fun retryCurrentTrack() {
@@ -787,21 +726,6 @@ class PlaybackController(
 
     fun clearError() {
         _state.update { it.copy(errorMessage = null) }
-    }
-
-    private fun attachTelegramBufferObserverIfNeeded() {
-        if (bufferObserverJob != null) return
-        val downloadManager = telegramDownloadManagerProvider?.invoke() ?: return
-        bufferObserverJob = scope.launch {
-            downloadManager.streamBufferState.collect { buf ->
-                val isCurrentTg = _state.value.currentItem?.uri?.startsWith("tg://", ignoreCase = true) == true
-                _state.update {
-                    it.copy(
-                        telegramBufferState = if (isCurrentTg) buf else null
-                    )
-                }
-            }
-        }
     }
 
     fun persistSessionNow() {
@@ -1066,13 +990,7 @@ class PlaybackController(
     }
 
     private fun MediaItemModel.toPlayableMedia3AudioItem(): MediaItem {
-        val tg = parseTelegramUri(uri)
-        val resolvedUri = when {
-            tg != null && filePath.isNotBlank() && File(filePath).exists() ->
-                Uri.fromFile(File(filePath))
-            tg != null -> Uri.parse(uri)
-            else -> Uri.parse(uri)
-        }
+        val resolvedUri = Uri.parse(uri)
         val extras = Bundle().apply {
             putString("format", formatLabel)
         }

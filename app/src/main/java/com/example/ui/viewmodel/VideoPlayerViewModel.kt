@@ -56,16 +56,9 @@ import com.example.data.model.VideoEffectsConfig
 import com.example.data.model.VideoFilterPreset
 import com.example.data.model.VideoRepeatMode
 import com.example.data.model.VolumeBoostOption
-import com.example.PixashApplication
 import com.example.data.network.LocalStreamProxyServer
 import com.example.data.network.StreamType
 import com.example.data.network.classifyStreamType
-import com.example.data.telegram.RoutingDataSourceFactory
-import com.example.data.telegram.TelegramDataSource
-import com.example.data.telegram.TelegramDownloadManager
-import com.example.data.telegram.TelegramStreamBufferState
-import com.example.data.telegram.extractTelegramStreamException
-import com.example.data.telegram.parseTelegramUri
 import com.example.data.repository.MediaDetailsInfo
 import com.example.data.repository.MediaEditHelper
 import com.example.data.repository.MediaReadStatus
@@ -379,12 +372,6 @@ fun resolvePreferredLocalUri(item: MediaItemModel): String {
     if (uri.startsWith("content://", ignoreCase = true) || uri.startsWith("file://", ignoreCase = true)) {
         return uri
     }
-    if (uri.startsWith("tg://", ignoreCase = true)) {
-        if (item.filePath.startsWith("/") && File(item.filePath).exists()) {
-            return item.filePath
-        }
-        return uri
-    }
     if (item.filePath.startsWith("/")) {
         return item.filePath
     }
@@ -586,8 +573,6 @@ data class VideoPlayerUiState(
     val recoveryAttempt: Int = 0,
     val isUsingCompatibilityEngine: Boolean = false,
     val isBuffering: Boolean = false,
-    val isLowDeviceStorage: Boolean = false,
-    val telegramBufferState: TelegramStreamBufferState? = null,
     val errorMessage: String? = null,
     val errorDetails: String? = null,
     val isMissingOrUnreadableError: Boolean = false
@@ -599,9 +584,7 @@ class VideoPlayerViewModel(
     private val mediaRepository: MediaRepository,
     private val preferencesRepository: PreferencesRepository,
     private val videoQueueManager: VideoQueueManager,
-    private val localStreamProxyServer: LocalStreamProxyServer,
-    private val telegramDataSourceFactoryProvider: (() -> TelegramDataSource.Factory)? = null,
-    private val telegramDownloadManagerProvider: (() -> TelegramDownloadManager)? = null
+    private val localStreamProxyServer: LocalStreamProxyServer
 ) : ViewModel() {
 
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -665,31 +648,6 @@ class VideoPlayerViewModel(
     private var compatForwardSkipAttempt: Int = 0
     private var confirmDamagedRecoveryJob: Job? = null
     private var seekVerifyJob: Job? = null
-    private var telegramBufferObserverJob: Job? = null
-    private var activeTelegramStreamFileId: Int = 0
-
-    private fun resolveTelegramDataSourceFactory(): TelegramDataSource.Factory? {
-        return telegramDataSourceFactoryProvider?.invoke()
-            ?: (appContext.applicationContext as? PixashApplication)?.telegramDataSourceFactory
-    }
-
-    private fun resolveTelegramDownloadManager(): TelegramDownloadManager? {
-        return telegramDownloadManagerProvider?.invoke()
-            ?: (appContext.applicationContext as? PixashApplication)?.telegramDownloadManager
-    }
-
-    private fun attachTelegramBufferObserverIfNeeded() {
-        if (telegramBufferObserverJob != null) return
-        val mgr = resolveTelegramDownloadManager() ?: return
-        telegramBufferObserverJob = viewModelScope.launch {
-            mgr.streamBufferState.collect { buf ->
-                val isCurrentTg = _uiState.value.mediaItem?.uri?.startsWith("tg://", ignoreCase = true) == true
-                _uiState.update {
-                    it.copy(telegramBufferState = if (isCurrentTg) buf else null)
-                }
-            }
-        }
-    }
 
     @Volatile
     private var isPositionUpdatesPaused: Boolean = false
@@ -837,21 +795,6 @@ class VideoPlayerViewModel(
                 Uri.parse(trimmed)
             }
         }
-        val tgTarget = parseTelegramUri(trimmed)
-        if (tgTarget != null) {
-            return if (forCompatEngine) {
-                Uri.parse(
-                    localStreamProxyServer.buildTelegramProxyUrl(
-                        fileId = tgTarget.fileId,
-                        sizeBytes = tgTarget.sizeBytes,
-                        mimeType = tgTarget.mimeType,
-                        fileName = tgTarget.fileName
-                    )
-                )
-            } else {
-                Uri.parse(trimmed)
-            }
-        }
         return when (classifyStreamType(trimmed)) {
             StreamType.HLS -> Uri.parse(localStreamProxyServer.buildHlsProxyUrl(trimmed))
             StreamType.FTP -> Uri.parse(localStreamProxyServer.buildFtpProxyUrl(trimmed))
@@ -991,25 +934,6 @@ class VideoPlayerViewModel(
             lastSeekOrResumeAtMs = if (startPos > 0L) System.currentTimeMillis() else 0L
 
             val useCompatForVideo = savedPrefs?.useCompatibilityEngine == true
-            val isTgStream = item.uri.startsWith("tg://", ignoreCase = true)
-            val nextTgFileId = if (isTgStream) (parseTelegramUri(item.uri)?.fileId ?: 0) else 0
-            val prevTgFileId = activeTelegramStreamFileId
-            if (prevTgFileId > 0 && prevTgFileId != nextTgFileId) {
-                resolveTelegramDownloadManager()?.let { dm ->
-                    viewModelScope.launch { dm.cleanupTempFileForStream(prevTgFileId) }
-                }
-            }
-            activeTelegramStreamFileId = nextTgFileId
-
-            if (isTgStream) {
-                attachTelegramBufferObserverIfNeeded()
-                resolveTelegramDownloadManager()?.refreshStorageStats()
-                if (prefs.autoAddPlayedTelegramToList) {
-                    viewModelScope.launch { mediaRepository.recordTelegramPlayedItem(item) }
-                }
-            }
-
-            val isLowStorageNow = resolveTelegramDownloadManager()?.isLowStorage?.value == true
 
             _positionMs.value = startPos
             _uiState.update {
@@ -1034,9 +958,7 @@ class VideoPlayerViewModel(
                     isRecoveringPlayback = false,
                     recoveryAttempt = 0,
                     isUsingCompatibilityEngine = useCompatForVideo,
-                    isBuffering = isTgStream && !isLocalMediaUri(resolvePreferredLocalUri(item)),
-                    isLowDeviceStorage = isTgStream && isLowStorageNow,
-                    telegramBufferState = null,
+                    isBuffering = false,
                     errorMessage = null,
                     errorDetails = null,
                     isMissingOrUnreadableError = false
@@ -1119,11 +1041,7 @@ class VideoPlayerViewModel(
             }
             if (_uiState.value.mediaItem?.uri != item.uri) return@launch
             val preferredUri = resolvePreferredLocalUri(item)
-            val parsedChapters = if (preferredUri.startsWith("tg://", ignoreCase = true)) {
-                emptyList()
-            } else {
-                ChapterParser.parseFromUri(appContext, Uri.parse(preferredUri))
-            }
+            val parsedChapters = ChapterParser.parseFromUri(appContext, Uri.parse(preferredUri))
             _uiState.update { state ->
                 if (state.mediaItem?.uri == item.uri) {
                     state.copy(
@@ -1645,13 +1563,7 @@ class VideoPlayerViewModel(
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(10_000)
             .setReadTimeoutMs(15_000)
-        val defaultFactory = DefaultDataSource.Factory(appContext, httpFactory)
-        val tgFactory = resolveTelegramDataSourceFactory()
-        val dataSourceFactory = if (tgFactory != null) {
-            RoutingDataSourceFactory(defaultFactory = defaultFactory, telegramFactory = tgFactory)
-        } else {
-            defaultFactory
-        }
+        val dataSourceFactory = DefaultDataSource.Factory(appContext, httpFactory)
 
         currentPlayerBufferBytes = loadConfig.targetBufferBytes
         val loadControl = DefaultLoadControl.Builder()
@@ -1866,25 +1778,6 @@ class VideoPlayerViewModel(
                     details.replace("\n", " | "),
                     error
                 )
-
-                val tgStreamErr = extractTelegramStreamException(error)
-                if (tgStreamErr != null) {
-                    PlaybackContentionGuard.setVideoPlaybackActive(false)
-                    releasePlaybackWakeLock("telegram_stream_error")
-                    _uiState.update {
-                        it.copy(
-                            isPlaying = false,
-                            isBuffering = false,
-                            isRecoveringPlayback = false,
-                            recoveryAttempt = 0,
-                            isMissingOrUnreadableError = tgStreamErr.isFileUnavailable,
-                            errorMessage = tgStreamErr.message,
-                            errorDetails = details
-                        )
-                    }
-                    refreshBackgroundServiceNotification()
-                    return
-                }
 
                 val errCategory = classifyPlaybackError(error.errorCode, error)
                 if (errCategory == PlaybackErrorCategory.MISSING_OR_NO_ACCESS) {
@@ -2213,25 +2106,13 @@ class VideoPlayerViewModel(
         _uiState.update { it.copy(liveMediaDetails = merged) }
     }
 
-    private fun cleanupActiveTelegramStreamOnStop() {
-        val endedId = activeTelegramStreamFileId
-        if (endedId > 0) {
-            activeTelegramStreamFileId = 0
-            resolveTelegramDownloadManager()?.let { dm ->
-                viewModelScope.launch { dm.cleanupTempFileForStream(endedId) }
-            }
-        }
-    }
-
     private fun handleVideoEnded() {
         val state = _uiState.value
         if (state.sleepTimerOption == SleepTimerOption.END_OF_TRACK) {
-            cleanupActiveTelegramStreamOnStop()
             onSleepTimerExpired("Stopped at end of video")
             return
         }
         if (state.stopAfterThisVideo) {
-            cleanupActiveTelegramStreamOnStop()
             _uiState.update { it.copy(stopAfterThisVideo = false, isPlaying = false) }
             showStatusBanner("Stopped after video")
             return
@@ -2246,14 +2127,9 @@ class VideoPlayerViewModel(
             return
         }
         if (!state.autoPlayNextEnabled) {
-            cleanupActiveTelegramStreamOnStop()
             _uiState.update { it.copy(isPlaying = false) }
             showStatusBanner("Playback finished")
             return
-        }
-        val atLastItem = state.currentIndex >= state.playlist.lastIndex
-        if (atLastItem && state.repeatMode == VideoRepeatMode.OFF) {
-            cleanupActiveTelegramStreamOnStop()
         }
         playNextVideo(autoAdvance = true)
     }
@@ -2821,8 +2697,7 @@ class VideoPlayerViewModel(
         updateActiveSubtitle(clamped)
 
         val seekUri = _uiState.value.mediaItem?.uri
-        val isTelegramStream = seekUri?.startsWith("tg://", ignoreCase = true) == true
-        val maxWaitChecks = if (isTelegramStream) 60 else 10
+        val maxWaitChecks = 10
         seekVerifyJob = viewModelScope.launch {
             var checks = 0
             while (checks < maxWaitChecks) {
@@ -3755,14 +3630,6 @@ class VideoPlayerViewModel(
         _exoPlayer?.release()
         _exoPlayer = null
         releaseCompatEngineOnly("release_player")
-        val releasingTgId = activeTelegramStreamFileId
-        activeTelegramStreamFileId = 0
-        resolveTelegramDownloadManager()?.let { dm ->
-            dm.stopActiveNonPinnedStreamingDownloads()
-            if (releasingTgId > 0) {
-                dm.cleanupAllNonPinnedStreamingTempFilesAsync()
-            }
-        }
         currentPlayerBufferBytes = 0
         sessionDecoderOverride = null
         errorRetryStage = 0
@@ -3774,7 +3641,6 @@ class VideoPlayerViewModel(
                 backgroundAudioOnly = false,
                 isPlaying = false,
                 isBuffering = false,
-                telegramBufferState = null,
                 isRecoveringPlayback = false,
                 recoveryAttempt = 0,
                 isUsingCompatibilityEngine = false,
@@ -3789,7 +3655,6 @@ class VideoPlayerViewModel(
 
     override fun onCleared() {
         bookmarkJob?.cancel()
-        telegramBufferObserverJob?.cancel()
         releasePlayer()
         super.onCleared()
     }
@@ -3803,9 +3668,7 @@ class VideoPlayerViewModel(
         private val mediaRepository: MediaRepository,
         private val preferencesRepository: PreferencesRepository,
         private val videoQueueManager: VideoQueueManager,
-        private val localStreamProxyServer: LocalStreamProxyServer,
-        private val telegramDataSourceFactoryProvider: (() -> TelegramDataSource.Factory)? = null,
-        private val telegramDownloadManagerProvider: (() -> TelegramDownloadManager)? = null
+        private val localStreamProxyServer: LocalStreamProxyServer
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -3814,9 +3677,7 @@ class VideoPlayerViewModel(
                 mediaRepository = mediaRepository,
                 preferencesRepository = preferencesRepository,
                 videoQueueManager = videoQueueManager,
-                localStreamProxyServer = localStreamProxyServer,
-                telegramDataSourceFactoryProvider = telegramDataSourceFactoryProvider,
-                telegramDownloadManagerProvider = telegramDownloadManagerProvider
+                localStreamProxyServer = localStreamProxyServer
             ) as T
         }
     }
