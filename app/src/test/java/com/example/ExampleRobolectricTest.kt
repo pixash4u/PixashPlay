@@ -110,7 +110,8 @@ class ExampleRobolectricTest {
         PixashDatabase.MIGRATION_11_12,
         PixashDatabase.MIGRATION_12_13,
         PixashDatabase.MIGRATION_13_14,
-        PixashDatabase.MIGRATION_14_15
+        PixashDatabase.MIGRATION_14_15,
+        PixashDatabase.MIGRATION_15_16
       )
       .allowMainThreadQueries()
       .build()
@@ -664,7 +665,7 @@ class ExampleRobolectricTest {
     }
 
     val migratedDb = Room.databaseBuilder(context, PixashDatabase::class.java, dbName)
-      .addMigrations(PixashDatabase.MIGRATION_14_15)
+      .addMigrations(PixashDatabase.MIGRATION_14_15, PixashDatabase.MIGRATION_15_16)
       .allowMainThreadQueries()
       .build()
     try {
@@ -711,5 +712,146 @@ class ExampleRobolectricTest {
       migratedDb.close()
       dbFile.delete()
     }
+  }
+
+  @Test
+  fun `room migration v15 to v16 adds video_metadata and tmdb_cache and preserves existing tables`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val dbName = "test_pixash_v15_to_v16.db"
+    val dbFile = context.getDatabasePath(dbName)
+    dbFile.parentFile?.mkdirs()
+    if (dbFile.exists()) dbFile.delete()
+
+    val legacyDb = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+    try {
+      legacyDb.execSQL("CREATE TABLE `playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL)")
+      legacyDb.execSQL("CREATE TABLE `playlist_items` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `playlistId` INTEGER NOT NULL, `mediaId` INTEGER NOT NULL, `mediaUri` TEXT NOT NULL, `isVideo` INTEGER NOT NULL, `title` TEXT NOT NULL, `subtitle` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `albumArtUri` TEXT, `addedAt` INTEGER NOT NULL, FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+      legacyDb.execSQL("CREATE INDEX `index_playlist_items_playlistId` ON `playlist_items` (`playlistId`)")
+      legacyDb.execSQL("CREATE UNIQUE INDEX `index_playlist_items_playlistId_mediaUri` ON `playlist_items` (`playlistId`, `mediaUri`)")
+      legacyDb.execSQL("CREATE TABLE `favorites` (`mediaUri` TEXT NOT NULL, `mediaId` INTEGER NOT NULL, `isVideo` INTEGER NOT NULL, `title` TEXT NOT NULL, `subtitle` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `albumArtUri` TEXT, `addedAt` INTEGER NOT NULL, PRIMARY KEY(`mediaUri`))")
+      legacyDb.execSQL("CREATE UNIQUE INDEX `index_favorites_mediaUri` ON `favorites` (`mediaUri`)")
+      legacyDb.execSQL("CREATE TABLE `playback_history` (`mediaUri` TEXT NOT NULL, `mediaId` INTEGER NOT NULL, `isVideo` INTEGER NOT NULL, `title` TEXT NOT NULL, `subtitle` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `albumArtUri` TEXT, `lastPositionMs` INTEGER NOT NULL, `lastPlayedAt` INTEGER NOT NULL, PRIMARY KEY(`mediaUri`))")
+      legacyDb.execSQL("CREATE TABLE `picked_media` (`mediaUri` TEXT NOT NULL, `mediaId` INTEGER NOT NULL, `isVideo` INTEGER NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `albumArtUri` TEXT, `durationMs` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, `dateAddedSec` INTEGER NOT NULL, `folderName` TEXT NOT NULL, `folderPath` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `width` INTEGER NOT NULL, `height` INTEGER NOT NULL, `formatLabel` TEXT NOT NULL, `addedAt` INTEGER NOT NULL, PRIMARY KEY(`mediaUri`))")
+      legacyDb.execSQL("CREATE TABLE `track_metadata` (`mediaUri` TEXT NOT NULL, `title` TEXT, `artist` TEXT, `album` TEXT, `genre` TEXT, `year` INTEGER, `customArtUri` TEXT, `customDisplayName` TEXT, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`mediaUri`))")
+      legacyDb.execSQL("CREATE TABLE `video_preferences` (`mediaUri` TEXT NOT NULL, `playbackSpeed` REAL NOT NULL, `aspectRatioMode` TEXT NOT NULL, `preferredAudioLanguage` TEXT, `preferredAudioLabel` TEXT, `preferredAudioGroupIndex` INTEGER NOT NULL, `preferredAudioTrackIndex` INTEGER NOT NULL, `preferredSubtitleLanguage` TEXT, `preferredSubtitleLabel` TEXT, `preferredSubtitleGroupIndex` INTEGER NOT NULL, `preferredSubtitleTrackIndex` INTEGER NOT NULL, `subtitlesDisabled` INTEGER NOT NULL, `useCompatibilityEngine` INTEGER NOT NULL DEFAULT 0, `useTolerantExtractor` INTEGER NOT NULL DEFAULT 0, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`mediaUri`))")
+      legacyDb.execSQL("CREATE TABLE `video_bookmarks` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `mediaUri` TEXT NOT NULL, `label` TEXT NOT NULL, `positionMs` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)")
+      legacyDb.execSQL("CREATE INDEX `index_video_bookmarks_mediaUri` ON `video_bookmarks` (`mediaUri`)")
+      legacyDb.execSQL("CREATE TABLE `network_sources` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `protocol` TEXT NOT NULL, `host` TEXT NOT NULL, `port` INTEGER NOT NULL, `basePath` TEXT NOT NULL, `username` TEXT NOT NULL, `password` TEXT NOT NULL, `useTls` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)")
+      legacyDb.execSQL("CREATE TABLE `saved_audio_session` (`id` INTEGER NOT NULL, `currentMediaUri` TEXT NOT NULL, `currentIndex` INTEGER NOT NULL, `positionMs` INTEGER NOT NULL, `shuffleEnabled` INTEGER NOT NULL, `repeatMode` INTEGER NOT NULL, `playbackSpeed` REAL NOT NULL, `sourceLabel` TEXT NOT NULL, `queueJson` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+      legacyDb.execSQL("CREATE TABLE `folder_preferences` (`folderPath` TEXT NOT NULL, `customDisplayName` TEXT, `isHidden` INTEGER NOT NULL DEFAULT 0, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`folderPath`))")
+      legacyDb.execSQL("CREATE TABLE `video_damaged_ranges` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `mediaUri` TEXT NOT NULL, `startMs` INTEGER NOT NULL, `endMs` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)")
+      legacyDb.execSQL("CREATE INDEX `index_video_damaged_ranges_mediaUri` ON `video_damaged_ranges` (`mediaUri`)")
+      legacyDb.execSQL("CREATE TABLE `cached_media` (`uri` TEXT NOT NULL, `id` INTEGER NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `albumArtUri` TEXT, `durationMs` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, `dateAddedSec` INTEGER NOT NULL, `folderName` TEXT NOT NULL, `folderPath` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `width` INTEGER NOT NULL, `height` INTEGER NOT NULL, `isVideo` INTEGER NOT NULL, `formatLabel` TEXT NOT NULL, `filePath` TEXT NOT NULL, `displayName` TEXT NOT NULL, `genre` TEXT NOT NULL, `year` INTEGER NOT NULL, `bitrateKbps` INTEGER NOT NULL, `trackNumber` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`uri`))")
+      legacyDb.execSQL("CREATE INDEX `index_cached_media_isVideo` ON `cached_media` (`isVideo`)")
+      legacyDb.execSQL("CREATE TABLE `song_play_stats` (`mediaUri` TEXT NOT NULL, `playCount` INTEGER NOT NULL DEFAULT 0, `lastPlayedAt` INTEGER NOT NULL DEFAULT 0, `totalListeningTimeMs` INTEGER NOT NULL DEFAULT 0, `firstAddedAt` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`mediaUri`))")
+      legacyDb.execSQL("CREATE TABLE `song_play_events` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `mediaUri` TEXT NOT NULL, `playedAt` INTEGER NOT NULL, `durationListenedMs` INTEGER NOT NULL DEFAULT 0)")
+      legacyDb.execSQL("CREATE INDEX `index_song_play_events_mediaUri` ON `song_play_events` (`mediaUri`)")
+      legacyDb.execSQL("CREATE INDEX `index_song_play_events_playedAt` ON `song_play_events` (`playedAt`)")
+
+      legacyDb.execSQL("INSERT INTO favorites (mediaUri, mediaId, isVideo, title, subtitle, durationMs, albumArtUri, addedAt) VALUES ('content://media/external/video/media/77', 77, 1, 'Dune.2021.1080p.mkv', 'Movies', 9300000, NULL, 5000)")
+      legacyDb.execSQL("INSERT INTO song_play_stats (mediaUri, playCount, lastPlayedAt, totalListeningTimeMs, firstAddedAt) VALUES ('content://media/external/audio/media/12', 9, 1740000000000, 1200000, 1700000000000)")
+      legacyDb.version = 15
+    } finally {
+      legacyDb.close()
+    }
+
+    val migratedDb = Room.databaseBuilder(context, PixashDatabase::class.java, dbName)
+      .addMigrations(PixashDatabase.MIGRATION_15_16)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      runBlocking {
+        val dao = migratedDb.pixashDao()
+        assertEquals(listOf("content://media/external/video/media/77"), dao.observeFavoriteUris().first())
+        val stats = dao.observeSongPlayStats().first()
+        assertEquals(1, stats.size)
+        assertEquals(9, stats[0].playCount)
+
+        dao.upsertTmdbCache(
+          com.example.data.local.TmdbCacheEntity(
+            cacheKey = "movie|dune|2021",
+            tmdbId = 438631L,
+            mediaType = "movie",
+            title = "Dune",
+            year = 2021,
+            overview = "Desert planet epic",
+            genres = "Sci-Fi",
+            voteAverage = 7.9f,
+            runtimeMinutes = 155
+          )
+        )
+        dao.upsertVideoMetadata(
+          com.example.data.local.VideoMetadataEntity(
+            mediaUri = "content://media/external/video/media/77",
+            cleanedTitle = "Dune",
+            extractedYear = 2021,
+            tmdbCacheKey = "movie|dune|2021",
+            tmdbId = 438631L,
+            tmdbMediaType = "movie"
+          )
+        )
+        val storedMeta = dao.getVideoMetadata("content://media/external/video/media/77")
+        assertNotNull(storedMeta)
+        assertEquals("Dune", storedMeta?.cleanedTitle)
+        assertEquals(438631L, storedMeta?.tmdbId)
+
+        val storedTmdb = dao.getTmdbCache("movie|dune|2021")
+        assertNotNull(storedTmdb)
+        assertEquals("Sci-Fi", storedTmdb?.genres)
+      }
+    } finally {
+      migratedDb.close()
+      dbFile.delete()
+    }
+  }
+
+  @Test
+  fun `tmdbRepository parses json search and detail responses under Android org json`() {
+    val searchJson = """
+      {
+        "results": [
+          {
+            "id": 100,
+            "title": "Dune Part Two",
+            "original_title": "Dune: Part Two",
+            "release_date": "2024-02-27",
+            "overview": "Paul Atreides unites with the Fremen.",
+            "poster_path": "/posterA.jpg",
+            "backdrop_path": "/bgA.jpg",
+            "vote_average": 8.3
+          },
+          {
+            "id": 999,
+            "title": "Unrelated Documentary",
+            "release_date": "2005-01-01",
+            "overview": "Noise",
+            "vote_average": 5.0
+          }
+        ]
+      }
+    """.trimIndent()
+    val parsed = com.example.data.video.TmdbRepository.parseSearchResults(searchJson, "movie")
+    assertEquals(2, parsed.size)
+    assertEquals(2024, parsed[0].year)
+    val best = com.example.data.video.TmdbRepository.pickBestMatch("Dune Part Two", 2024, parsed)
+    assertNotNull(best)
+    assertEquals(100L, best?.tmdbId)
+
+    val detailsJson = """
+      {
+        "id": 100,
+        "title": "Dune: Part Two",
+        "release_date": "2024-02-27",
+        "overview": "Epic sequel.",
+        "genres": [{"name": "Sci-Fi"}, {"name": "Adventure"}],
+        "runtime": 166,
+        "vote_average": 8.3,
+        "poster_path": "/posterA.jpg"
+      }
+    """.trimIndent()
+    val details = com.example.data.video.TmdbRepository.parseDetailsResult(detailsJson, "movie")
+    assertNotNull(details)
+    assertEquals("Sci-Fi • Adventure", details?.genres)
+    assertEquals(166, details?.runtimeMinutes)
   }
 }

@@ -28,7 +28,9 @@
     <string name="sort_by">Sort By</string>
     <string name="sort_name">Name</string>
     <string name="sort_date">Date Added</string>
-    <string name="sort_duration">Duration</string>
+    <string name="sort_year">Year</string>
+    <string name="sort_duration">Length</string>
+    <string name="sort_recently_played">Recently played</string>
     <string name="sort_size">File Size</string>
     <string name="sort_ascending">Ascending</string>
     <string name="sort_descending">Descending</string>
@@ -163,7 +165,12 @@
     <string name="menu_share">Share</string>
     <string name="menu_track_details">Track details</string>
     <string name="menu_video_details">Video details</string>
+    <string name="menu_set_video_type">Set as… / Series info</string>
+    <string name="menu_fix_tmdb_match">Fix match (TMDB)</string>
+    <string name="menu_dont_fetch_tmdb">Don\'t fetch poster for this video</string>
+    <string name="menu_allow_tmdb_fetch">Allow online poster fetch</string>
     <string name="menu_delete">Delete</string>
+    <string name="tmdb_attribution">This product uses the TMDB API but is not endorsed or certified by TMDB.</string>
 
     <string name="edit_info_title">Edit Track Info</string>
     <string name="field_title">Title</string>

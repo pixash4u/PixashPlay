@@ -92,8 +92,10 @@ import com.example.ui.components.PlaylistNameDialog
 import com.example.ui.components.PlaylistOptionsSheet
 import com.example.ui.components.RenameFileDialog
 import com.example.ui.components.RenameFolderDialog
+import com.example.ui.components.SetVideoClassificationDialog
 import com.example.ui.components.SortBottomSheet
 import com.example.ui.components.ThumbnailSourceDialog
+import com.example.ui.components.TmdbFixMatchDialog
 import com.example.ui.components.TrimAudioDialog
 import com.example.ui.components.VideoFramePickerDialog
 import com.example.ui.components.VideoQueueBottomSheet
@@ -165,7 +167,9 @@ class MainActivity : ComponentActivity() {
                     mediaRepository = app.mediaRepository,
                     preferencesRepository = app.preferencesRepository,
                     videoQueueManager = app.videoQueueManager,
-                    localStreamProxyServer = app.localStreamProxyServer
+                    localStreamProxyServer = app.localStreamProxyServer,
+                    videoTimelineThumbnailer = app.videoTimelineThumbnailer,
+                    tmdbRepository = app.tmdbRepository
                 )
             )
             val audioViewModel: AudioPlayerViewModel = viewModel(
@@ -400,6 +404,8 @@ private fun PixashRoot(
     var renamePlaylistTarget by remember { mutableStateOf<PlaylistSummary?>(null) }
     var thumbnailSourceTarget by remember { mutableStateOf<MediaItemModel?>(null) }
     var framePickerTarget by remember { mutableStateOf<MediaItemModel?>(null) }
+    var setVideoTypeTarget by remember { mutableStateOf<MediaItemModel?>(null) }
+    var fixMatchTarget by remember { mutableStateOf<MediaItemModel?>(null) }
     var folderOptionsTarget by remember { mutableStateOf<FolderGroup?>(null) }
     var renameFolderTarget by remember { mutableStateOf<FolderGroup?>(null) }
     var deleteFolderTarget by remember { mutableStateOf<FolderGroup?>(null) }
@@ -871,6 +877,17 @@ private fun PixashRoot(
                         onToggleSongsHomeRowVisibility = libraryViewModel::toggleSongsHomeRowVisibility,
                         onMoveSongsHomeRow = libraryViewModel::moveSongsHomeRow,
                         onRebuildCollections = libraryViewModel::rebuildCollections,
+                        onSelectVideosChip = libraryViewModel::selectVideosChip,
+                        onChangeVideoViewMode = libraryViewModel::setVideoViewMode,
+                        onPlayVideoQueue = { item, queue -> playVideoItem(item, queue) },
+                        onToggleUseVideoFrameOverride = libraryViewModel::toggleUseVideoFrameOverride,
+                        onRequestVisibleVideoThumb = libraryViewModel::requestVisibleVideoThumbnail,
+                        onSelectVideoThumbnailPosition = libraryViewModel::setVideoThumbnailPosition,
+                        onRegenerateVideoThumbnails = libraryViewModel::regenerateVideoThumbnails,
+                        onUpdateVideoClassificationThresholds = libraryViewModel::setVideoClassificationThresholds,
+                        onSetFetchTmdbPosters = libraryViewModel::setFetchTmdbPosters,
+                        onSetTmdbWifiOnly = libraryViewModel::setTmdbWifiOnly,
+                        onSaveTmdbApiKey = libraryViewModel::setTmdbApiKey,
                         onSaveScrollPosition = libraryViewModel::saveScrollPosition
                     )
                 }
@@ -1001,7 +1018,13 @@ private fun PixashRoot(
                         onSelectTopTracksMinPlays = libraryViewModel::setTopTracksMinPlays,
                         onToggleSongsHomeRowVisibility = libraryViewModel::toggleSongsHomeRowVisibility,
                         onMoveSongsHomeRow = libraryViewModel::moveSongsHomeRow,
-                        onRebuildCollections = libraryViewModel::rebuildCollections
+                        onRebuildCollections = libraryViewModel::rebuildCollections,
+                        onSelectVideoThumbnailPosition = libraryViewModel::setVideoThumbnailPosition,
+                        onRegenerateVideoThumbnails = libraryViewModel::regenerateVideoThumbnails,
+                        onUpdateVideoClassificationThresholds = libraryViewModel::setVideoClassificationThresholds,
+                        onSetFetchTmdbPosters = libraryViewModel::setFetchTmdbPosters,
+                        onSetTmdbWifiOnly = libraryViewModel::setTmdbWifiOnly,
+                        onSaveTmdbApiKey = libraryViewModel::setTmdbApiKey
                     )
                 }
 
@@ -1197,6 +1220,7 @@ private fun PixashRoot(
 
     optionsItem?.let { item ->
         val isFav = item.uri in libraryState.favoriteUris
+        val enrichedItem = libraryState.videosCollections.enrichedByUri[item.uri]
         MediaItemOptionsSheet(
             item = item,
             isFavorite = isFav,
@@ -1247,6 +1271,10 @@ private fun PixashRoot(
             },
             onShowDetails = { detailsItem = item },
             onDelete = { deleteTarget = item },
+            dontFetchTmdb = enrichedItem?.dontFetchTmdb ?: false,
+            onSetVideoClassification = { setVideoTypeTarget = item },
+            onFixTmdbMatch = { fixMatchTarget = item },
+            onToggleDontFetchTmdb = { libraryViewModel.toggleDontFetchTmdb(item) },
             onDismiss = { optionsItem = null }
         )
     }
@@ -1407,6 +1435,39 @@ private fun PixashRoot(
                 framePickerTarget = null
             },
             onDismiss = { framePickerTarget = null }
+        )
+    }
+
+    setVideoTypeTarget?.let { target ->
+        val enriched = libraryState.videosCollections.enrichedByUri[target.uri]
+        SetVideoClassificationDialog(
+            item = target,
+            enriched = enriched,
+            onSave = { classification, seriesName, season, episode ->
+                libraryViewModel.setVideoClassification(target, classification)
+                libraryViewModel.setVideoSeriesInfo(target, seriesName, season, episode)
+            },
+            onDismiss = { setVideoTypeTarget = null }
+        )
+    }
+
+    fixMatchTarget?.let { target ->
+        val enriched = libraryState.videosCollections.enrichedByUri[target.uri]
+        TmdbFixMatchDialog(
+            item = target,
+            enriched = enriched,
+            hasApiKey = libraryState.tmdbApiKey.isNotBlank(),
+            isApplying = libraryState.isProcessingEdit,
+            onSearch = { q, type ->
+                libraryViewModel.searchTmdbInteractive(q, type)
+            },
+            onApplyMatch = { res, wholeSeries ->
+                libraryViewModel.applyTmdbMatch(target, res, wholeSeries)
+            },
+            onOpenSettings = {
+                navController.navigate(SettingsRoute) { launchSingleTop = true }
+            },
+            onDismiss = { fixMatchTarget = null }
         )
     }
 

@@ -17,9 +17,13 @@ import com.example.data.local.PlaylistSummary
 import com.example.data.local.SavedAudioSessionEntity
 import com.example.data.local.SongPlayEventEntity
 import com.example.data.local.SongPlayStatsEntity
+import com.example.data.local.TmdbCacheEntity
 import com.example.data.local.VideoBookmarkEntity
+import com.example.data.local.VideoMetadataEntity
 import com.example.data.model.MediaItemModel
 import com.example.data.model.VideoBookmark
+import com.example.data.model.VideoClassification
+import com.example.data.video.VideoFilenameClassifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -593,7 +597,110 @@ class MediaRepository(
         dao.deleteCachedMediaByUri(mediaUri)
         dao.deleteSongPlayStatsByUri(mediaUri)
         dao.deleteSongPlayEventsByUri(mediaUri)
+        dao.deleteVideoMetadata(mediaUri)
     }
+
+    // Video OTT Metadata & TMDB Cache
+    fun observeAllVideoMetadata(): Flow<Map<String, VideoMetadataEntity>> =
+        dao.observeAllVideoMetadata().map { list -> list.associateBy { it.mediaUri } }
+
+    fun observeAllTmdbCache(): Flow<Map<String, TmdbCacheEntity>> =
+        dao.observeAllTmdbCache().map { list -> list.associateBy { it.cacheKey } }
+
+    suspend fun setVideoClassification(item: MediaItemModel, classification: VideoClassification?) =
+        withContext(Dispatchers.IO) {
+            val existing = dao.getVideoMetadata(item.uri)
+            val parsed = VideoFilenameClassifier.parseFilename(item.displayName.ifBlank { item.title }, item.year)
+            val base = existing ?: VideoMetadataEntity(
+                mediaUri = item.uri,
+                cleanedTitle = parsed.cleanedTitle,
+                extractedYear = parsed.year,
+                parsedSeriesName = parsed.seriesName,
+                parsedSeason = parsed.season,
+                parsedEpisode = parsed.episode
+            )
+            dao.upsertVideoMetadata(
+                base.copy(
+                    manualClassification = classification?.name,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+
+    suspend fun setVideoSeriesInfo(
+        item: MediaItemModel,
+        seriesName: String,
+        season: Int?,
+        episode: Int?
+    ) = withContext(Dispatchers.IO) {
+        val cleanSeries = seriesName.trim().ifBlank { null }
+        val existing = dao.getVideoMetadata(item.uri)
+        val parsed = VideoFilenameClassifier.parseFilename(item.displayName.ifBlank { item.title }, item.year)
+        val base = existing ?: VideoMetadataEntity(
+            mediaUri = item.uri,
+            cleanedTitle = parsed.cleanedTitle,
+            extractedYear = parsed.year,
+            parsedSeriesName = parsed.seriesName,
+            parsedSeason = parsed.season,
+            parsedEpisode = parsed.episode
+        )
+        dao.upsertVideoMetadata(
+            base.copy(
+                manualClassification = if (cleanSeries != null && base.manualClassification == null) {
+                    VideoClassification.SERIES_EPISODE.name
+                } else {
+                    base.manualClassification
+                },
+                manualSeriesName = cleanSeries,
+                manualSeason = season?.takeIf { it > 0 },
+                manualEpisode = episode?.takeIf { it > 0 },
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun setUseVideoFrameOverride(item: MediaItemModel, useFrame: Boolean) =
+        withContext(Dispatchers.IO) {
+            val existing = dao.getVideoMetadata(item.uri)
+            val parsed = VideoFilenameClassifier.parseFilename(item.displayName.ifBlank { item.title }, item.year)
+            val base = existing ?: VideoMetadataEntity(
+                mediaUri = item.uri,
+                cleanedTitle = parsed.cleanedTitle,
+                extractedYear = parsed.year,
+                parsedSeriesName = parsed.seriesName,
+                parsedSeason = parsed.season,
+                parsedEpisode = parsed.episode
+            )
+            dao.upsertVideoMetadata(
+                base.copy(
+                    useVideoFrameOverride = useFrame,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+
+    suspend fun setDontFetchTmdb(item: MediaItemModel, dontFetch: Boolean) =
+        withContext(Dispatchers.IO) {
+            val existing = dao.getVideoMetadata(item.uri)
+            val parsed = VideoFilenameClassifier.parseFilename(item.displayName.ifBlank { item.title }, item.year)
+            val base = existing ?: VideoMetadataEntity(
+                mediaUri = item.uri,
+                cleanedTitle = parsed.cleanedTitle,
+                extractedYear = parsed.year,
+                parsedSeriesName = parsed.seriesName,
+                parsedSeason = parsed.season,
+                parsedEpisode = parsed.episode
+            )
+            dao.upsertVideoMetadata(
+                base.copy(
+                    dontFetchTmdb = dontFetch,
+                    tmdbCacheKey = if (dontFetch) null else base.tmdbCacheKey,
+                    tmdbId = if (dontFetch) 0L else base.tmdbId,
+                    tmdbMediaType = if (dontFetch) null else base.tmdbMediaType,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
 
     suspend fun extractDetails(item: MediaItemModel): MediaDetailsInfo =
         MediaEditHelper.extractMediaDetails(context, item)

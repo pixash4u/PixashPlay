@@ -237,6 +237,62 @@ data class SongPlayEventEntity(
 )
 
 @Immutable
+@Entity(
+    tableName = "video_metadata",
+    indices = [
+        Index("tmdbCacheKey"),
+        Index("manualSeriesName")
+    ]
+)
+data class VideoMetadataEntity(
+    @PrimaryKey val mediaUri: String,
+    val manualClassification: String? = null,
+    val manualSeriesName: String? = null,
+    val manualSeason: Int? = null,
+    val manualEpisode: Int? = null,
+    val autoClassification: String = "OTHER",
+    val cleanedTitle: String = "",
+    val extractedYear: Int = 0,
+    val parsedSeriesName: String? = null,
+    val parsedSeason: Int? = null,
+    val parsedEpisode: Int? = null,
+    val tmdbCacheKey: String? = null,
+    val tmdbId: Long = 0L,
+    val tmdbMediaType: String? = null,
+    val tmdbNoMatch: Boolean = false,
+    val dontFetchTmdb: Boolean = false,
+    val useVideoFrameOverride: Boolean = false,
+    val autoThumbPath: String? = null,
+    val autoThumbFingerprint: String = "",
+    val tmdbLastAttemptAt: Long = 0L,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Immutable
+@Entity(
+    tableName = "tmdb_cache",
+    indices = [Index("tmdbId")]
+)
+data class TmdbCacheEntity(
+    @PrimaryKey val cacheKey: String,
+    val tmdbId: Long = 0L,
+    val mediaType: String = "movie",
+    val title: String = "",
+    val year: Int = 0,
+    val overview: String = "",
+    val genres: String = "",
+    val voteAverage: Float = 0f,
+    val runtimeMinutes: Int = 0,
+    val posterRemotePath: String? = null,
+    val backdropRemotePath: String? = null,
+    val posterLocalPath: String? = null,
+    val posterLargeLocalPath: String? = null,
+    val backdropLocalPath: String? = null,
+    val noMatch: Boolean = false,
+    val fetchedAt: Long = System.currentTimeMillis()
+)
+
+@Immutable
 data class PlaylistSummary(
     val id: Long,
     val name: String,

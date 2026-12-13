@@ -117,12 +117,15 @@ import com.example.data.model.SongsHomeRowType
 import com.example.data.model.SubtitleSizeOption
 import com.example.data.model.TabScrollPosition
 import com.example.data.model.ThemeMode
+import com.example.data.model.VideoClassificationThresholds
+import com.example.data.model.VideoCollectionDetail
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoFilterOption
+import com.example.data.model.VideoThumbnailPositionOption
+import com.example.data.model.VideoViewMode
+import com.example.data.model.VideosChip
 import com.example.data.model.VolumeBoostOption
 import com.example.playback.AudioPlaybackState
-import com.example.ui.components.ContinueWatchingVideoChip
-import com.example.ui.components.FolderGlassCard
 import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.LiquidGlassPill
 import com.example.ui.components.LiquidGlassSurface
@@ -131,9 +134,6 @@ import com.example.ui.components.MediaItemRowCard
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.MultiSelectTopBar
 import com.example.ui.components.PlaylistGlassCard
-import com.example.ui.components.RecentHistoryChip
-import com.example.ui.components.VideoGridCard
-import com.example.ui.components.VideoListCard
 import com.example.ui.theme.LocalPixashColors
 import com.example.ui.theme.PixashMagenta
 import com.example.ui.viewmodel.LibraryUiState
@@ -214,13 +214,30 @@ fun LibraryScreen(
     onToggleSongsHomeRowVisibility: (SongsHomeRowType) -> Unit = {},
     onMoveSongsHomeRow: (SongsHomeRowType, Int) -> Unit = { _, _ -> },
     onRebuildCollections: () -> Unit = {},
+    onSelectVideosChip: (VideosChip) -> Unit = {},
+    onChangeVideoViewMode: (VideosChip, VideoViewMode) -> Unit = { _, _ -> },
+    onPlayVideoQueue: (MediaItemModel, List<MediaItemModel>) -> Unit = { item, _ -> onPlayVideo(item) },
+    onToggleUseVideoFrameOverride: (MediaItemModel) -> Unit = {},
+    onRequestVisibleVideoThumb: (MediaItemModel) -> Unit = {},
+    onSelectVideoThumbnailPosition: (VideoThumbnailPositionOption) -> Unit = {},
+    onRegenerateVideoThumbnails: () -> Unit = {},
+    onUpdateVideoClassificationThresholds: (VideoClassificationThresholds) -> Unit = {},
+    onSetFetchTmdbPosters: (Boolean) -> Unit = {},
+    onSetTmdbWifiOnly: (Boolean) -> Unit = {},
+    onSaveTmdbApiKey: (String) -> Unit = {},
     onSaveScrollPosition: (String, Int, Int) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val glass = LocalPixashColors.current
     var songsCollectionStack by remember { mutableStateOf<List<SongsCollectionDetail>>(emptyList()) }
+    var videoCollectionStack by remember { mutableStateOf<List<VideoCollectionDetail>>(emptyList()) }
     val activeSongsDetail = if (uiState.currentTab == MediaTab.SONGS) {
         songsCollectionStack.lastOrNull()
+    } else {
+        null
+    }
+    val activeVideosDetail = if (uiState.currentTab == MediaTab.VIDEOS) {
+        videoCollectionStack.lastOrNull()
     } else {
         null
     }
@@ -228,7 +245,9 @@ fun LibraryScreen(
         uiState.currentTab,
         uiState.selectedFolderPath,
         uiState.songsChip,
-        activeSongsDetail?.id
+        activeSongsDetail?.id,
+        uiState.videosChip,
+        activeVideosDetail
     ) {
         mutableStateOf<Set<String>>(emptySet())
     }
@@ -239,6 +258,7 @@ fun LibraryScreen(
     val initialSongsScroll = uiState.scrollPositions[ScrollTabKeys.SONGS] ?: TabScrollPosition()
     val initialSongFoldersScroll = uiState.scrollPositions[ScrollTabKeys.SONG_FOLDERS] ?: TabScrollPosition()
     val initialVideosScroll = uiState.scrollPositions[ScrollTabKeys.VIDEOS] ?: TabScrollPosition()
+    val initialVideosHomeScroll = uiState.scrollPositions[ScrollTabKeys.VIDEO_HOME] ?: TabScrollPosition()
     val initialVideoFoldersScroll = uiState.scrollPositions[ScrollTabKeys.VIDEO_FOLDERS] ?: TabScrollPosition()
     val initialFavScroll = uiState.scrollPositions[ScrollTabKeys.FAVORITES] ?: TabScrollPosition()
     val initialPlaylistsScroll = uiState.scrollPositions[ScrollTabKeys.PLAYLISTS] ?: TabScrollPosition()
@@ -255,7 +275,11 @@ fun LibraryScreen(
         initialFirstVisibleItemIndex = initialVideosScroll.index,
         initialFirstVisibleItemScrollOffset = initialVideosScroll.offset
     )
-    val videoFoldersListState = rememberLazyListState(
+    val videosHomeListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialVideosHomeScroll.index,
+        initialFirstVisibleItemScrollOffset = initialVideosHomeScroll.offset
+    )
+    val videoFoldersGridState = rememberLazyGridState(
         initialFirstVisibleItemIndex = initialVideoFoldersScroll.index,
         initialFirstVisibleItemScrollOffset = initialVideoFoldersScroll.offset
     )
@@ -294,9 +318,17 @@ fun LibraryScreen(
             .collect { (idx, off) -> onSaveScrollPosition(ScrollTabKeys.VIDEOS, idx, off) }
     }
     @OptIn(FlowPreview::class)
-    LaunchedEffect(videoFoldersListState, uiState.hasLoadedCache) {
+    LaunchedEffect(videosHomeListState, uiState.hasLoadedCache) {
         if (!uiState.hasLoadedCache) return@LaunchedEffect
-        snapshotFlow { videoFoldersListState.firstVisibleItemIndex to videoFoldersListState.firstVisibleItemScrollOffset }
+        snapshotFlow { videosHomeListState.firstVisibleItemIndex to videosHomeListState.firstVisibleItemScrollOffset }
+            .distinctUntilChanged()
+            .debounce(300L)
+            .collect { (idx, off) -> onSaveScrollPosition(ScrollTabKeys.VIDEO_HOME, idx, off) }
+    }
+    @OptIn(FlowPreview::class)
+    LaunchedEffect(videoFoldersGridState, uiState.hasLoadedCache) {
+        if (!uiState.hasLoadedCache) return@LaunchedEffect
+        snapshotFlow { videoFoldersGridState.firstVisibleItemIndex to videoFoldersGridState.firstVisibleItemScrollOffset }
             .distinctUntilChanged()
             .debounce(300L)
             .collect { (idx, off) -> onSaveScrollPosition(ScrollTabKeys.VIDEO_FOLDERS, idx, off) }
@@ -364,7 +396,20 @@ fun LibraryScreen(
             uiState.songsChip == SongsChip.HOME -> songsHomeSelectable
             else -> emptyList()
         }
-        MediaTab.VIDEOS -> if (uiState.folderViewEnabled && uiState.selectedFolderPath == null) emptyList() else displayedVideos
+        MediaTab.VIDEOS -> when (val detail = activeVideosDetail) {
+            is VideoCollectionDetail.Folder -> uiState.videosCollections.folders
+                .firstOrNull { it.path == detail.folderPath }?.videos?.map { it.mediaItem }.orEmpty()
+            is VideoCollectionDetail.Series -> uiState.videosCollections.series
+                .firstOrNull { it.key == detail.seriesKey }?.allEpisodesOrdered?.map { it.mediaItem }.orEmpty()
+            is VideoCollectionDetail.Movie -> listOfNotNull(
+                uiState.videosCollections.enrichedByUri[detail.mediaUri]?.mediaItem
+            )
+            null -> when (uiState.videosChip) {
+                VideosChip.CONTINUE_WATCHING -> uiState.videosCollections.continueWatching.map { it.mediaItem }
+                VideosChip.MOVIES -> uiState.videosCollections.movies.map { it.mediaItem }
+                else -> displayedVideos
+            }
+        }
         MediaTab.PLAYLISTS -> if (showFavoritesInPlaylists) displayedFavorites else emptyList()
         MediaTab.SETTINGS -> emptyList()
     }
@@ -394,11 +439,10 @@ fun LibraryScreen(
     }
     BackHandler(
         enabled = selectedMediaUris.isEmpty() &&
-            uiState.selectedFolderPath != null &&
             uiState.currentTab == MediaTab.VIDEOS &&
-            uiState.folderViewEnabled
+            videoCollectionStack.isNotEmpty()
     ) {
-        onSelectFolder(null)
+        videoCollectionStack = videoCollectionStack.dropLast(1)
     }
 
     BoxWithConstraints(
@@ -415,6 +459,7 @@ fun LibraryScreen(
                     onSelectTab = { tab ->
                         selectedMediaUris = emptySet()
                         songsCollectionStack = emptyList()
+                        videoCollectionStack = emptyList()
                         onSelectTab(tab)
                     },
                     modifier = Modifier
@@ -467,6 +512,7 @@ fun LibraryScreen(
                             onOpenSort = onOpenSort,
                             onToggleFolderView = {
                                 songsCollectionStack = emptyList()
+                                videoCollectionStack = emptyList()
                                 onToggleFolderView()
                             },
                             onCycleTheme = onCycleTheme,
@@ -564,30 +610,43 @@ fun LibraryScreen(
                                 onPlaylistMoreClick = onPlaylistMoreClick
                             )
 
-                            MediaTab.VIDEOS -> VideosTabContent(
+                            MediaTab.VIDEOS -> VideosTabHub(
                                 uiState = uiState,
-                                videos = displayedVideos,
                                 videosFavoritesOnly = videosFavoritesOnly,
                                 onToggleVideosFavoritesOnly = { videosFavoritesOnly = it },
+                                activeDetail = activeVideosDetail,
+                                onPushDetail = { detail ->
+                                    videoCollectionStack = videoCollectionStack + detail
+                                },
+                                onPopDetail = {
+                                    if (videoCollectionStack.isNotEmpty()) {
+                                        videoCollectionStack = videoCollectionStack.dropLast(1)
+                                    }
+                                },
+                                onSelectChip = { chip ->
+                                    videoCollectionStack = emptyList()
+                                    onSelectVideosChip(chip)
+                                },
+                                onChangeViewMode = onChangeVideoViewMode,
                                 isWide = isWideScreen,
                                 bottomPadding = bottomOverlayPadding,
                                 isMultiSelectMode = selectedMediaUris.isNotEmpty(),
                                 selectedUris = selectedMediaUris,
                                 onToggleSelect = ::toggleSelection,
                                 videoGridState = videoGridState,
-                                folderListState = videoFoldersListState,
+                                homeListState = videosHomeListState,
+                                folderGridState = videoFoldersGridState,
                                 onRefresh = onRefresh,
                                 onRequestPermissions = onRequestPermissions,
                                 onOpenSettings = onOpenAppSettings,
                                 onOpenExternalFile = onOpenExternalFile,
-                                onSelectFolder = onSelectFolder,
                                 onFolderMoreClick = onFolderMoreClick,
                                 onSelectVideoFilter = onSelectVideoFilter,
-                                onToggleVideoGridView = onToggleVideoGridView,
-                                onPlayVideo = onPlayVideo,
-                                onOpenRecent = onOpenRecent,
+                                onPlayVideoQueue = onPlayVideoQueue,
                                 onToggleFavorite = onToggleFavorite,
-                                onMoreClick = onItemMoreClick
+                                onMoreClick = onItemMoreClick,
+                                onToggleUseFrameOverride = onToggleUseVideoFrameOverride,
+                                onRequestAutoThumb = onRequestVisibleVideoThumb
                             )
 
                             MediaTab.PLAYLISTS -> PlaylistsTabContent(
@@ -643,6 +702,12 @@ fun LibraryScreen(
                                 onToggleSongsHomeRowVisibility = onToggleSongsHomeRowVisibility,
                                 onMoveSongsHomeRow = onMoveSongsHomeRow,
                                 onRebuildCollections = onRebuildCollections,
+                                onSelectVideoThumbnailPosition = onSelectVideoThumbnailPosition,
+                                onRegenerateVideoThumbnails = onRegenerateVideoThumbnails,
+                                onUpdateVideoClassificationThresholds = onUpdateVideoClassificationThresholds,
+                                onSetFetchTmdbPosters = onSetFetchTmdbPosters,
+                                onSetTmdbWifiOnly = onSetTmdbWifiOnly,
+                                onSaveTmdbApiKey = onSaveTmdbApiKey,
                                 bottomPadding = bottomOverlayPadding,
                                 headerContent = {
                                     Column(modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)) {
@@ -725,6 +790,7 @@ fun LibraryScreen(
                             onSelectTab = { tab ->
                                 selectedMediaUris = emptySet()
                                 songsCollectionStack = emptyList()
+                                videoCollectionStack = emptyList()
                                 onSelectTab(tab)
                             },
                             modifier = Modifier.widthIn(max = 520.dp)
@@ -1092,341 +1158,6 @@ private fun LibraryStatusRow(
     }
 }
 
-@kotlin.OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun VideosTabContent(
-    uiState: LibraryUiState,
-    videos: List<MediaItemModel>,
-    videosFavoritesOnly: Boolean,
-    onToggleVideosFavoritesOnly: (Boolean) -> Unit,
-    isWide: Boolean,
-    bottomPadding: Dp,
-    isMultiSelectMode: Boolean,
-    selectedUris: Set<String>,
-    onToggleSelect: (String) -> Unit,
-    videoGridState: LazyGridState,
-    folderListState: LazyListState,
-    onRefresh: () -> Unit,
-    onRequestPermissions: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenExternalFile: () -> Unit,
-    onSelectFolder: (String?) -> Unit,
-    onFolderMoreClick: (FolderGroup) -> Unit,
-    onSelectVideoFilter: (VideoFilterOption) -> Unit,
-    onToggleVideoGridView: () -> Unit,
-    onPlayVideo: (MediaItemModel) -> Unit,
-    onOpenRecent: (PlaybackHistoryEntity) -> Unit,
-    onToggleFavorite: (MediaItemModel) -> Unit,
-    onMoreClick: (MediaItemModel) -> Unit
-) {
-    val glass = LocalPixashColors.current
-    val videoDenied = !uiState.hasVideoAccess && !uiState.isPartialVideoAccess &&
-        uiState.permissionState != PermissionState.UNKNOWN
-    val showPartialCard = uiState.isPartialVideoAccess && !uiState.hasVideoAccess
-
-    val showContinueWatching = uiState.continueWatchingVideos.isNotEmpty() && uiState.searchQuery.isBlank()
-
-    if (uiState.folderViewEnabled && uiState.selectedFolderPath == null) {
-        PullToRefreshBox(
-            isRefreshing = uiState.isScanning,
-            onRefresh = onRefresh,
-            modifier = Modifier.fillMaxSize()
-        ) {
-            FolderListContent(
-                folders = uiState.videoFolders,
-                folderListState = folderListState,
-                bottomPadding = bottomPadding,
-                isPermissionDenied = videoDenied,
-                isLoadingLibrary = !uiState.hasLoadedCache || uiState.isScanning || !uiState.hasCompletedInitialScan,
-                showEmptyState = shouldShowEmptyLibraryState(
-                    isEmpty = uiState.videoFolders.isEmpty(),
-                    isPermissionDenied = videoDenied,
-                    isScanning = uiState.isScanning,
-                    hasLoadedCache = uiState.hasLoadedCache,
-                    hasCompletedInitialScan = uiState.hasCompletedInitialScan || uiState.searchQuery.isNotBlank()
-                ),
-                onSelectFolder = onSelectFolder,
-                onFolderMoreClick = onFolderMoreClick,
-                emptyTitle = stringResource(R.string.empty_videos_title),
-                emptySubtitle = stringResource(R.string.empty_videos_subtitle),
-                onOpenExternalFile = onOpenExternalFile,
-                headerContent = if (showContinueWatching) {
-                    {
-                        ContinueWatchingStrip(
-                            items = uiState.continueWatchingVideos,
-                            onClick = onOpenRecent
-                        )
-                    }
-                } else null
-            )
-        }
-        return
-    }
-
-    val videoRecents = uiState.recentHistory.filter { it.isVideo }
-
-    PullToRefreshBox(
-        isRefreshing = uiState.isScanning,
-        onRefresh = onRefresh,
-        modifier = Modifier.fillMaxSize()
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Filter chips + Favorites chip + Grid/List toggle strip
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    LiquidGlassPill(
-                        selected = videosFavoritesOnly,
-                        onClick = { onToggleVideosFavoritesOnly(!videosFavoritesOnly) },
-                        modifier = Modifier
-                            .height(32.dp)
-                            .testTag("video_filter_favorites")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Favorite,
-                                contentDescription = null,
-                                tint = if (videosFavoritesOnly) glass.onSelectedContainer else PixashMagenta,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "Favorites",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (videosFavoritesOnly) glass.onSelectedContainer else glass.textPrimary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-
-                    VideoFilterOption.entries.forEach { option ->
-                        val selected = !videosFavoritesOnly && uiState.videoFilter == option
-                        LiquidGlassPill(
-                            selected = selected,
-                            onClick = {
-                                onToggleVideosFavoritesOnly(false)
-                                onSelectVideoFilter(option)
-                            },
-                            modifier = Modifier
-                                .height(32.dp)
-                                .testTag("video_filter_${option.name.lowercase()}")
-                        ) {
-                            Text(
-                                text = option.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) glass.onSelectedContainer else glass.textPrimary,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 12.dp)
-                            )
-                        }
-                    }
-                }
-
-                LiquidGlassIconButton(
-                    onClick = onToggleVideoGridView,
-                    size = 38.dp,
-                    modifier = Modifier.testTag("video_view_mode_toggle")
-                ) {
-                    Icon(
-                        imageVector = if (uiState.videoGridViewEnabled) {
-                            Icons.AutoMirrored.Rounded.ViewList
-                        } else {
-                            Icons.Rounded.GridView
-                        },
-                        contentDescription = if (uiState.videoGridViewEnabled) "Switch to list view" else "Switch to grid view",
-                        tint = glass.textPrimary,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-            }
-
-            if (uiState.folderViewEnabled && uiState.selectedFolderPath != null) {
-                Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
-                    FolderBackHeader(
-                        folderName = uiState.videoFolders.firstOrNull { it.path == uiState.selectedFolderPath }?.name
-                            ?: "Folder",
-                        onBack = { onSelectFolder(null) }
-                    )
-                }
-            }
-
-            val gridColumns = if (uiState.videoGridViewEnabled && isWide) {
-                GridCells.Fixed(2)
-            } else {
-                GridCells.Fixed(1)
-            }
-
-            val nowSec = remember(videos.size, videos.firstOrNull()?.uri) {
-                System.currentTimeMillis() / 1000L
-            }
-            CompositionLocalProvider(LocalIsListScrolling provides videoGridState.isScrollInProgress) {
-                LazyVerticalGrid(
-                    state = videoGridState,
-                    columns = gridColumns,
-                    contentPadding = PaddingValues(
-                        start = 14.dp,
-                        end = 14.dp,
-                        top = 6.dp,
-                        bottom = bottomPadding
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    if (showPartialCard) {
-                        item(
-                            key = "partial_video_card",
-                            span = { GridItemSpan(maxLineSpan) },
-                            contentType = "permission_card"
-                        ) {
-                            PermissionGlassCard(
-                                isDenied = false,
-                                isPartial = true,
-                                onGrant = onRequestPermissions,
-                                onOpenSettings = onOpenSettings,
-                                onPickFile = onOpenExternalFile
-                            )
-                        }
-                    } else if (videoDenied) {
-                        item(
-                            key = "denied_video_card",
-                            span = { GridItemSpan(maxLineSpan) },
-                            contentType = "permission_card"
-                        ) {
-                            PermissionGlassCard(
-                                isDenied = true,
-                                isPartial = false,
-                                onGrant = onRequestPermissions,
-                                onOpenSettings = onOpenSettings,
-                                onPickFile = onOpenExternalFile
-                            )
-                        }
-                    }
-
-                    if (showContinueWatching && !videosFavoritesOnly && uiState.selectedFolderPath == null && uiState.videoFilter == VideoFilterOption.ALL) {
-                        item(
-                            key = "video_continue_watching_strip",
-                            span = { GridItemSpan(maxLineSpan) },
-                            contentType = "continue_watching_strip"
-                        ) {
-                            ContinueWatchingStrip(items = uiState.continueWatchingVideos, onClick = onOpenRecent)
-                        }
-                    }
-
-                    if (videoRecents.isNotEmpty() && !videosFavoritesOnly && !showContinueWatching && !uiState.folderViewEnabled && uiState.searchQuery.isBlank() && uiState.videoFilter == VideoFilterOption.ALL) {
-                        item(
-                            key = "video_recent_strip",
-                            span = { GridItemSpan(maxLineSpan) },
-                            contentType = "recent_strip"
-                        ) {
-                            RecentlyPlayedStrip(items = videoRecents, onClick = onOpenRecent)
-                        }
-                    }
-
-                    val showVideosEmpty = shouldShowEmptyLibraryState(
-                        isEmpty = videos.isEmpty(),
-                        isPermissionDenied = videoDenied,
-                        isScanning = uiState.isScanning,
-                        hasLoadedCache = uiState.hasLoadedCache,
-                        hasCompletedInitialScan = uiState.hasCompletedInitialScan ||
-                            videosFavoritesOnly ||
-                            uiState.videoFilter != VideoFilterOption.ALL ||
-                            uiState.searchQuery.isNotBlank()
-                    )
-                    if (showVideosEmpty) {
-                        item(
-                            key = "empty_videos_card",
-                            span = { GridItemSpan(maxLineSpan) },
-                            contentType = "empty_card"
-                        ) {
-                            EmptyLibraryGlassCard(
-                                icon = if (videosFavoritesOnly) Icons.Rounded.Favorite else Icons.Rounded.Movie,
-                                title = when {
-                                    videosFavoritesOnly -> stringResource(R.string.empty_favorites_title)
-                                    uiState.videoFilter == VideoFilterOption.ALL -> stringResource(R.string.empty_videos_title)
-                                    else -> "No matching videos"
-                                },
-                                subtitle = when {
-                                    videosFavoritesOnly -> stringResource(R.string.empty_favorites_subtitle)
-                                    uiState.videoFilter == VideoFilterOption.ALL -> stringResource(R.string.empty_videos_subtitle)
-                                    else -> "Try selecting 'All' filter or scanning again."
-                                },
-                                actionLabel = if (!videosFavoritesOnly && uiState.videoFilter == VideoFilterOption.ALL) {
-                                    stringResource(R.string.permission_open_file_fallback)
-                                } else null,
-                                onAction = if (!videosFavoritesOnly && uiState.videoFilter == VideoFilterOption.ALL) onOpenExternalFile else null
-                            )
-                        }
-                    } else if (videos.isEmpty() && !videoDenied) {
-                        items(
-                            count = 5,
-                            key = { "video_skel_$it" },
-                            span = { GridItemSpan(maxLineSpan) },
-                            contentType = { "skeleton_row" }
-                        ) {
-                            LibraryLoadingSkeletonRow()
-                        }
-                    } else {
-                        items(
-                            items = videos,
-                            key = { it.uri },
-                            contentType = { if (uiState.videoGridViewEnabled) "video_grid_card" else "video_list_card" }
-                        ) { video ->
-                            val lastPos = uiState.historyMap[video.uri]?.lastPositionMs ?: 0L
-                            val clickHandler = {
-                                if (isMultiSelectMode) onToggleSelect(video.uri)
-                                else onPlayVideo(video)
-                            }
-                            if (uiState.videoGridViewEnabled) {
-                                VideoGridCard(
-                                    item = video,
-                                    lastPositionMs = lastPos,
-                                    isFavorite = video.uri in uiState.favoriteUris,
-                                    isMultiSelectMode = isMultiSelectMode,
-                                    isSelected = video.uri in selectedUris,
-                                    onClick = clickHandler,
-                                    onLongClick = { onToggleSelect(video.uri) },
-                                    onToggleFavorite = { onToggleFavorite(video) },
-                                    onMoreClick = { onMoreClick(video) },
-                                    nowSec = nowSec
-                                )
-                            } else {
-                                VideoListCard(
-                                    item = video,
-                                    lastPositionMs = lastPos,
-                                    isFavorite = video.uri in uiState.favoriteUris,
-                                    isMultiSelectMode = isMultiSelectMode,
-                                    isSelected = video.uri in selectedUris,
-                                    onClick = clickHandler,
-                                    onLongClick = { onToggleSelect(video.uri) },
-                                    onToggleFavorite = { onToggleFavorite(video) },
-                                    onMoreClick = { onMoreClick(video) },
-                                    nowSec = nowSec
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun PlaylistsTabContent(
@@ -1606,63 +1337,6 @@ private fun PlaylistsTabContent(
     }
 }
 
-@Composable
-private fun FolderListContent(
-    folders: List<FolderGroup>,
-    folderListState: LazyListState,
-    bottomPadding: Dp,
-    isPermissionDenied: Boolean,
-    isLoadingLibrary: Boolean,
-    showEmptyState: Boolean,
-    onSelectFolder: (String?) -> Unit,
-    onFolderMoreClick: (FolderGroup) -> Unit,
-    emptyTitle: String,
-    emptySubtitle: String,
-    onOpenExternalFile: () -> Unit,
-    headerContent: (@Composable () -> Unit)? = null
-) {
-    CompositionLocalProvider(LocalIsListScrolling provides folderListState.isScrollInProgress) {
-        LazyColumn(
-            state = folderListState,
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = bottomPadding),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            if (headerContent != null) {
-                item(key = "folder_header_strip", contentType = "folder_header_strip") {
-                    headerContent()
-                }
-            }
-            if (showEmptyState) {
-                item(key = "folder_empty_card", contentType = "empty_card") {
-                    EmptyLibraryGlassCard(
-                        icon = Icons.Rounded.Folder,
-                        title = emptyTitle,
-                        subtitle = emptySubtitle,
-                        actionLabel = stringResource(R.string.permission_open_file_fallback),
-                        onAction = onOpenExternalFile
-                    )
-                }
-            } else if (folders.isEmpty() && !isPermissionDenied && isLoadingLibrary) {
-                items(5, key = { "folder_skel_$it" }, contentType = { "skeleton_row" }) {
-                    LibraryLoadingSkeletonRow()
-                }
-            } else {
-                items(
-                    items = folders,
-                    key = { it.path },
-                    contentType = { "folder_card" }
-                ) { folder ->
-                    FolderGlassCard(
-                        folder = folder,
-                        onClick = { onSelectFolder(folder.path) },
-                        onMoreClick = { onFolderMoreClick(folder) }
-                    )
-                }
-            }
-        }
-    }
-}
 
 @Composable
 internal fun LibraryLoadingSkeletonRow() {
@@ -1742,66 +1416,6 @@ private fun FolderBackHeader(
     }
 }
 
-@Composable
-private fun ContinueWatchingStrip(
-    items: List<PlaybackHistoryEntity>,
-    onClick: (PlaybackHistoryEntity) -> Unit
-) {
-    val glass = LocalPixashColors.current
-    val rowState = rememberLazyListState()
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 4.dp)
-            .testTag("continue_watching_strip")
-    ) {
-        Text(
-            text = stringResource(R.string.continue_watching),
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = glass.textPrimary,
-            modifier = Modifier.padding(vertical = 6.dp)
-        )
-        CompositionLocalProvider(LocalIsListScrolling provides rowState.isScrollInProgress) {
-            LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(
-                    items = items,
-                    key = { it.mediaUri },
-                    contentType = { "continue_watching_chip" }
-                ) { history ->
-                    ContinueWatchingVideoChip(history = history, onClick = { onClick(history) })
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RecentlyPlayedStrip(
-    items: List<PlaybackHistoryEntity>,
-    onClick: (PlaybackHistoryEntity) -> Unit
-) {
-    val glass = LocalPixashColors.current
-    val rowState = rememberLazyListState()
-    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-        Text(
-            text = stringResource(R.string.recently_played),
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = glass.textPrimary,
-            modifier = Modifier.padding(vertical = 6.dp)
-        )
-        CompositionLocalProvider(LocalIsListScrolling provides rowState.isScrollInProgress) {
-            LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(
-                    items = items,
-                    key = { it.mediaUri },
-                    contentType = { "recent_history_chip" }
-                ) { history ->
-                    RecentHistoryChip(history = history, onClick = { onClick(history) })
-                }
-            }
-        }
-    }
-}
 
 @Composable
 internal fun PermissionGlassCard(

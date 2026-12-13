@@ -15,6 +15,8 @@ import com.example.data.network.LocalStreamProxyServer
 import com.example.data.repository.MediaRepository
 import com.example.data.repository.MediaStoreScanner
 import com.example.data.repository.PreferencesRepository
+import com.example.data.video.TmdbRepository
+import com.example.data.video.VideoTimelineThumbnailer
 import com.example.playback.AudioEffectsManager
 import com.example.playback.PlaybackController
 import com.example.playback.VideoQueueManager
@@ -70,6 +72,20 @@ class PixashApplication : Application(), ImageLoaderFactory {
 
     val localStreamProxyServer: LocalStreamProxyServer by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         LocalStreamProxyServer(appContext = this)
+    }
+
+    val videoTimelineThumbnailer: VideoTimelineThumbnailer by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        VideoTimelineThumbnailer(
+            context = this,
+            dao = database.pixashDao()
+        )
+    }
+
+    val tmdbRepository: TmdbRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        TmdbRepository(
+            context = this,
+            dao = database.pixashDao()
+        )
     }
 
     @Volatile

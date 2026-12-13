@@ -14,7 +14,9 @@ import com.example.data.local.FolderPreferencesEntity
 import com.example.data.local.NetworkSourceEntity
 import com.example.data.local.PlaybackHistoryEntity
 import com.example.data.local.PlaylistSummary
+import com.example.data.local.TmdbCacheEntity
 import com.example.data.local.TrackMetadataEntity
+import com.example.data.local.VideoMetadataEntity
 import com.example.data.model.CastDeviceInfo
 import com.example.data.model.DamagedVideoAction
 import com.example.data.model.FolderGroup
@@ -31,9 +33,17 @@ import com.example.data.model.SortOrder
 import com.example.data.model.SubtitleSizeOption
 import com.example.data.model.TabScrollPosition
 import com.example.data.model.ThemeMode
+import com.example.data.model.TmdbSearchResult
+import com.example.data.model.VideoClassification
+import com.example.data.model.VideoClassificationThresholds
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoFilterOption
+import com.example.data.model.VideoThumbnailPositionOption
+import com.example.data.model.VideoViewMode
+import com.example.data.model.VideosChip
+import com.example.data.model.VideosCollectionsData
 import com.example.data.model.VolumeBoostOption
+import com.example.data.model.defaultVideoViewModesMap
 import com.example.data.model.normalizeSongsHomeRowOrder
 import com.example.data.network.DiscoveredLanHost
 import com.example.data.network.LanDiscoveryHelper
@@ -47,6 +57,9 @@ import com.example.data.repository.MediaRepository
 import com.example.data.repository.PreferencesRepository
 import com.example.data.repository.UserPreferences
 import com.example.data.repository.decodeAudioQueueJson
+import com.example.data.video.TmdbRepository
+import com.example.data.video.VideoCollectionsBuilder
+import com.example.data.video.VideoTimelineThumbnailer
 import com.example.playback.CastHelper
 import com.example.playback.PlaybackContentionGuard
 import com.example.playback.VideoQueueManager
@@ -209,7 +222,16 @@ data class LibraryUiState(
     val songsHomeRowOrder: List<SongsHomeRowType> = SongsHomeRowType.entries,
     val hiddenSongsHomeRows: Set<SongsHomeRowType> = emptySet(),
     val topTracksMinPlays: Int = 2,
-    val songsCollections: SongsCollectionsData = SongsCollectionsData()
+    val songsCollections: SongsCollectionsData = SongsCollectionsData(),
+    val videosChip: VideosChip = VideosChip.HOME,
+    val videoViewModes: Map<VideosChip, VideoViewMode> = defaultVideoViewModesMap(),
+    val videoThumbnailPosition: VideoThumbnailPositionOption = VideoThumbnailPositionOption.AUTO,
+    val videoClassificationThresholds: VideoClassificationThresholds = VideoClassificationThresholds(),
+    val fetchTmdbPosters: Boolean = true,
+    val tmdbWifiOnly: Boolean = true,
+    val tmdbApiKey: String = "",
+    val isSyncingTmdb: Boolean = false,
+    val videosCollections: VideosCollectionsData = VideosCollectionsData()
 )
 
 @OptIn(FlowPreview::class)
@@ -219,7 +241,9 @@ class LibraryViewModel(
     private val preferencesRepository: PreferencesRepository,
     private val videoQueueManager: VideoQueueManager,
     private val localStreamProxyServer: LocalStreamProxyServer,
-    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default
+    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val videoTimelineThumbnailer: VideoTimelineThumbnailer? = null,
+    private val tmdbRepository: TmdbRepository? = null
 ) : ViewModel() {
 
     private val rawSongs = MutableStateFlow<List<MediaItemModel>>(emptyList())
@@ -256,7 +280,9 @@ class LibraryViewModel(
     private val hasLoadedCache = MutableStateFlow(false)
     private val hasCompletedInitialScanState = MutableStateFlow(false)
     private val rebuildCollectionsTrigger = MutableStateFlow(0)
+    private val isSyncingTmdb = MutableStateFlow(false)
     private val scanMutex = Mutex()
+    private var tmdbSyncJob: Job? = null
 
     @Volatile
     private var hasFirstFrameRendered: Boolean = false
@@ -348,7 +374,20 @@ class LibraryViewModel(
                         refreshLibrarySilently()
                     }
                 }
+                if (!videoActive) {
+                    scheduleTmdbSyncIfNeeded()
+                }
             }
+        }
+
+        viewModelScope.launch {
+            preferencesRepository.preferencesFlow
+                .map { Triple(it.fetchTmdbPosters, it.tmdbWifiOnly, it.tmdbApiKey) }
+                .distinctUntilChanged()
+                .debounce(700L)
+                .collect {
+                    scheduleTmdbSyncIfNeeded()
+                }
         }
     }
 
@@ -620,13 +659,71 @@ class LibraryViewModel(
         .flowOn(defaultDispatcher)
         .distinctUntilChanged()
 
+    private data class VideoCollectionPrefs(
+        val thresholds: VideoClassificationThresholds,
+        val sortOption: SortOption,
+        val sortOrder: SortOrder
+    )
+
+    private val videoCollectionPrefsFlow = preferencesRepository.preferencesFlow
+        .map { VideoCollectionPrefs(it.videoClassificationThresholds, it.sortOption, it.sortOrder) }
+        .distinctUntilChanged()
+
+    private val videosCollectionsFlow = combine(
+        staticLibraryFlow,
+        mediaRepository.observeAllVideoMetadata(),
+        mediaRepository.observeAllTmdbCache(),
+        mediaRepository.observeAllHistory(),
+        videoCollectionPrefsFlow,
+        rebuildCollectionsTrigger
+    ) { vals ->
+        val data = vals[0] as StaticLibraryData
+        @Suppress("UNCHECKED_CAST")
+        val videoMetaMap = vals[1] as Map<String, VideoMetadataEntity>
+        @Suppress("UNCHECKED_CAST")
+        val tmdbCacheMap = vals[2] as Map<String, TmdbCacheEntity>
+        @Suppress("UNCHECKED_CAST")
+        val allHistory = vals[3] as List<PlaybackHistoryEntity>
+        val colPrefs = vals[4] as VideoCollectionPrefs
+
+        VideoCollectionsBuilder.build(
+            videos = data.videos,
+            trackMetaMap = data.metadataMap,
+            videoMetaMap = videoMetaMap,
+            tmdbCacheMap = tmdbCacheMap,
+            historyList = allHistory.filter { it.isVideo },
+            folderPrefsMap = data.folderPrefs,
+            thresholds = colPrefs.thresholds,
+            sortOption = colPrefs.sortOption,
+            sortOrder = colPrefs.sortOrder
+        )
+    }
+        .flowOn(defaultDispatcher)
+        .distinctUntilChanged()
+
+    private data class CollectionsBundle(
+        val songs: SongsCollectionsData,
+        val videos: VideosCollectionsData,
+        val syncingTmdb: Boolean
+    )
+
+    private val collectionsBundleFlow = combine(
+        songsCollectionsFlow,
+        videosCollectionsFlow,
+        isSyncingTmdb
+    ) { songsCol, videosCol, syncing ->
+        CollectionsBundle(songsCol, videosCol, syncing)
+    }
+
     val uiState: StateFlow<LibraryUiState> = combine(
         filterAndSortFlow,
         staticLibraryFlow,
         overlayFlow,
         combinedExtrasFlow,
-        songsCollectionsFlow
-    ) { params, data, overlay, extras, songsCollections ->
+        collectionsBundleFlow
+    ) { params, data, overlay, extras, bundle ->
+        val songsCollections = bundle.songs
+        val videosCollections = bundle.videos
         val queueState = extras.queueState
         val netSlice = extras.netSlice
         val castSlice = extras.castSlice
@@ -654,7 +751,8 @@ class LibraryViewModel(
             query = params.query,
             folderPath = null,
             sortOption = prefs.sortOption,
-            sortOrder = prefs.sortOrder
+            sortOrder = prefs.sortOrder,
+            historyMap = historyMap
         )
         val filteredPlaylists = if (params.query.isBlank()) {
             data.playlists
@@ -751,7 +849,16 @@ class LibraryViewModel(
             songsHomeRowOrder = prefs.songsHomeRowOrder,
             hiddenSongsHomeRows = prefs.hiddenSongsHomeRows,
             topTracksMinPlays = prefs.topTracksMinPlays,
-            songsCollections = songsCollections
+            songsCollections = songsCollections,
+            videosChip = prefs.lastVideosChip,
+            videoViewModes = prefs.videoViewModes,
+            videoThumbnailPosition = prefs.videoThumbnailPosition,
+            videoClassificationThresholds = prefs.videoClassificationThresholds,
+            fetchTmdbPosters = prefs.fetchTmdbPosters,
+            tmdbWifiOnly = prefs.tmdbWifiOnly,
+            tmdbApiKey = prefs.tmdbApiKey,
+            isSyncingTmdb = bundle.syncingTmdb,
+            videosCollections = videosCollections
         )
     }
         .flowOn(defaultDispatcher)
@@ -846,6 +953,7 @@ class LibraryViewModel(
                                     mediaRepository.replaceCachedVideoIfChanged(finalVideos)
                                 }
                             }
+                            scheduleTmdbSyncIfNeeded(finalVideos)
                         }
                     }
                 }.onFailure { err ->
@@ -910,11 +1018,205 @@ class LibraryViewModel(
                     if (nextChip != SongsChip.FOLDERS) selectedFolderPath.value = null
                 }
                 MediaTab.VIDEOS -> {
-                    val next = !uiState.value.folderViewVideos
-                    preferencesRepository.setFolderViewVideos(next)
-                    if (!next) selectedFolderPath.value = null
+                    val currentIsFolders = uiState.value.videosChip == VideosChip.FOLDERS
+                    val nextChip = if (currentIsFolders) VideosChip.HOME else VideosChip.FOLDERS
+                    preferencesRepository.setLastVideosChip(nextChip)
+                    preferencesRepository.setFolderViewVideos(nextChip == VideosChip.FOLDERS)
+                    if (nextChip != VideosChip.FOLDERS) selectedFolderPath.value = null
                 }
                 else -> Unit
+            }
+        }
+    }
+
+    fun selectVideosChip(chip: VideosChip) {
+        if (chip != VideosChip.FOLDERS) {
+            selectedFolderPath.value = null
+        }
+        viewModelScope.launch {
+            preferencesRepository.setLastVideosChip(chip)
+            preferencesRepository.setFolderViewVideos(chip == VideosChip.FOLDERS)
+        }
+    }
+
+    fun setVideoViewMode(chip: VideosChip, mode: VideoViewMode) {
+        viewModelScope.launch {
+            preferencesRepository.setVideoViewMode(chip, mode)
+        }
+    }
+
+    fun setVideoThumbnailPosition(option: VideoThumbnailPositionOption) {
+        viewModelScope.launch {
+            preferencesRepository.setVideoThumbnailPosition(option)
+        }
+    }
+
+    fun regenerateVideoThumbnails() {
+        val thumbnailer = videoTimelineThumbnailer ?: return
+        viewModelScope.launch {
+            thumbnailer.regenerateAll()
+            com.example.ui.components.VideoThumbCache.cache.evictAll()
+            rebuildCollectionsTrigger.value += 1
+            statusMessage.value = "Auto video thumbnails reset — regenerating as you browse"
+        }
+    }
+
+    fun setVideoClassificationThresholds(thresholds: VideoClassificationThresholds) {
+        viewModelScope.launch {
+            preferencesRepository.setVideoClassificationThresholds(thresholds)
+        }
+    }
+
+    fun setFetchTmdbPosters(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setFetchTmdbPosters(enabled)
+        }
+    }
+
+    fun setTmdbWifiOnly(wifiOnly: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setTmdbWifiOnly(wifiOnly)
+        }
+    }
+
+    fun setTmdbApiKey(apiKey: String) {
+        viewModelScope.launch {
+            preferencesRepository.setTmdbApiKey(apiKey)
+            statusMessage.value = if (apiKey.trim().isBlank()) {
+                "TMDB API key cleared"
+            } else {
+                "TMDB API key saved locally"
+            }
+        }
+    }
+
+    fun requestVisibleVideoThumbnail(item: MediaItemModel) {
+        val thumbnailer = videoTimelineThumbnailer ?: return
+        if (!item.isVideo || PlaybackContentionGuard.isVideoPlaybackActive) return
+        val enriched = uiState.value.videosCollections.enrichedByUri[item.uri]
+        if (enriched?.hasManualCustomThumb == true) return
+        val posOpt = uiState.value.videoThumbnailPosition
+        viewModelScope.launch(Dispatchers.IO) {
+            thumbnailer.getOrGenerateThumbnail(
+                item = item,
+                option = posOpt,
+                hasManualCustomThumb = enriched?.hasManualCustomThumb == true
+            )
+        }
+    }
+
+    fun setVideoClassification(item: MediaItemModel, classification: VideoClassification?) {
+        viewModelScope.launch {
+            mediaRepository.setVideoClassification(item, classification)
+            statusMessage.value = if (classification != null) {
+                "Marked \"${item.title}\" as ${classification.label}"
+            } else {
+                "Reset type for \"${item.title}\" to Auto"
+            }
+        }
+    }
+
+    fun setVideoSeriesInfo(
+        item: MediaItemModel,
+        seriesName: String,
+        season: Int?,
+        episode: Int?
+    ) {
+        viewModelScope.launch {
+            mediaRepository.setVideoSeriesInfo(item, seriesName, season, episode)
+            statusMessage.value = "Updated series info for \"${item.title}\""
+        }
+    }
+
+    fun toggleUseVideoFrameOverride(item: MediaItemModel) {
+        val enriched = uiState.value.videosCollections.enrichedByUri[item.uri]
+        val nextUseFrame = !(enriched?.useVideoFrameOverride ?: false)
+        viewModelScope.launch {
+            mediaRepository.setUseVideoFrameOverride(item, nextUseFrame)
+            if (nextUseFrame) {
+                requestVisibleVideoThumbnail(item)
+            }
+        }
+    }
+
+    fun toggleDontFetchTmdb(item: MediaItemModel) {
+        val enriched = uiState.value.videosCollections.enrichedByUri[item.uri]
+        val next = !(enriched?.dontFetchTmdb ?: false)
+        viewModelScope.launch {
+            mediaRepository.setDontFetchTmdb(item, next)
+            statusMessage.value = if (next) {
+                "Online poster fetch disabled for \"${item.title}\""
+            } else {
+                "Online poster fetch re-enabled for \"${item.title}\""
+            }
+            if (!next) {
+                scheduleTmdbSyncIfNeeded()
+            }
+        }
+    }
+
+    suspend fun searchTmdbInteractive(query: String, mediaType: String): List<TmdbSearchResult> {
+        val repo = tmdbRepository ?: return emptyList()
+        val key = uiState.value.tmdbApiKey
+        return repo.searchInteractive(query, mediaType, key)
+    }
+
+    fun applyTmdbMatch(
+        item: MediaItemModel,
+        chosen: TmdbSearchResult,
+        applyToWholeSeries: Boolean
+    ) {
+        val repo = tmdbRepository ?: return
+        viewModelScope.launch {
+            isProcessingEdit.value = true
+            val targets = if (applyToWholeSeries) {
+                val col = uiState.value.videosCollections
+                val enriched = col.enrichedByUri[item.uri]
+                val seriesName = enriched?.seriesName?.takeIf { it.isNotBlank() }
+                if (seriesName != null) {
+                    val matchingSeries = col.series.firstOrNull { s ->
+                        s.allEpisodesOrdered.any { it.mediaItem.uri == item.uri }
+                    }
+                    matchingSeries?.allEpisodesOrdered?.map { it.mediaItem }?.takeIf { it.isNotEmpty() }
+                        ?: listOf(item)
+                } else {
+                    listOf(item)
+                }
+            } else {
+                listOf(item)
+            }
+            repo.applyManualMatch(targets, chosen, uiState.value.tmdbApiKey)
+            isProcessingEdit.value = false
+            statusMessage.value = if (targets.size > 1) {
+                "Matched ${targets.size} episodes to \"${chosen.title}\""
+            } else {
+                "Matched \"${chosen.title}\""
+            }
+        }
+    }
+
+    private fun scheduleTmdbSyncIfNeeded(explicitVideos: List<MediaItemModel>? = null) {
+        val repo = tmdbRepository ?: return
+        val prefs = uiState.value
+        if (!prefs.fetchTmdbPosters || prefs.tmdbApiKey.isBlank()) return
+        if (PlaybackContentionGuard.isVideoPlaybackActive) return
+        val videos = explicitVideos ?: rawVideos.value
+        if (videos.isEmpty()) return
+
+        tmdbSyncJob?.cancel()
+        tmdbSyncJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(900L)
+            if (PlaybackContentionGuard.isVideoPlaybackActive) return@launch
+            isSyncingTmdb.value = true
+            try {
+                repo.syncMissingPostersAndMetadata(
+                    videos = videos,
+                    apiKey = prefs.tmdbApiKey,
+                    fetchEnabled = prefs.fetchTmdbPosters,
+                    wifiOnly = prefs.tmdbWifiOnly
+                )
+            } finally {
+                isSyncingTmdb.value = false
             }
         }
     }
@@ -978,6 +1280,7 @@ class LibraryViewModel(
     fun setFolderViewVideos(enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setFolderViewVideos(enabled)
+            preferencesRepository.setLastVideosChip(if (enabled) VideosChip.FOLDERS else VideosChip.HOME)
             if (!enabled && currentTab.value == MediaTab.VIDEOS) {
                 selectedFolderPath.value = null
             }
@@ -1751,7 +2054,7 @@ class LibraryViewModel(
                 VideoFilterOption.HD_PLUS -> maxOf(item.width, item.height) >= 1280
             }
         }
-        return applyFilterAndSort(filtered, query, folderPath, sortOption, sortOrder)
+        return applyFilterAndSort(filtered, query, folderPath, sortOption, sortOrder, historyMap)
     }
 
     private fun applyFilterAndSort(
@@ -1759,7 +2062,8 @@ class LibraryViewModel(
         query: String,
         folderPath: String?,
         sortOption: SortOption,
-        sortOrder: SortOrder
+        sortOrder: SortOrder,
+        historyMap: Map<String, PlaybackHistoryEntity> = emptyMap()
     ): List<MediaItemModel> {
         val filtered = items.filter { item ->
             val matchesFolder = folderPath == null || item.folderPath == folderPath
@@ -1774,7 +2078,11 @@ class LibraryViewModel(
         val comparator: Comparator<MediaItemModel> = when (sortOption) {
             SortOption.NAME -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }
             SortOption.DATE -> compareBy { it.dateAddedSec }
+            SortOption.YEAR -> compareBy<MediaItemModel> { it.year }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
             SortOption.DURATION -> compareBy { it.durationMs }
+            SortOption.RECENTLY_PLAYED -> compareBy<MediaItemModel> { historyMap[it.uri]?.lastPlayedAt ?: 0L }
+                .thenBy { it.dateAddedSec }
             SortOption.SIZE -> compareBy { it.sizeBytes }
         }
 
@@ -1842,7 +2150,9 @@ class LibraryViewModel(
         private val mediaRepository: MediaRepository,
         private val preferencesRepository: PreferencesRepository,
         private val videoQueueManager: VideoQueueManager,
-        private val localStreamProxyServer: LocalStreamProxyServer
+        private val localStreamProxyServer: LocalStreamProxyServer,
+        private val videoTimelineThumbnailer: VideoTimelineThumbnailer? = null,
+        private val tmdbRepository: TmdbRepository? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1851,7 +2161,9 @@ class LibraryViewModel(
                 mediaRepository = mediaRepository,
                 preferencesRepository = preferencesRepository,
                 videoQueueManager = videoQueueManager,
-                localStreamProxyServer = localStreamProxyServer
+                localStreamProxyServer = localStreamProxyServer,
+                videoTimelineThumbnailer = videoTimelineThumbnailer,
+                tmdbRepository = tmdbRepository
             ) as T
         }
     }

@@ -875,6 +875,8 @@ private fun SongsFlatListContent(
                         }
                         SortOption.DURATION -> formatDuration(song.durationMs)
                         SortOption.SIZE -> formatFileSize(song.sizeBytes)
+                        SortOption.YEAR -> if (song.year > 0) song.year.toString() else "Year"
+                        SortOption.RECENTLY_PLAYED -> "Recent"
                     }
                 },
                 modifier = Modifier

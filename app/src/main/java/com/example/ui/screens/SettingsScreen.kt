@@ -48,27 +48,37 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayCircleOutline
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.ZoomOutMap
 import com.example.BuildConfig
 import com.example.util.SigningInfoHelper
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -93,7 +103,9 @@ import com.example.data.model.DamagedVideoAction
 import com.example.data.model.SongsHomeRowType
 import com.example.data.model.SubtitleSizeOption
 import com.example.data.model.ThemeMode
+import com.example.data.model.VideoClassificationThresholds
 import com.example.data.model.VideoDecoderMode
+import com.example.data.model.VideoThumbnailPositionOption
 import com.example.data.model.VolumeBoostOption
 import com.example.data.model.normalizeSongsHomeRowOrder
 import com.example.ui.components.LiquidGlassDialog
@@ -160,6 +172,12 @@ fun SettingsScreen(
     onToggleSongsHomeRowVisibility: (SongsHomeRowType) -> Unit = {},
     onMoveSongsHomeRow: (SongsHomeRowType, Int) -> Unit = { _, _ -> },
     onRebuildCollections: () -> Unit = {},
+    onSelectVideoThumbnailPosition: (VideoThumbnailPositionOption) -> Unit = {},
+    onRegenerateVideoThumbnails: () -> Unit = {},
+    onUpdateVideoClassificationThresholds: (VideoClassificationThresholds) -> Unit = {},
+    onSetFetchTmdbPosters: (Boolean) -> Unit = {},
+    onSetTmdbWifiOnly: (Boolean) -> Unit = {},
+    onSaveTmdbApiKey: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -240,6 +258,12 @@ fun SettingsScreen(
             onToggleSongsHomeRowVisibility = onToggleSongsHomeRowVisibility,
             onMoveSongsHomeRow = onMoveSongsHomeRow,
             onRebuildCollections = onRebuildCollections,
+            onSelectVideoThumbnailPosition = onSelectVideoThumbnailPosition,
+            onRegenerateVideoThumbnails = onRegenerateVideoThumbnails,
+            onUpdateVideoClassificationThresholds = onUpdateVideoClassificationThresholds,
+            onSetFetchTmdbPosters = onSetFetchTmdbPosters,
+            onSetTmdbWifiOnly = onSetTmdbWifiOnly,
+            onSaveTmdbApiKey = onSaveTmdbApiKey,
             bottomPadding = 24.dp,
             modifier = Modifier
                 .weight(1f)
@@ -281,6 +305,12 @@ fun SettingsContent(
     onToggleSongsHomeRowVisibility: (SongsHomeRowType) -> Unit = {},
     onMoveSongsHomeRow: (SongsHomeRowType, Int) -> Unit = { _, _ -> },
     onRebuildCollections: () -> Unit = {},
+    onSelectVideoThumbnailPosition: (VideoThumbnailPositionOption) -> Unit = {},
+    onRegenerateVideoThumbnails: () -> Unit = {},
+    onUpdateVideoClassificationThresholds: (VideoClassificationThresholds) -> Unit = {},
+    onSetFetchTmdbPosters: (Boolean) -> Unit = {},
+    onSetTmdbWifiOnly: (Boolean) -> Unit = {},
+    onSaveTmdbApiKey: (String) -> Unit = {},
     bottomPadding: Dp = 24.dp,
     headerContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -699,6 +729,306 @@ fun SettingsContent(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Videos: Auto Thumbnails, Classification & TMDB Posters
+        item(key = "videos_ott_settings_section", contentType = "settings_card") {
+            val currentThresholds = uiState.videoClassificationThresholds
+            var movieMinText by remember(currentThresholds.movieMinMinutes) {
+                mutableStateOf(currentThresholds.movieMinMinutes.toString())
+            }
+            var movieMaxText by remember(currentThresholds.movieMaxMinutes) {
+                mutableStateOf(currentThresholds.movieMaxMinutes.toString())
+            }
+            var seriesMinText by remember(currentThresholds.seriesMinMinutes) {
+                mutableStateOf(currentThresholds.seriesMinMinutes.toString())
+            }
+            var seriesMaxText by remember(currentThresholds.seriesMaxMinutes) {
+                mutableStateOf(currentThresholds.seriesMaxMinutes.toString())
+            }
+            var tmdbKeyDraft by remember(uiState.tmdbApiKey) {
+                mutableStateOf(uiState.tmdbApiKey)
+            }
+            var showTmdbApiKey by remember { mutableStateOf(false) }
+
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.testTag("settings_videos_ott_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SettingsSectionTitle(
+                        icon = Icons.Rounded.Movie,
+                        title = "Videos & Posters",
+                        tint = glass.folderTintIcon
+                    )
+
+                    Text(
+                        text = "Auto thumbnail position",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = glass.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VideoThumbnailPositionOption.entries.forEach { option ->
+                            val selected = uiState.videoThumbnailPosition == option
+                            LiquidGlassPill(
+                                selected = selected,
+                                onClick = { onSelectVideoThumbnailPosition(option) },
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .testTag("settings_video_thumb_${option.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = option.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) glass.onSelectedContainer else glass.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    LiquidGlassPill(
+                        selected = true,
+                        onClick = onRegenerateVideoThumbnails,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .testTag("settings_regenerate_video_thumbs")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Regenerate thumbnails",
+                                tint = glass.onSelectedContainer,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Regenerate thumbnails",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = glass.onSelectedContainer
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = glass.dividerColor)
+
+                    Text(
+                        text = "Movie & Series duration rules (minutes)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = glass.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = movieMinText,
+                            onValueChange = { movieMinText = it.filter(Char::isDigit).take(3) },
+                            singleLine = true,
+                            label = { Text("Movie min") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_movie_min_input")
+                        )
+                        OutlinedTextField(
+                            value = movieMaxText,
+                            onValueChange = { movieMaxText = it.filter(Char::isDigit).take(3) },
+                            singleLine = true,
+                            label = { Text("Movie max") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_movie_max_input")
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = seriesMinText,
+                            onValueChange = { seriesMinText = it.filter(Char::isDigit).take(3) },
+                            singleLine = true,
+                            label = { Text("Series min") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_series_min_input")
+                        )
+                        OutlinedTextField(
+                            value = seriesMaxText,
+                            onValueChange = { seriesMaxText = it.filter(Char::isDigit).take(3) },
+                            singleLine = true,
+                            label = { Text("Series max") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_series_max_input")
+                        )
+                    }
+                    Text(
+                        text = "Combined series: longer than Movie max. Other: shorter than Series min. 80–90m without episode tag checks filename year.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = glass.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LiquidGlassPill(
+                            selected = false,
+                            onClick = {
+                                val defaults = VideoClassificationThresholds()
+                                onUpdateVideoClassificationThresholds(defaults)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp)
+                        ) {
+                            Text(
+                                text = "Reset rules",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = glass.textPrimary
+                            )
+                        }
+                        LiquidGlassPill(
+                            selected = true,
+                            onClick = {
+                                val next = VideoClassificationThresholds(
+                                    movieMinMinutes = movieMinText.toIntOrNull() ?: currentThresholds.movieMinMinutes,
+                                    movieMaxMinutes = movieMaxText.toIntOrNull() ?: currentThresholds.movieMaxMinutes,
+                                    seriesMinMinutes = seriesMinText.toIntOrNull() ?: currentThresholds.seriesMinMinutes,
+                                    seriesMaxMinutes = seriesMaxText.toIntOrNull() ?: currentThresholds.seriesMaxMinutes
+                                ).sanitized()
+                                onUpdateVideoClassificationThresholds(next)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp)
+                                .testTag("settings_apply_thresholds_button")
+                        ) {
+                            Text(
+                                text = "Apply rules",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = glass.onSelectedContainer
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = glass.dividerColor)
+
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.Public,
+                        title = "Fetch posters online",
+                        subtitle = "Fetch movie & TV posters, overview, genres, and ratings via TMDB",
+                        checked = uiState.fetchTmdbPosters,
+                        onCheckedChange = onSetFetchTmdbPosters,
+                        testTag = "settings_fetch_tmdb_switch"
+                    )
+                    HorizontalDivider(color = glass.dividerColor)
+
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.Wifi,
+                        title = "Wi-Fi only",
+                        subtitle = "Only download posters & metadata when connected over Wi-Fi",
+                        checked = uiState.tmdbWifiOnly,
+                        onCheckedChange = onSetTmdbWifiOnly,
+                        testTag = "settings_tmdb_wifi_switch"
+                    )
+
+                    OutlinedTextField(
+                        value = tmdbKeyDraft,
+                        onValueChange = { tmdbKeyDraft = it },
+                        singleLine = true,
+                        label = { Text("TMDB API key") },
+                        placeholder = { Text("Paste TMDB v3 key or v4 read token") },
+                        visualTransformation = if (showTmdbApiKey) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { showTmdbApiKey = !showTmdbApiKey }) {
+                                Icon(
+                                    imageVector = if (showTmdbApiKey) {
+                                        Icons.Rounded.VisibilityOff
+                                    } else {
+                                        Icons.Rounded.Visibility
+                                    },
+                                    contentDescription = if (showTmdbApiKey) "Hide API key" else "Show API key",
+                                    tint = glass.textSecondary
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_tmdb_api_key_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (uiState.tmdbApiKey.isNotBlank() || tmdbKeyDraft.isNotBlank()) {
+                            LiquidGlassPill(
+                                selected = false,
+                                onClick = {
+                                    tmdbKeyDraft = ""
+                                    onSaveTmdbApiKey("")
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .testTag("settings_tmdb_key_clear")
+                            ) {
+                                Text(
+                                    text = "Clear key",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = glass.textPrimary
+                                )
+                            }
+                        }
+                        LiquidGlassPill(
+                            selected = true,
+                            onClick = { onSaveTmdbApiKey(tmdbKeyDraft.trim()) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp)
+                                .testTag("settings_tmdb_key_save")
+                        ) {
+                            Text(
+                                text = "Save API key",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = glass.onSelectedContainer
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Get a free personal API key at themoviedb.org (Settings → API). Stored locally on your device. Only cleaned video titles and optional release years are sent to TMDB.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = glass.textSecondary
+                    )
                 }
             }
         }
@@ -1262,6 +1592,13 @@ fun SettingsContent(
                     SettingsMetricRow(
                         label = "Signing key (SHA-256)",
                         value = signingSha256Prefix16
+                    )
+                    HorizontalDivider(color = glass.dividerColor)
+                    Text(
+                        text = stringResource(R.string.tmdb_attribution),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = glass.textSecondary,
+                        modifier = Modifier.testTag("settings_tmdb_attribution")
                     )
 
                     HorizontalDivider(color = glass.dividerColor)

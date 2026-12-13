@@ -1,0 +1,977 @@
+package com.example.ui.screens
+
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.VideoFile
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.example.data.model.MediaItemModel
+import com.example.data.model.SeriesCollection
+import com.example.data.model.VideoChapter
+import com.example.data.model.VideoClassification
+import com.example.data.model.VideoCollectionDetail
+import com.example.data.model.VideoEnrichedItem
+import com.example.data.model.VideoFolderCollection
+import com.example.data.model.VideoThumbnailPositionOption
+import com.example.data.model.VideoViewMode
+import com.example.data.model.VideosChip
+import com.example.data.model.VideosCollectionsData
+import com.example.data.model.formatDuration
+import com.example.data.model.formatFileSize
+import com.example.ui.components.LiquidGlassIconButton
+import com.example.ui.components.LiquidGlassPill
+import com.example.ui.components.LiquidGlassSurface
+import com.example.ui.components.MediaArtworkThumb
+import com.example.ui.components.ObserveVisibleVideoThumb
+import com.example.ui.components.VideoClassificationBadge
+import com.example.ui.components.VideoLargeCard
+import com.example.ui.components.VideoOttListRowCard
+import com.example.ui.components.VideoPosterCard
+import com.example.ui.theme.LocalPixashColors
+import com.example.ui.theme.PixashMagenta
+import com.example.util.ChapterParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+fun VideoCollectionDetailContent(
+    detail: VideoCollectionDetail,
+    collections: VideosCollectionsData,
+    favoriteUris: Set<String>,
+    thumbOption: VideoThumbnailPositionOption,
+    folderViewMode: VideoViewMode,
+    bottomPadding: Dp,
+    onBack: () -> Unit,
+    onPlayVideoQueue: (MediaItemModel, List<MediaItemModel>) -> Unit,
+    onToggleFavorite: (MediaItemModel) -> Unit,
+    onMoreClick: (MediaItemModel) -> Unit,
+    onToggleUseFrameOverride: (MediaItemModel) -> Unit,
+    onChangeFolderViewMode: (VideoViewMode) -> Unit,
+    onRequestAutoThumb: (MediaItemModel) -> Unit
+) {
+    BackHandler { onBack() }
+
+    when (detail) {
+        is VideoCollectionDetail.Series -> {
+            val series = collections.series.firstOrNull { it.key == detail.seriesKey }
+            if (series == null) {
+                LaunchedEffect(Unit) { onBack() }
+                return
+            }
+            SeriesDetailScreen(
+                series = series,
+                favoriteUris = favoriteUris,
+                thumbOption = thumbOption,
+                bottomPadding = bottomPadding,
+                onBack = onBack,
+                onPlayEpisode = { episode ->
+                    onPlayVideoQueue(episode.mediaItem, series.allEpisodesOrdered.map { it.mediaItem })
+                },
+                onToggleFavorite = onToggleFavorite,
+                onMoreClick = onMoreClick,
+                onRequestAutoThumb = onRequestAutoThumb
+            )
+        }
+
+        is VideoCollectionDetail.Movie -> {
+            val movie = collections.enrichedByUri[detail.mediaUri]
+            if (movie == null) {
+                LaunchedEffect(Unit) { onBack() }
+                return
+            }
+            MovieDetailScreen(
+                movie = movie,
+                allMovies = collections.movies,
+                isFavorite = movie.mediaItem.uri in favoriteUris,
+                thumbOption = thumbOption,
+                bottomPadding = bottomPadding,
+                onBack = onBack,
+                onPlay = {
+                    val queue = collections.movies.map { it.mediaItem }.ifEmpty { listOf(movie.mediaItem) }
+                    onPlayVideoQueue(movie.mediaItem, queue)
+                },
+                onToggleFavorite = { onToggleFavorite(movie.mediaItem) },
+                onMoreClick = { onMoreClick(movie.mediaItem) },
+                onToggleUseFrameOverride = { onToggleUseFrameOverride(movie.mediaItem) },
+                onRequestAutoThumb = onRequestAutoThumb
+            )
+        }
+
+        is VideoCollectionDetail.Folder -> {
+            val folder = collections.folders.firstOrNull { it.path == detail.folderPath }
+            if (folder == null) {
+                LaunchedEffect(Unit) { onBack() }
+                return
+            }
+            FolderVideosDetailScreen(
+                folder = folder,
+                favoriteUris = favoriteUris,
+                thumbOption = thumbOption,
+                viewMode = folderViewMode,
+                bottomPadding = bottomPadding,
+                onBack = onBack,
+                onPlayVideo = { item ->
+                    onPlayVideoQueue(item.mediaItem, folder.videos.map { it.mediaItem })
+                },
+                onToggleFavorite = onToggleFavorite,
+                onMoreClick = onMoreClick,
+                onChangeViewMode = onChangeFolderViewMode,
+                onRequestAutoThumb = onRequestAutoThumb
+            )
+        }
+    }
+}
+
+@Composable
+private fun MovieDetailScreen(
+    movie: VideoEnrichedItem,
+    allMovies: List<VideoEnrichedItem>,
+    isFavorite: Boolean,
+    thumbOption: VideoThumbnailPositionOption,
+    bottomPadding: Dp,
+    onBack: () -> Unit,
+    onPlay: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onMoreClick: () -> Unit,
+    onToggleUseFrameOverride: () -> Unit,
+    onRequestAutoThumb: (MediaItemModel) -> Unit
+) {
+    val glass = LocalPixashColors.current
+    val context = LocalContext.current
+    ObserveVisibleVideoThumb(movie, thumbOption, onRequestAutoThumb)
+
+    var chapters by remember(movie.mediaItem.uri) { mutableStateOf<List<VideoChapter>>(emptyList()) }
+    LaunchedEffect(movie.mediaItem.uri) {
+        chapters = withContext(Dispatchers.IO) {
+            runCatching { ChapterParser.parseFromUri(context, Uri.parse(movie.mediaItem.uri)) }
+                .getOrDefault(emptyList())
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("movie_detail_screen"),
+        contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)
+    ) {
+        item(key = "movie_hero") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(250.dp)
+            ) {
+                MediaArtworkThumb(
+                    uri = movie.preferredDetailBackdropUri ?: movie.preferredCardArtUri,
+                    mediaId = movie.mediaItem.id,
+                    isVideo = true,
+                    contentDescription = movie.displayTitle,
+                    modifier = Modifier.fillMaxSize(),
+                    cornerRadius = 0.dp
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.35f),
+                                    Color.Black.copy(alpha = 0.25f),
+                                    glass.backgroundTop.copy(alpha = 0.96f)
+                                )
+                            )
+                        )
+                )
+
+                LiquidGlassIconButton(
+                    onClick = onBack,
+                    size = 44.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(14.dp)
+                        .testTag("movie_detail_back")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = glass.textPrimary
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(96.dp)
+                            .aspectRatio(2f / 3f)
+                            .clip(RoundedCornerShape(14.dp))
+                    ) {
+                        MediaArtworkThumb(
+                            uri = movie.preferredDetailPosterUri ?: movie.preferredCardArtUri,
+                            mediaId = movie.mediaItem.id,
+                            isVideo = true,
+                            contentDescription = movie.displayTitle,
+                            modifier = Modifier.fillMaxSize(),
+                            cornerRadius = 14.dp
+                        )
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        VideoClassificationBadge(classification = movie.classification)
+                        Text(
+                            text = movie.displayTitle,
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = glass.textPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val meta = buildList {
+                            if (movie.effectiveYear > 0) add(movie.effectiveYear.toString())
+                            if (movie.mediaItem.durationMs > 0L) add(movie.mediaItem.formattedDuration)
+                            if (movie.rating > 0f) add("★ %.1f".format(movie.rating))
+                        }
+                        if (meta.isNotEmpty()) {
+                            Text(
+                                text = meta.joinToString(" • "),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = glass.textSecondary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "movie_actions") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LiquidGlassPill(
+                        selected = true,
+                        onClick = onPlay,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("movie_detail_play")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = glass.onSelectedContainer
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (movie.lastPositionMs > 1_000L) {
+                                    "Resume (${formatDuration(movie.lastPositionMs)})"
+                                } else {
+                                    "Play"
+                                },
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = glass.onSelectedContainer
+                            )
+                        }
+                    }
+
+                    LiquidGlassIconButton(
+                        onClick = onToggleFavorite,
+                        size = 48.dp,
+                        modifier = Modifier.testTag("movie_detail_fav")
+                    ) {
+                        Icon(
+                            imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = "Favorite",
+                            tint = if (isFavorite) PixashMagenta else glass.textPrimary
+                        )
+                    }
+
+                    LiquidGlassIconButton(
+                        onClick = onMoreClick,
+                        size = 48.dp,
+                        modifier = Modifier.testTag("movie_detail_more")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Options",
+                            tint = glass.textPrimary
+                        )
+                    }
+                }
+
+                // "Use poster / Use video frame" toggle (when a TMDB poster is cached or toggled)
+                if (!movie.hasManualCustomThumb && !movie.posterCardPath.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LiquidGlassPill(
+                            selected = !movie.useVideoFrameOverride,
+                            onClick = { if (movie.useVideoFrameOverride) onToggleUseFrameOverride() },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .testTag("use_poster_toggle")
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Image,
+                                    contentDescription = null,
+                                    tint = if (!movie.useVideoFrameOverride) glass.onSelectedContainer else glass.textPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Use poster",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (!movie.useVideoFrameOverride) glass.onSelectedContainer else glass.textPrimary
+                                )
+                            }
+                        }
+
+                        LiquidGlassPill(
+                            selected = movie.useVideoFrameOverride,
+                            onClick = { if (!movie.useVideoFrameOverride) onToggleUseFrameOverride() },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .testTag("use_video_frame_toggle")
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.VideoFile,
+                                    contentDescription = null,
+                                    tint = if (movie.useVideoFrameOverride) glass.onSelectedContainer else glass.textPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Use video frame",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (movie.useVideoFrameOverride) glass.onSelectedContainer else glass.textPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (movie.genres.isNotBlank()) {
+                    Text(
+                        text = movie.genres,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = glass.accentGlow
+                    )
+                }
+
+                if (movie.overview.isNotBlank()) {
+                    LiquidGlassSurface(shape = RoundedCornerShape(16.dp)) {
+                        Text(
+                            text = movie.overview,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = glass.textPrimary,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+
+                LiquidGlassSurface(shape = RoundedCornerShape(16.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "File details",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = glass.textPrimary
+                        )
+                        val fileMeta = listOfNotNull(
+                            movie.mediaItem.formatLabel.takeIf { it.isNotBlank() },
+                            movie.mediaItem.formattedSize.takeIf { movie.mediaItem.sizeBytes > 0L },
+                            movie.mediaItem.folderName.takeIf { it.isNotBlank() }
+                        ).joinToString(" • ")
+                        if (fileMeta.isNotBlank()) {
+                            Text(
+                                text = fileMeta,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = glass.textSecondary
+                            )
+                        }
+                        if (movie.mediaItem.displayName.isNotBlank()) {
+                            Text(
+                                text = movie.mediaItem.displayName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = glass.textSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (chapters.isNotEmpty()) {
+            item(key = "movie_chapters_header") {
+                Text(
+                    text = "Chapters (${chapters.size})",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = glass.textPrimary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
+            items(chapters, key = { "${it.startMs}_${it.title}" }) { ch ->
+                LiquidGlassSurface(
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .clickable { onPlay() }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bookmark,
+                            contentDescription = null,
+                            tint = glass.accentGlow,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = ch.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = glass.textPrimary,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = formatDuration(ch.startMs),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = glass.textSecondary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeriesDetailScreen(
+    series: SeriesCollection,
+    favoriteUris: Set<String>,
+    thumbOption: VideoThumbnailPositionOption,
+    bottomPadding: Dp,
+    onBack: () -> Unit,
+    onPlayEpisode: (VideoEnrichedItem) -> Unit,
+    onToggleFavorite: (MediaItemModel) -> Unit,
+    onMoreClick: (MediaItemModel) -> Unit,
+    onRequestAutoThumb: (MediaItemModel) -> Unit
+) {
+    val glass = LocalPixashColors.current
+    val context = LocalContext.current
+    var selectedSeasonNumber by remember(series.key) {
+        mutableIntStateOf(series.seasons.firstOrNull()?.seasonNumber ?: 1)
+    }
+    val activeSeason = series.seasons.firstOrNull { it.seasonNumber == selectedSeasonNumber }
+        ?: series.seasons.firstOrNull()
+
+    // Extract chapters for Combined Series files if present
+    val combinedItem = remember(series.allEpisodesOrdered) {
+        series.allEpisodesOrdered.firstOrNull { it.classification == VideoClassification.COMBINED_SERIES }
+    }
+    var combinedChapters by remember(combinedItem?.mediaItem?.uri) {
+        mutableStateOf<List<VideoChapter>>(emptyList())
+    }
+    LaunchedEffect(combinedItem?.mediaItem?.uri) {
+        val uri = combinedItem?.mediaItem?.uri ?: return@LaunchedEffect
+        combinedChapters = withContext(Dispatchers.IO) {
+            runCatching { ChapterParser.parseFromUri(context, Uri.parse(uri)) }
+                .getOrDefault(emptyList())
+        }
+    }
+
+    val nextResumeEpisode = remember(series.allEpisodesOrdered) {
+        series.allEpisodesOrdered.firstOrNull { it.lastPositionMs > 1_000L && it.watchedFraction < 0.94f }
+            ?: series.allEpisodesOrdered.firstOrNull()
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("series_detail_screen"),
+        contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)
+    ) {
+        item(key = "series_banner") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(235.dp)
+            ) {
+                MediaArtworkThumb(
+                    uri = series.backdropUri ?: series.posterUri,
+                    mediaId = series.allEpisodesOrdered.firstOrNull()?.mediaItem?.id ?: 0L,
+                    isVideo = true,
+                    contentDescription = series.title,
+                    modifier = Modifier.fillMaxSize(),
+                    cornerRadius = 0.dp
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.35f),
+                                    Color.Black.copy(alpha = 0.30f),
+                                    glass.backgroundTop.copy(alpha = 0.96f)
+                                )
+                            )
+                        )
+                )
+
+                LiquidGlassIconButton(
+                    onClick = onBack,
+                    size = 44.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(14.dp)
+                        .testTag("series_detail_back")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = glass.textPrimary
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    VideoClassificationBadge(
+                        classification = if (series.isCombinedOnly) {
+                            VideoClassification.COMBINED_SERIES
+                        } else {
+                            VideoClassification.SERIES_EPISODE
+                        }
+                    )
+                    Text(
+                        text = series.title,
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = glass.textPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val meta = buildList {
+                        if (series.year > 0) add(series.year.toString())
+                        add("${series.seasonCount} season${if (series.seasonCount == 1) "" else "s"}")
+                        add("${series.episodeCount} episode${if (series.episodeCount == 1) "" else "s"}")
+                        if (series.rating > 0f) add("★ %.1f".format(series.rating))
+                    }
+                    Text(
+                        text = meta.joinToString(" • "),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = glass.textSecondary
+                    )
+                }
+            }
+        }
+
+        item(key = "series_controls") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (nextResumeEpisode != null) {
+                    LiquidGlassPill(
+                        selected = true,
+                        onClick = { onPlayEpisode(nextResumeEpisode) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("series_play_next_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = glass.onSelectedContainer
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            val label = if (nextResumeEpisode.lastPositionMs > 1_000L) {
+                                "Resume ${nextResumeEpisode.displayTitle}"
+                            } else {
+                                "Play next episode (${nextResumeEpisode.displayTitle})"
+                            }
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = glass.onSelectedContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (series.overview.isNotBlank()) {
+                    LiquidGlassSurface(shape = RoundedCornerShape(14.dp)) {
+                        Text(
+                            text = series.overview,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = glass.textPrimary,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                if (series.seasons.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        series.seasons.forEach { season ->
+                            val selected = season.seasonNumber == activeSeason?.seasonNumber
+                            LiquidGlassPill(
+                                selected = selected,
+                                onClick = { selectedSeasonNumber = season.seasonNumber },
+                                modifier = Modifier.height(36.dp)
+                            ) {
+                                Text(
+                                    text = "${season.label} (${season.episodes.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) glass.onSelectedContainer else glass.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val episodes = activeSeason?.episodes.orEmpty()
+        items(
+            items = episodes,
+            key = { it.item.mediaItem.uri }
+        ) { ep ->
+            Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)) {
+                VideoOttListRowCard(
+                    item = ep.item,
+                    thumbOption = thumbOption,
+                    isFavorite = ep.item.mediaItem.uri in favoriteUris,
+                    isMultiSelectMode = false,
+                    isSelected = false,
+                    badgeOverride = ep.episodeLabel,
+                    onClick = { onPlayEpisode(ep.item) },
+                    onLongClick = {},
+                    onToggleFavorite = { onToggleFavorite(ep.item.mediaItem) },
+                    onMoreClick = { onMoreClick(ep.item.mediaItem) },
+                    onRequestAutoThumb = onRequestAutoThumb
+                )
+            }
+        }
+
+        if (combinedChapters.isNotEmpty() && combinedItem != null) {
+            item(key = "combined_chapters_hdr") {
+                Text(
+                    text = "Combined file chapters (${combinedChapters.size})",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = glass.textPrimary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+            items(combinedChapters, key = { "${it.startMs}_${it.title}" }) { ch ->
+                LiquidGlassSurface(
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .clickable { onPlayEpisode(combinedItem) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bookmark,
+                            contentDescription = null,
+                            tint = glass.accentGlow,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = ch.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = glass.textPrimary,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = formatDuration(ch.startMs),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = glass.textSecondary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderVideosDetailScreen(
+    folder: VideoFolderCollection,
+    favoriteUris: Set<String>,
+    thumbOption: VideoThumbnailPositionOption,
+    viewMode: VideoViewMode,
+    bottomPadding: Dp,
+    onBack: () -> Unit,
+    onPlayVideo: (VideoEnrichedItem) -> Unit,
+    onToggleFavorite: (MediaItemModel) -> Unit,
+    onMoreClick: (MediaItemModel) -> Unit,
+    onChangeViewMode: (VideoViewMode) -> Unit,
+    onRequestAutoThumb: (MediaItemModel) -> Unit
+) {
+    val glass = LocalPixashColors.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("video_folder_detail_screen")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            LiquidGlassIconButton(
+                onClick = onBack,
+                size = 42.dp,
+                modifier = Modifier.testTag("video_folder_back")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                    tint = glass.textPrimary
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = folder.name,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = glass.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${folder.itemCount} videos • ${formatDuration(folder.totalDurationMs)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = glass.textSecondary
+                )
+            }
+
+            if (folder.videos.isNotEmpty()) {
+                LiquidGlassPill(
+                    selected = true,
+                    onClick = { onPlayVideo(folder.videos.first()) },
+                    modifier = Modifier.height(40.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = glass.onSelectedContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Play all",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = glass.onSelectedContainer
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            VideoViewMode.entries.forEach { mode ->
+                val selected = mode == viewMode
+                LiquidGlassPill(
+                    selected = selected,
+                    onClick = { onChangeViewMode(mode) },
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Text(
+                        text = mode.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (selected) glass.onSelectedContainer else glass.textPrimary,
+                        modifier = Modifier.padding(horizontal = 10.dp)
+                    )
+                }
+            }
+        }
+
+        val cols = when (viewMode) {
+            VideoViewMode.POSTER_GRID -> GridCells.Adaptive(minSize = 136.dp)
+            VideoViewMode.LIST, VideoViewMode.LARGE_CARDS -> GridCells.Fixed(1)
+        }
+        LazyVerticalGrid(
+            columns = cols,
+            contentPadding = PaddingValues(
+                start = 14.dp,
+                end = 14.dp,
+                top = 8.dp,
+                bottom = bottomPadding
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            items(
+                items = folder.videos,
+                key = { it.mediaItem.uri }
+            ) { item ->
+                when (viewMode) {
+                    VideoViewMode.POSTER_GRID -> VideoPosterCard(
+                        item = item,
+                        thumbOption = thumbOption,
+                        isFavorite = item.mediaItem.uri in favoriteUris,
+                        isMultiSelectMode = false,
+                        isSelected = false,
+                        onClick = { onPlayVideo(item) },
+                        onLongClick = {},
+                        onToggleFavorite = { onToggleFavorite(item.mediaItem) },
+                        onMoreClick = { onMoreClick(item.mediaItem) },
+                        onRequestAutoThumb = onRequestAutoThumb
+                    )
+                    VideoViewMode.LARGE_CARDS -> VideoLargeCard(
+                        item = item,
+                        thumbOption = thumbOption,
+                        isFavorite = item.mediaItem.uri in favoriteUris,
+                        isMultiSelectMode = false,
+                        isSelected = false,
+                        onClick = { onPlayVideo(item) },
+                        onLongClick = {},
+                        onToggleFavorite = { onToggleFavorite(item.mediaItem) },
+                        onMoreClick = { onMoreClick(item.mediaItem) },
+                        onRequestAutoThumb = onRequestAutoThumb
+                    )
+                    VideoViewMode.LIST -> VideoOttListRowCard(
+                        item = item,
+                        thumbOption = thumbOption,
+                        isFavorite = item.mediaItem.uri in favoriteUris,
+                        isMultiSelectMode = false,
+                        isSelected = false,
+                        onClick = { onPlayVideo(item) },
+                        onLongClick = {},
+                        onToggleFavorite = { onToggleFavorite(item.mediaItem) },
+                        onMoreClick = { onMoreClick(item.mediaItem) },
+                        onRequestAutoThumb = onRequestAutoThumb
+                    )
+                }
+            }
+        }
+    }
+}

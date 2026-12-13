@@ -1517,4 +1517,248 @@ class PixashUnitTests {
         val gymFolder = collections.folderCollections.first { it.name == "Gym" }
         assertEquals(3, gymFolder.mosaicArtUris.size)
     }
+
+    @Test
+    fun videoFilenameClassifier_stripsNoiseParsesEpisodesAndResolvesThresholds() {
+        val parsedMovie = com.example.data.video.VideoFilenameClassifier.parseFilename(
+            "www.TamilMV.org - 1917 (2019) 1080p BluRay x265 HEVC 10bit DDP5.1 -PSA.mkv"
+        )
+        assertEquals("1917", parsedMovie.cleanedTitle)
+        assertEquals(2019, parsedMovie.year)
+        assertFalse(parsedMovie.hasEpisodePattern)
+
+        val parsedSeries = com.example.data.video.VideoFilenameClassifier.parseFilename(
+            "[SubsPlease] Severance.S02E03.1080p.WEB-DL.H264.mkv"
+        )
+        assertEquals("Severance", parsedSeries.seriesName)
+        assertEquals(2, parsedSeries.season)
+        assertEquals(3, parsedSeries.episode)
+        assertTrue(parsedSeries.hasEpisodePattern)
+
+        val parsedWordEpisode = com.example.data.video.VideoFilenameClassifier.parseFilename(
+            "Planet Earth Episode 05 720p.mp4"
+        )
+        assertEquals("Planet Earth", parsedWordEpisode.seriesName)
+        assertEquals(1, parsedWordEpisode.season)
+        assertEquals(5, parsedWordEpisode.episode)
+        assertTrue(parsedWordEpisode.hasEpisodePattern)
+
+        val thresholds = com.example.data.model.VideoClassificationThresholds()
+        // Overlap window (80..90 min): filename with year -> Movie; without year -> Unsure
+        assertEquals(
+            com.example.data.model.VideoClassification.MOVIE,
+            com.example.data.video.VideoFilenameClassifier.classifyByDuration(85.0, parsedMovie, thresholds)
+        )
+        val noYearParsed = com.example.data.model.ParsedVideoFilename(cleanedTitle = "Mystery Cut", year = 0)
+        assertEquals(
+            com.example.data.model.VideoClassification.UNSURE,
+            com.example.data.video.VideoFilenameClassifier.classifyByDuration(85.0, noYearParsed, thresholds)
+        )
+        assertEquals(
+            com.example.data.model.VideoClassification.OTHER,
+            com.example.data.video.VideoFilenameClassifier.classifyByDuration(3.0, noYearParsed, thresholds)
+        )
+        assertEquals(
+            com.example.data.model.VideoClassification.SERIES_EPISODE,
+            com.example.data.video.VideoFilenameClassifier.classifyByDuration(45.0, noYearParsed, thresholds)
+        )
+        assertEquals(
+            com.example.data.model.VideoClassification.COMBINED_SERIES,
+            com.example.data.video.VideoFilenameClassifier.classifyByDuration(240.0, noYearParsed, thresholds)
+        )
+
+        // Manual override beats everything
+        val dummyVideo = MediaItemModel(
+            id = 1L, uri = "content://video/1", title = "Clip", artist = "Videos", album = "Videos",
+            albumArtUri = null, durationMs = 240_000L, sizeBytes = 1000L, dateAddedSec = 100L,
+            folderName = "Movies", folderPath = "/Movies", mimeType = "video/mp4", isVideo = true, formatLabel = "MP4"
+        )
+        assertEquals(
+            com.example.data.model.VideoClassification.MOVIE,
+            com.example.data.video.VideoFilenameClassifier.resolveClassification(
+                item = dummyVideo,
+                parsed = parsedSeries,
+                manualClassification = com.example.data.model.VideoClassification.MOVIE,
+                tmdbMediaType = "tv",
+                thresholds = thresholds
+            )
+        )
+    }
+
+    @Test
+    fun videoTimelineThumbnailer_computesExpectedOffsetsAndScoresFrames() {
+        val auto = com.example.data.model.VideoThumbnailPositionOption.AUTO
+        // <6 min -> 25%
+        assertEquals(60_000L, com.example.data.video.VideoTimelineThumbnailer.computePrimaryTimeMs(240_000L, auto))
+        // 6..30 min -> 2.5 min (capped at 30% for 7 min = 126s)
+        assertEquals(126_000L, com.example.data.video.VideoTimelineThumbnailer.computePrimaryTimeMs(420_000L, auto))
+        assertEquals(150_000L, com.example.data.video.VideoTimelineThumbnailer.computePrimaryTimeMs(1_200_000L, auto))
+        // 30..90 min -> 10 min
+        assertEquals(600_000L, com.example.data.video.VideoTimelineThumbnailer.computePrimaryTimeMs(3_600_000L, auto))
+        // >90 min -> 25 min
+        assertEquals(1_500_000L, com.example.data.video.VideoTimelineThumbnailer.computePrimaryTimeMs(7_200_000L, auto))
+
+        // Candidates include +1m, +3m, -1m around base
+        val candidates = com.example.data.video.VideoTimelineThumbnailer.computeCandidateTimesUs(7_200_000L, auto)
+        assertEquals(listOf(1_500_000_000L, 1_560_000_000L, 1_680_000_000L, 1_440_000_000L), candidates)
+
+        // Pure black flat frame is rejected; high-contrast frame is accepted
+        val blackLumas = IntArray(16 * 9) { 5 }
+        assertFalse(com.example.data.video.VideoTimelineThumbnailer.evaluateFrameQuality(blackLumas, 16, 9).isAcceptable)
+
+        val brightDetailed = IntArray(16 * 9) { idx -> if ((idx + (idx / 16)) % 2 == 0) 40 else 190 }
+        assertTrue(com.example.data.video.VideoTimelineThumbnailer.evaluateFrameQuality(brightDetailed, 16, 9).isAcceptable)
+    }
+
+    @Test
+    fun tmdbRepository_bearerDetectionAndScoreMatchingWorkOnJvm() {
+        assertTrue(com.example.data.video.TmdbRepository.isBearerToken("eyJhbGciOiJIUzI1NiJ9.payload.sig"))
+        assertFalse(com.example.data.video.TmdbRepository.isBearerToken("abc123v3apikey"))
+
+        val candidates = listOf(
+            com.example.data.model.TmdbSearchResult(
+                tmdbId = 100L,
+                mediaType = "movie",
+                title = "Dune Part Two",
+                originalTitle = "Dune: Part Two",
+                year = 2024,
+                overview = "Paul Atreides unites with the Fremen.",
+                posterRemotePath = "/posterA.jpg",
+                backdropRemotePath = "/bgA.jpg",
+                voteAverage = 8.3f
+            ),
+            com.example.data.model.TmdbSearchResult(
+                tmdbId = 999L,
+                mediaType = "movie",
+                title = "Unrelated Documentary",
+                year = 2005,
+                overview = "Noise",
+                voteAverage = 5.0f
+            )
+        )
+        val best = com.example.data.video.TmdbRepository.pickBestMatch("Dune Part Two", 2024, candidates)
+        assertNotNull(best)
+        assertEquals(100L, best?.tmdbId)
+        assertNull(com.example.data.video.TmdbRepository.pickBestMatch("Completely Different Film", 1999, candidates))
+    }
+
+    @Test
+    fun videoCollectionsBuilder_groupsSeriesAppliesPosterPriorityAndContinueWatching() {
+        fun makeVideo(
+            id: Long,
+            title: String,
+            durationMs: Long,
+            folder: String,
+            artUri: String? = "content://thumb/$id"
+        ) = MediaItemModel(
+            id = id,
+            uri = "content://video/$id",
+            title = title,
+            artist = folder,
+            album = folder,
+            albumArtUri = artUri,
+            durationMs = durationMs,
+            sizeBytes = 500_000_000L,
+            dateAddedSec = 1_700_000_000L + id,
+            folderName = folder,
+            folderPath = "/Videos/$folder",
+            mimeType = "video/mp4",
+            width = 1920,
+            height = 1080,
+            isVideo = true,
+            formatLabel = "1080p • MP4",
+            displayName = title
+        )
+
+        val ep2 = makeVideo(1, "Dark.S01E02.1080p.mkv", 50 * 60_000L, "Dark")
+        val ep1 = makeVideo(2, "Dark.S01E01.1080p.mkv", 48 * 60_000L, "Dark")
+        val movieManualThumb = makeVideo(3, "Inception.2010.1080p.mkv", 148 * 60_000L, "Movies")
+        val movieFrameOverride = makeVideo(4, "Interstellar.2014.1080p.mkv", 169 * 60_000L, "Movies")
+
+        val tmdbCache = mapOf(
+            "movie|inception|2010" to com.example.data.local.TmdbCacheEntity(
+                cacheKey = "movie|inception|2010",
+                tmdbId = 27205L,
+                mediaType = "movie",
+                title = "Inception",
+                year = 2010,
+                posterLocalPath = "content://tmdb/inception_poster"
+            ),
+            "movie|interstellar|2014" to com.example.data.local.TmdbCacheEntity(
+                cacheKey = "movie|interstellar|2014",
+                tmdbId = 157336L,
+                mediaType = "movie",
+                title = "Interstellar",
+                year = 2014,
+                posterLocalPath = "content://tmdb/interstellar_poster"
+            )
+        )
+        val trackMeta = mapOf(
+            movieManualThumb.uri to com.example.data.local.TrackMetadataEntity(
+                mediaUri = movieManualThumb.uri,
+                customArtUri = "content://custom/inception_frame"
+            )
+        )
+        val videoMeta = mapOf(
+            movieManualThumb.uri to com.example.data.local.VideoMetadataEntity(
+                mediaUri = movieManualThumb.uri,
+                tmdbCacheKey = "movie|inception|2010",
+                tmdbId = 27205L,
+                tmdbMediaType = "movie",
+                autoThumbPath = "content://auto/inception"
+            ),
+            movieFrameOverride.uri to com.example.data.local.VideoMetadataEntity(
+                mediaUri = movieFrameOverride.uri,
+                tmdbCacheKey = "movie|interstellar|2014",
+                tmdbId = 157336L,
+                tmdbMediaType = "movie",
+                useVideoFrameOverride = true,
+                autoThumbPath = "content://auto/interstellar"
+            )
+        )
+        val history = listOf(
+            com.example.data.local.PlaybackHistoryEntity(
+                mediaUri = ep1.uri,
+                mediaId = ep1.id,
+                isVideo = true,
+                title = ep1.title,
+                subtitle = "Dark",
+                durationMs = ep1.durationMs,
+                albumArtUri = null,
+                lastPositionMs = 600_000L,
+                lastPlayedAt = 1_750_000_000_000L
+            )
+        )
+
+        val built = com.example.data.video.VideoCollectionsBuilder.build(
+            videos = listOf(ep2, ep1, movieManualThumb, movieFrameOverride),
+            trackMetaMap = trackMeta,
+            videoMetaMap = videoMeta,
+            tmdbCacheMap = tmdbCache,
+            historyList = history,
+            folderPrefsMap = emptyMap(),
+            thresholds = com.example.data.model.VideoClassificationThresholds(),
+            sortOption = com.example.data.model.SortOption.NAME,
+            sortOrder = com.example.data.model.SortOrder.ASC
+        )
+
+        // Manual custom thumb always beats TMDB & auto thumb
+        val inc = built.enrichedByUri[movieManualThumb.uri]!!
+        assertEquals("content://custom/inception_frame", inc.preferredCardArtUri)
+        assertFalse(inc.isShowingPoster)
+
+        // "Use video frame" override falls back to autoThumbPath instead of TMDB poster
+        val inter = built.enrichedByUri[movieFrameOverride.uri]!!
+        assertEquals("content://auto/interstellar", inter.preferredCardArtUri)
+        assertFalse(inter.isShowingPoster)
+
+        // Series sorted by episode number (E01 before E02)
+        assertEquals(1, built.series.size)
+        val darkSeries = built.series.first()
+        assertEquals(2, darkSeries.episodeCount)
+        assertEquals(listOf(1, 2), darkSeries.seasons.first().episodes.map { it.episodeNumber })
+
+        // Continue watching includes partially watched episode
+        assertEquals(listOf(ep1.uri), built.continueWatching.map { it.mediaItem.uri })
+    }
 }

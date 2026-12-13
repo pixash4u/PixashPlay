@@ -22,6 +22,10 @@ object ScrollTabKeys {
     const val SONG_FOLDERS = "song_folders"
     const val VIDEOS = "videos"
     const val VIDEO_FOLDERS = "video_folders"
+    const val VIDEO_HOME = "video_home"
+    const val VIDEO_MOVIES = "video_movies"
+    const val VIDEO_SERIES = "video_series"
+    const val VIDEO_CONTINUE = "video_continue"
     const val PLAYLISTS = "playlists"
     const val FAVORITES = "favorites"
 }
@@ -29,7 +33,9 @@ object ScrollTabKeys {
 enum class SortOption {
     NAME,
     DATE,
+    YEAR,
     DURATION,
+    RECENTLY_PLAYED,
     SIZE
 }
 

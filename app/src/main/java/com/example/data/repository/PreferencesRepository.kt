@@ -28,12 +28,19 @@ import com.example.data.model.SubtitleSizeOption
 import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.TabScrollPosition
 import com.example.data.model.ThemeMode
+import com.example.data.model.VideoClassificationThresholds
 import com.example.data.model.VideoDecoderMode
+import com.example.data.model.VideoThumbnailPositionOption
+import com.example.data.model.VideoViewMode
+import com.example.data.model.VideosChip
 import com.example.data.model.VolumeBoostOption
 import com.example.data.model.decodeHiddenSongsHomeRows
 import com.example.data.model.decodeSongsHomeRowOrder
+import com.example.data.model.decodeVideoViewModes
+import com.example.data.model.defaultVideoViewModesMap
 import com.example.data.model.encodeHiddenSongsHomeRows
 import com.example.data.model.encodeSongsHomeRowOrder
+import com.example.data.model.encodeVideoViewModes
 import com.example.data.model.normalizeSongsHomeRowOrder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -77,7 +84,14 @@ data class UserPreferences(
     val lastSongsChip: SongsChip = SongsChip.HOME,
     val songsHomeRowOrder: List<SongsHomeRowType> = SongsHomeRowType.entries,
     val hiddenSongsHomeRows: Set<SongsHomeRowType> = emptySet(),
-    val topTracksMinPlays: Int = 2
+    val topTracksMinPlays: Int = 2,
+    val lastVideosChip: VideosChip = VideosChip.HOME,
+    val videoViewModes: Map<VideosChip, VideoViewMode> = defaultVideoViewModesMap(),
+    val videoThumbnailPosition: VideoThumbnailPositionOption = VideoThumbnailPositionOption.AUTO,
+    val videoClassificationThresholds: VideoClassificationThresholds = VideoClassificationThresholds(),
+    val fetchTmdbPosters: Boolean = true,
+    val tmdbWifiOnly: Boolean = true,
+    val tmdbApiKey: String = ""
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -134,6 +148,16 @@ class PreferencesRepository(private val context: Context) {
         val SONGS_HOME_ROW_ORDER = stringPreferencesKey("songs_home_row_order")
         val SONGS_HIDDEN_HOME_ROWS = stringPreferencesKey("songs_hidden_home_rows")
         val TOP_TRACKS_MIN_PLAYS = intPreferencesKey("top_tracks_min_plays")
+        val LAST_VIDEOS_CHIP = stringPreferencesKey("last_videos_chip")
+        val VIDEO_VIEW_MODES = stringPreferencesKey("video_view_modes")
+        val VIDEO_THUMB_POSITION = stringPreferencesKey("video_thumb_position")
+        val VIDEO_MOVIE_MIN_MIN = intPreferencesKey("video_movie_min_min")
+        val VIDEO_MOVIE_MAX_MIN = intPreferencesKey("video_movie_max_min")
+        val VIDEO_SERIES_MIN_MIN = intPreferencesKey("video_series_min_min")
+        val VIDEO_SERIES_MAX_MIN = intPreferencesKey("video_series_max_min")
+        val FETCH_TMDB_POSTERS = booleanPreferencesKey("fetch_tmdb_posters")
+        val TMDB_WIFI_ONLY = booleanPreferencesKey("tmdb_wifi_only")
+        val TMDB_API_KEY = stringPreferencesKey("tmdb_api_key")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.pixashDataStore.data.map { prefs ->
@@ -228,7 +252,23 @@ class PreferencesRepository(private val context: Context) {
             } ?: SongsChip.HOME,
             songsHomeRowOrder = decodeSongsHomeRowOrder(prefs[Keys.SONGS_HOME_ROW_ORDER]),
             hiddenSongsHomeRows = decodeHiddenSongsHomeRows(prefs[Keys.SONGS_HIDDEN_HOME_ROWS]),
-            topTracksMinPlays = (prefs[Keys.TOP_TRACKS_MIN_PLAYS] ?: 2).coerceIn(1, 20)
+            topTracksMinPlays = (prefs[Keys.TOP_TRACKS_MIN_PLAYS] ?: 2).coerceIn(1, 20),
+            lastVideosChip = prefs[Keys.LAST_VIDEOS_CHIP]?.let {
+                runCatching { VideosChip.valueOf(it) }.getOrNull()
+            } ?: VideosChip.HOME,
+            videoViewModes = decodeVideoViewModes(prefs[Keys.VIDEO_VIEW_MODES]),
+            videoThumbnailPosition = prefs[Keys.VIDEO_THUMB_POSITION]?.let {
+                runCatching { VideoThumbnailPositionOption.valueOf(it) }.getOrNull()
+            } ?: VideoThumbnailPositionOption.AUTO,
+            videoClassificationThresholds = VideoClassificationThresholds(
+                movieMinMinutes = prefs[Keys.VIDEO_MOVIE_MIN_MIN] ?: 80,
+                movieMaxMinutes = prefs[Keys.VIDEO_MOVIE_MAX_MIN] ?: 200,
+                seriesMinMinutes = prefs[Keys.VIDEO_SERIES_MIN_MIN] ?: 5,
+                seriesMaxMinutes = prefs[Keys.VIDEO_SERIES_MAX_MIN] ?: 80
+            ).sanitized(),
+            fetchTmdbPosters = prefs[Keys.FETCH_TMDB_POSTERS] ?: true,
+            tmdbWifiOnly = prefs[Keys.TMDB_WIFI_ONLY] ?: true,
+            tmdbApiKey = prefs[Keys.TMDB_API_KEY]?.trim().orEmpty()
         )
     }
 
@@ -443,6 +483,54 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setTopTracksMinPlays(minPlays: Int) {
         context.pixashDataStore.edit {
             it[Keys.TOP_TRACKS_MIN_PLAYS] = minPlays.coerceIn(1, 20)
+        }
+    }
+
+    suspend fun setLastVideosChip(chip: VideosChip) {
+        context.pixashDataStore.edit {
+            it[Keys.LAST_VIDEOS_CHIP] = chip.name
+        }
+    }
+
+    suspend fun setVideoViewMode(chip: VideosChip, mode: VideoViewMode) {
+        context.pixashDataStore.edit { prefs ->
+            val current = decodeVideoViewModes(prefs[Keys.VIDEO_VIEW_MODES]).toMutableMap()
+            current[chip] = mode
+            prefs[Keys.VIDEO_VIEW_MODES] = encodeVideoViewModes(current)
+        }
+    }
+
+    suspend fun setVideoThumbnailPosition(option: VideoThumbnailPositionOption) {
+        context.pixashDataStore.edit {
+            it[Keys.VIDEO_THUMB_POSITION] = option.name
+        }
+    }
+
+    suspend fun setVideoClassificationThresholds(thresholds: VideoClassificationThresholds) {
+        val clean = thresholds.sanitized()
+        context.pixashDataStore.edit {
+            it[Keys.VIDEO_MOVIE_MIN_MIN] = clean.movieMinMinutes
+            it[Keys.VIDEO_MOVIE_MAX_MIN] = clean.movieMaxMinutes
+            it[Keys.VIDEO_SERIES_MIN_MIN] = clean.seriesMinMinutes
+            it[Keys.VIDEO_SERIES_MAX_MIN] = clean.seriesMaxMinutes
+        }
+    }
+
+    suspend fun setFetchTmdbPosters(enabled: Boolean) {
+        context.pixashDataStore.edit {
+            it[Keys.FETCH_TMDB_POSTERS] = enabled
+        }
+    }
+
+    suspend fun setTmdbWifiOnly(wifiOnly: Boolean) {
+        context.pixashDataStore.edit {
+            it[Keys.TMDB_WIFI_ONLY] = wifiOnly
+        }
+    }
+
+    suspend fun setTmdbApiKey(apiKey: String) {
+        context.pixashDataStore.edit {
+            it[Keys.TMDB_API_KEY] = apiKey.trim()
         }
     }
 }

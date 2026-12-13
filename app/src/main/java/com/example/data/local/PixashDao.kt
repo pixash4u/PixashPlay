@@ -356,4 +356,42 @@ interface PixashDao {
         clearSongPlayEvents()
         clearAudioPlaybackHistory()
     }
+
+    // Video Metadata (auto thumbnails, classification, manual series info, TMDB mapping)
+    @Query("SELECT * FROM video_metadata")
+    fun observeAllVideoMetadata(): Flow<List<VideoMetadataEntity>>
+
+    @Query("SELECT * FROM video_metadata")
+    suspend fun getAllVideoMetadataSnapshot(): List<VideoMetadataEntity>
+
+    @Query("SELECT * FROM video_metadata WHERE mediaUri = :mediaUri LIMIT 1")
+    suspend fun getVideoMetadata(mediaUri: String): VideoMetadataEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertVideoMetadata(entity: VideoMetadataEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertVideoMetadataList(entities: List<VideoMetadataEntity>)
+
+    @Query("DELETE FROM video_metadata WHERE mediaUri = :mediaUri")
+    suspend fun deleteVideoMetadata(mediaUri: String)
+
+    @Query("UPDATE video_metadata SET autoThumbPath = NULL, autoThumbFingerprint = ''")
+    suspend fun clearAllAutoThumbnails()
+
+    // TMDB Cache
+    @Query("SELECT * FROM tmdb_cache")
+    fun observeAllTmdbCache(): Flow<List<TmdbCacheEntity>>
+
+    @Query("SELECT * FROM tmdb_cache")
+    suspend fun getAllTmdbCacheSnapshot(): List<TmdbCacheEntity>
+
+    @Query("SELECT * FROM tmdb_cache WHERE cacheKey = :cacheKey LIMIT 1")
+    suspend fun getTmdbCache(cacheKey: String): TmdbCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTmdbCache(entity: TmdbCacheEntity)
+
+    @Query("DELETE FROM tmdb_cache")
+    suspend fun clearAllTmdbCache()
 }

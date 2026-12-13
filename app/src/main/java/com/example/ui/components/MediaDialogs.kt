@@ -23,7 +23,9 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -143,7 +146,9 @@ fun SortBottomSheet(
             val options = listOf(
                 SortOption.NAME to stringResource(R.string.sort_name),
                 SortOption.DATE to stringResource(R.string.sort_date),
+                SortOption.YEAR to stringResource(R.string.sort_year),
                 SortOption.DURATION to stringResource(R.string.sort_duration),
+                SortOption.RECENTLY_PLAYED to stringResource(R.string.sort_recently_played),
                 SortOption.SIZE to stringResource(R.string.sort_size)
             )
             options.forEach { (option, label) ->
@@ -194,6 +199,10 @@ fun MediaItemOptionsSheet(
     onShare: () -> Unit,
     onShowDetails: () -> Unit,
     onDelete: () -> Unit,
+    dontFetchTmdb: Boolean = false,
+    onSetVideoClassification: () -> Unit = {},
+    onFixTmdbMatch: () -> Unit = {},
+    onToggleDontFetchTmdb: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val glass = LocalPixashColors.current
@@ -320,6 +329,43 @@ fun MediaItemOptionsSheet(
                     onChangeArtwork()
                 }
             )
+
+            if (item.isVideo) {
+                SheetActionRow(
+                    icon = Icons.Rounded.Category,
+                    label = stringResource(R.string.menu_set_video_type),
+                    tint = glass.textPrimary,
+                    testTag = "sheet_set_video_type",
+                    onClick = {
+                        onDismiss()
+                        onSetVideoClassification()
+                    }
+                )
+                SheetActionRow(
+                    icon = Icons.Rounded.Search,
+                    label = stringResource(R.string.menu_fix_tmdb_match),
+                    tint = glass.textPrimary,
+                    testTag = "sheet_fix_tmdb_match",
+                    onClick = {
+                        onDismiss()
+                        onFixTmdbMatch()
+                    }
+                )
+                SheetActionRow(
+                    icon = Icons.Rounded.CloudOff,
+                    label = if (dontFetchTmdb) {
+                        stringResource(R.string.menu_allow_tmdb_fetch)
+                    } else {
+                        stringResource(R.string.menu_dont_fetch_tmdb)
+                    },
+                    tint = glass.textPrimary,
+                    testTag = "sheet_toggle_dont_fetch_tmdb",
+                    onClick = {
+                        onToggleDontFetchTmdb()
+                        onDismiss()
+                    }
+                )
+            }
 
             if (!item.isVideo) {
                 SheetActionRow(
