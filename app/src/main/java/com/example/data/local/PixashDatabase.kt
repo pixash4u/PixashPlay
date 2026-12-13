@@ -21,9 +21,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SavedAudioSessionEntity::class,
         FolderPreferencesEntity::class,
         DamagedVideoRangeEntity::class,
-        CachedMediaEntity::class
+        CachedMediaEntity::class,
+        SongPlayStatsEntity::class,
+        SongPlayEventEntity::class
     ],
-    version = 14,
+    version = 15,
     exportSchema = false
 )
 abstract class PixashDatabase : RoomDatabase() {
@@ -377,6 +379,42 @@ abstract class PixashDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `cached_media` ADD COLUMN `trackNumber` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `song_play_stats` (
+                        `mediaUri` TEXT NOT NULL,
+                        `playCount` INTEGER NOT NULL DEFAULT 0,
+                        `lastPlayedAt` INTEGER NOT NULL DEFAULT 0,
+                        `totalListeningTimeMs` INTEGER NOT NULL DEFAULT 0,
+                        `firstAddedAt` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`mediaUri`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `song_play_events` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `mediaUri` TEXT NOT NULL,
+                        `playedAt` INTEGER NOT NULL,
+                        `durationListenedMs` INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_song_play_events_mediaUri` ON `song_play_events` (`mediaUri`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_song_play_events_playedAt` ON `song_play_events` (`playedAt`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): PixashDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -397,7 +435,8 @@ abstract class PixashDatabase : RoomDatabase() {
                         MIGRATION_10_11,
                         MIGRATION_11_12,
                         MIGRATION_12_13,
-                        MIGRATION_13_14
+                        MIGRATION_13_14,
+                        MIGRATION_14_15
                     )
                     .build()
                     .also { INSTANCE = it }

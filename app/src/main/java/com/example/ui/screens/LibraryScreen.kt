@@ -111,6 +111,9 @@ import com.example.data.model.FolderGroup
 import com.example.data.model.MediaItemModel
 import com.example.data.model.MediaTab
 import com.example.data.model.ScrollTabKeys
+import com.example.data.model.SongsChip
+import com.example.data.model.SongsCollectionDetail
+import com.example.data.model.SongsHomeRowType
 import com.example.data.model.SubtitleSizeOption
 import com.example.data.model.TabScrollPosition
 import com.example.data.model.ThemeMode
@@ -200,11 +203,33 @@ fun LibraryScreen(
     onSetRestoreLastSession: (Boolean) -> Unit = {},
     onUnhideFolder: (String) -> Unit = {},
     onDismissBatteryHint: () -> Unit = {},
+    onSelectSongsChip: (SongsChip) -> Unit = {},
+    onPlaySongCollection: (List<MediaItemModel>, Int, String) -> Unit = { list, idx, _ -> onPlaySong(list, idx) },
+    onShufflePlayAudio: (List<MediaItemModel>, String) -> Unit = { _, _ -> },
+    onAddAllToAudioQueue: (List<MediaItemModel>, String) -> Unit = { _, _ -> },
+    onPlayNextAudio: (MediaItemModel) -> Unit = {},
+    onSetListeningHistoryEnabled: (Boolean) -> Unit = {},
+    onClearListeningHistory: () -> Unit = {},
+    onSelectTopTracksMinPlays: (Int) -> Unit = {},
+    onToggleSongsHomeRowVisibility: (SongsHomeRowType) -> Unit = {},
+    onMoveSongsHomeRow: (SongsHomeRowType, Int) -> Unit = { _, _ -> },
+    onRebuildCollections: () -> Unit = {},
     onSaveScrollPosition: (String, Int, Int) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val glass = LocalPixashColors.current
-    var selectedMediaUris by remember(uiState.currentTab, uiState.selectedFolderPath) {
+    var songsCollectionStack by remember { mutableStateOf<List<SongsCollectionDetail>>(emptyList()) }
+    val activeSongsDetail = if (uiState.currentTab == MediaTab.SONGS) {
+        songsCollectionStack.lastOrNull()
+    } else {
+        null
+    }
+    var selectedMediaUris by remember(
+        uiState.currentTab,
+        uiState.selectedFolderPath,
+        uiState.songsChip,
+        activeSongsDetail?.id
+    ) {
         mutableStateOf<Set<String>>(emptySet())
     }
     var songsFavoritesOnly by remember { mutableStateOf(false) }
@@ -242,6 +267,7 @@ fun LibraryScreen(
         initialFirstVisibleItemIndex = initialPlaylistsScroll.index,
         initialFirstVisibleItemScrollOffset = initialPlaylistsScroll.offset
     )
+    val songsHomeListState = rememberLazyListState()
 
     @OptIn(FlowPreview::class)
     LaunchedEffect(songsListState, uiState.hasLoadedCache) {
@@ -321,8 +347,23 @@ fun LibraryScreen(
         }
     }
 
+    val songsHomeSelectable = remember(uiState.songsCollections.homeRows, audioState.queue, displayedSongs) {
+        buildList {
+            addAll(audioState.queue.filter { !it.isVideo })
+            uiState.songsCollections.homeRows.forEach { row ->
+                addAll(row.allSongs)
+            }
+            addAll(displayedSongs)
+        }.distinctBy { it.uri }
+    }
+
     val currentSelectableItems: List<MediaItemModel> = when (uiState.currentTab) {
-        MediaTab.SONGS -> if (uiState.folderViewEnabled && uiState.selectedFolderPath == null) emptyList() else displayedSongs
+        MediaTab.SONGS -> when {
+            activeSongsDetail != null -> activeSongsDetail.songs
+            uiState.songsChip == SongsChip.SONGS -> displayedSongs
+            uiState.songsChip == SongsChip.HOME -> songsHomeSelectable
+            else -> emptyList()
+        }
         MediaTab.VIDEOS -> if (uiState.folderViewEnabled && uiState.selectedFolderPath == null) emptyList() else displayedVideos
         MediaTab.PLAYLISTS -> if (showFavoritesInPlaylists) displayedFavorites else emptyList()
         MediaTab.SETTINGS -> emptyList()
@@ -354,7 +395,7 @@ fun LibraryScreen(
     BackHandler(
         enabled = selectedMediaUris.isEmpty() &&
             uiState.selectedFolderPath != null &&
-            (uiState.currentTab == MediaTab.SONGS || uiState.currentTab == MediaTab.VIDEOS) &&
+            uiState.currentTab == MediaTab.VIDEOS &&
             uiState.folderViewEnabled
     ) {
         onSelectFolder(null)
@@ -373,6 +414,7 @@ fun LibraryScreen(
                     currentTab = uiState.currentTab,
                     onSelectTab = { tab ->
                         selectedMediaUris = emptySet()
+                        songsCollectionStack = emptyList()
                         onSelectTab(tab)
                     },
                     modifier = Modifier
@@ -423,7 +465,10 @@ fun LibraryScreen(
                             onToggleSearch = onToggleSearch,
                             onSearchQueryChange = onSearchQueryChange,
                             onOpenSort = onOpenSort,
-                            onToggleFolderView = onToggleFolderView,
+                            onToggleFolderView = {
+                                songsCollectionStack = emptyList()
+                                onToggleFolderView()
+                            },
                             onCycleTheme = onCycleTheme,
                             onOpenSettings = onOpenSettings,
                             onRefresh = onRefresh,
@@ -475,11 +520,24 @@ fun LibraryScreen(
 
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         when (uiState.currentTab) {
-                            MediaTab.SONGS -> SongsTabContent(
+                            MediaTab.SONGS -> SongsTabHub(
                                 uiState = uiState,
                                 songs = displayedSongs,
                                 songsFavoritesOnly = songsFavoritesOnly,
                                 onToggleSongsFavoritesOnly = { songsFavoritesOnly = it },
+                                activeDetail = activeSongsDetail,
+                                onPushDetail = { detail ->
+                                    songsCollectionStack = songsCollectionStack + detail
+                                },
+                                onPopDetail = {
+                                    if (songsCollectionStack.isNotEmpty()) {
+                                        songsCollectionStack = songsCollectionStack.dropLast(1)
+                                    }
+                                },
+                                onSelectChip = { chip ->
+                                    songsCollectionStack = emptyList()
+                                    onSelectSongsChip(chip)
+                                },
                                 audioState = audioState,
                                 bottomPadding = bottomOverlayPadding,
                                 isMultiSelectMode = selectedMediaUris.isNotEmpty(),
@@ -487,16 +545,23 @@ fun LibraryScreen(
                                 onToggleSelect = ::toggleSelection,
                                 songsListState = songsListState,
                                 folderListState = songFoldersListState,
+                                homeListState = songsHomeListState,
                                 onRefresh = onRefresh,
                                 onRequestPermissions = onRequestPermissions,
                                 onOpenSettings = onOpenAppSettings,
                                 onOpenExternalFile = onOpenExternalFile,
-                                onSelectFolder = onSelectFolder,
                                 onFolderMoreClick = onFolderMoreClick,
-                                onPlaySong = onPlaySong,
-                                onOpenRecent = onOpenRecent,
+                                onPlaySong = onPlaySongCollection,
+                                onShufflePlay = onShufflePlayAudio,
+                                onAddAllToQueue = onAddAllToAudioQueue,
+                                onPlayNextSingle = onPlayNextAudio,
+                                onAddAllToPlaylist = onBatchAddToPlaylist,
+                                onShareAll = onBatchShare,
                                 onToggleFavorite = onToggleFavorite,
-                                onMoreClick = onItemMoreClick
+                                onMoreClick = onItemMoreClick,
+                                onCreatePlaylist = onCreatePlaylistClick,
+                                onOpenPlaylist = onOpenPlaylist,
+                                onPlaylistMoreClick = onPlaylistMoreClick
                             )
 
                             MediaTab.VIDEOS -> VideosTabContent(
@@ -572,6 +637,12 @@ fun LibraryScreen(
                                 onSetRestoreLastSession = onSetRestoreLastSession,
                                 onUnhideFolder = onUnhideFolder,
                                 onDismissBatteryHint = onDismissBatteryHint,
+                                onSetListeningHistoryEnabled = onSetListeningHistoryEnabled,
+                                onClearListeningHistory = onClearListeningHistory,
+                                onSelectTopTracksMinPlays = onSelectTopTracksMinPlays,
+                                onToggleSongsHomeRowVisibility = onToggleSongsHomeRowVisibility,
+                                onMoveSongsHomeRow = onMoveSongsHomeRow,
+                                onRebuildCollections = onRebuildCollections,
                                 bottomPadding = bottomOverlayPadding,
                                 headerContent = {
                                     Column(modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)) {
@@ -653,6 +724,7 @@ fun LibraryScreen(
                             currentTab = uiState.currentTab,
                             onSelectTab = { tab ->
                                 selectedMediaUris = emptySet()
+                                songsCollectionStack = emptyList()
                                 onSelectTab(tab)
                             },
                             modifier = Modifier.widthIn(max = 520.dp)
@@ -1015,214 +1087,6 @@ private fun LibraryStatusRow(
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-        }
-    }
-}
-
-@kotlin.OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SongsTabContent(
-    uiState: LibraryUiState,
-    songs: List<MediaItemModel>,
-    songsFavoritesOnly: Boolean,
-    onToggleSongsFavoritesOnly: (Boolean) -> Unit,
-    audioState: AudioPlaybackState,
-    bottomPadding: Dp,
-    isMultiSelectMode: Boolean,
-    selectedUris: Set<String>,
-    onToggleSelect: (String) -> Unit,
-    songsListState: LazyListState,
-    folderListState: LazyListState,
-    onRefresh: () -> Unit,
-    onRequestPermissions: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenExternalFile: () -> Unit,
-    onSelectFolder: (String?) -> Unit,
-    onFolderMoreClick: (FolderGroup) -> Unit,
-    onPlaySong: (List<MediaItemModel>, Int) -> Unit,
-    onOpenRecent: (PlaybackHistoryEntity) -> Unit,
-    onToggleFavorite: (MediaItemModel) -> Unit,
-    onMoreClick: (MediaItemModel) -> Unit
-) {
-    val glass = LocalPixashColors.current
-    val audioDenied = !uiState.hasAudioAccess && uiState.permissionState != PermissionState.UNKNOWN
-
-    if (uiState.folderViewEnabled && uiState.selectedFolderPath == null) {
-        PullToRefreshBox(
-            isRefreshing = uiState.isScanning,
-            onRefresh = onRefresh,
-            modifier = Modifier.fillMaxSize()
-        ) {
-            FolderListContent(
-                folders = uiState.songFolders,
-                folderListState = folderListState,
-                bottomPadding = bottomPadding,
-                isPermissionDenied = audioDenied,
-                isLoadingLibrary = !uiState.hasLoadedCache || uiState.isScanning || !uiState.hasCompletedInitialScan,
-                showEmptyState = shouldShowEmptyLibraryState(
-                    isEmpty = uiState.songFolders.isEmpty(),
-                    isPermissionDenied = audioDenied,
-                    isScanning = uiState.isScanning,
-                    hasLoadedCache = uiState.hasLoadedCache,
-                    hasCompletedInitialScan = uiState.hasCompletedInitialScan || uiState.searchQuery.isNotBlank()
-                ),
-                onSelectFolder = onSelectFolder,
-                onFolderMoreClick = onFolderMoreClick,
-                emptyTitle = stringResource(R.string.empty_songs_title),
-                emptySubtitle = stringResource(R.string.empty_songs_subtitle),
-                onOpenExternalFile = onOpenExternalFile
-            )
-        }
-        return
-    }
-
-    val audioRecents = uiState.recentHistory.filter { !it.isVideo }
-    val audioFavCount = uiState.songs.count { it.uri in uiState.favoriteUris }
-
-    PullToRefreshBox(
-        isRefreshing = uiState.isScanning,
-        onRefresh = onRefresh,
-        modifier = Modifier.fillMaxSize()
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // All / Favorites chip row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                LiquidGlassPill(
-                    selected = !songsFavoritesOnly,
-                    onClick = { onToggleSongsFavoritesOnly(false) },
-                    modifier = Modifier
-                        .height(32.dp)
-                        .testTag("songs_filter_all")
-                ) {
-                    Text(
-                        text = "All",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (!songsFavoritesOnly) glass.onSelectedContainer else glass.textPrimary,
-                        modifier = Modifier.padding(horizontal = 14.dp)
-                    )
-                }
-                LiquidGlassPill(
-                    selected = songsFavoritesOnly,
-                    onClick = { onToggleSongsFavoritesOnly(!songsFavoritesOnly) },
-                    modifier = Modifier
-                        .height(32.dp)
-                        .testTag("songs_filter_favorites")
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Favorite,
-                            contentDescription = null,
-                            tint = if (songsFavoritesOnly) glass.onSelectedContainer else PixashMagenta,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = if (audioFavCount > 0) "Favorites ($audioFavCount)" else "Favorites",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (songsFavoritesOnly) glass.onSelectedContainer else glass.textPrimary
-                        )
-                    }
-                }
-            }
-
-            CompositionLocalProvider(LocalIsListScrolling provides songsListState.isScrollInProgress) {
-                LazyColumn(
-                    state = songsListState,
-                    contentPadding = PaddingValues(
-                        start = 14.dp,
-                        end = 14.dp,
-                        top = 6.dp,
-                        bottom = bottomPadding
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    if (audioDenied) {
-                        item(key = "audio_permission_card", contentType = "permission_card") {
-                            PermissionGlassCard(
-                                isDenied = uiState.permissionState == PermissionState.DENIED || !uiState.hasAudioAccess,
-                                isPartial = false,
-                                onGrant = onRequestPermissions,
-                                onOpenSettings = onOpenSettings,
-                                onPickFile = onOpenExternalFile
-                            )
-                        }
-                    }
-
-                    if (uiState.folderViewEnabled && uiState.selectedFolderPath != null) {
-                        item(key = "song_folder_header", contentType = "folder_header") {
-                            FolderBackHeader(
-                                folderName = uiState.songFolders.firstOrNull { it.path == uiState.selectedFolderPath }?.name
-                                    ?: "Folder",
-                                onBack = { onSelectFolder(null) }
-                            )
-                        }
-                    }
-
-                    if (audioRecents.isNotEmpty() && !songsFavoritesOnly && !uiState.folderViewEnabled && uiState.searchQuery.isBlank()) {
-                        item(key = "audio_recent_strip", contentType = "recent_strip") {
-                            RecentlyPlayedStrip(
-                                items = audioRecents,
-                                onClick = onOpenRecent
-                            )
-                        }
-                    }
-
-                    val showSongsEmpty = shouldShowEmptyLibraryState(
-                        isEmpty = songs.isEmpty(),
-                        isPermissionDenied = audioDenied,
-                        isScanning = uiState.isScanning,
-                        hasLoadedCache = uiState.hasLoadedCache,
-                        hasCompletedInitialScan = uiState.hasCompletedInitialScan || songsFavoritesOnly || uiState.searchQuery.isNotBlank()
-                    )
-                    if (showSongsEmpty) {
-                        item(key = "empty_songs_card", contentType = "empty_card") {
-                            EmptyLibraryGlassCard(
-                                icon = if (songsFavoritesOnly) Icons.Rounded.Favorite else Icons.Rounded.MusicNote,
-                                title = if (songsFavoritesOnly) stringResource(R.string.empty_favorites_title) else stringResource(R.string.empty_songs_title),
-                                subtitle = if (songsFavoritesOnly) stringResource(R.string.empty_favorites_subtitle) else stringResource(R.string.empty_songs_subtitle),
-                                actionLabel = if (!songsFavoritesOnly) stringResource(R.string.permission_open_file_fallback) else null,
-                                onAction = if (!songsFavoritesOnly) onOpenExternalFile else null
-                            )
-                        }
-                    } else if (songs.isEmpty() && !audioDenied) {
-                        items(6, key = { "song_skel_$it" }, contentType = { "skeleton_row" }) {
-                            LibraryLoadingSkeletonRow()
-                        }
-                    } else {
-                        itemsIndexed(
-                            items = songs,
-                            key = { _, item -> item.uri },
-                            contentType = { _, _ -> "audio_row" }
-                        ) { index, song ->
-                            MediaItemRowCard(
-                                item = song,
-                                isCurrentlyPlaying = audioState.currentItem?.uri == song.uri,
-                                isPlayingNow = audioState.isPlaying && audioState.currentItem?.uri == song.uri,
-                                isFavorite = song.uri in uiState.favoriteUris,
-                                isMultiSelectMode = isMultiSelectMode,
-                                isSelected = song.uri in selectedUris,
-                                onClick = {
-                                    if (isMultiSelectMode) onToggleSelect(song.uri)
-                                    else onPlaySong(songs, index)
-                                },
-                                onLongClick = { onToggleSelect(song.uri) },
-                                onToggleFavorite = { onToggleFavorite(song) },
-                                onMoreClick = { onMoreClick(song) }
-                            )
-                        }
-                    }
-                }
             }
         }
     }
@@ -1801,7 +1665,7 @@ private fun FolderListContent(
 }
 
 @Composable
-private fun LibraryLoadingSkeletonRow() {
+internal fun LibraryLoadingSkeletonRow() {
     val glass = LocalPixashColors.current
     LiquidGlassSurface(
         shape = RoundedCornerShape(22.dp),
@@ -1940,7 +1804,7 @@ private fun RecentlyPlayedStrip(
 }
 
 @Composable
-private fun PermissionGlassCard(
+internal fun PermissionGlassCard(
     isDenied: Boolean,
     isPartial: Boolean,
     onGrant: () -> Unit,
@@ -2057,7 +1921,7 @@ private fun PermissionGlassCard(
 }
 
 @Composable
-private fun EmptyLibraryGlassCard(
+internal fun EmptyLibraryGlassCard(
     icon: ImageVector,
     title: String,
     subtitle: String,

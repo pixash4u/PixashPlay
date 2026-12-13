@@ -207,7 +207,33 @@ data class CachedMediaEntity(
     val displayName: String,
     val genre: String,
     val year: Int,
-    val bitrateKbps: Int
+    val bitrateKbps: Int,
+    val trackNumber: Int = 0
+)
+
+@Immutable
+@Entity(tableName = "song_play_stats")
+data class SongPlayStatsEntity(
+    @PrimaryKey val mediaUri: String,
+    val playCount: Int = 0,
+    val lastPlayedAt: Long = 0L,
+    val totalListeningTimeMs: Long = 0L,
+    val firstAddedAt: Long = 0L
+)
+
+@Immutable
+@Entity(
+    tableName = "song_play_events",
+    indices = [
+        Index("mediaUri"),
+        Index("playedAt")
+    ]
+)
+data class SongPlayEventEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val mediaUri: String,
+    val playedAt: Long,
+    val durationListenedMs: Long = 0L
 )
 
 @Immutable

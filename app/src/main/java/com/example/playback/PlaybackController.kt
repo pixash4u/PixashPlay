@@ -10,6 +10,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.LruCache
 import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
@@ -24,6 +25,7 @@ import com.example.util.CrashLogManager
 import java.io.ByteArrayOutputStream
 import com.example.data.local.SavedAudioSessionEntity
 import com.example.data.model.MediaItemModel
+import com.example.data.model.shouldCountSongPlay
 import com.example.data.network.LocalStreamProxyServer
 import com.example.data.repository.MediaRepository
 import com.example.data.repository.PreferencesRepository
@@ -84,7 +86,8 @@ class PlaybackController(
     private val context: Context,
     private val mediaRepository: MediaRepository,
     val audioEffectsManager: AudioEffectsManager,
-    private val localStreamProxyServerProvider: (() -> LocalStreamProxyServer)? = null
+    private val localStreamProxyServerProvider: (() -> LocalStreamProxyServer)? = null,
+    private val preferencesRepository: PreferencesRepository? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -108,6 +111,15 @@ class PlaybackController(
     @Volatile
     private var lastPersistedFingerprint: String? = null
 
+    @Volatile
+    private var listeningHistoryEnabled: Boolean = true
+
+    private var trackedItem: MediaItemModel? = null
+    private var trackedAccumulatedMs: Long = 0L
+    private var trackedUnflushedMs: Long = 0L
+    private var trackedLastElapsedMs: Long = 0L
+    private var trackedPlayCounted: Boolean = false
+
     private var cachedQueueRef: List<MediaItemModel>? = null
     private var cachedQueueJson: String = "[]"
     private var artworkLoadJob: Job? = null
@@ -115,6 +127,16 @@ class PlaybackController(
 
     @Volatile
     private var playbackNotificationCheckHandler: (() -> Unit)? = null
+
+    init {
+        if (preferencesRepository != null) {
+            ioScope.launch {
+                preferencesRepository.preferencesFlow.collect { prefs ->
+                    listeningHistoryEnabled = prefs.listeningHistoryEnabled
+                }
+            }
+        }
+    }
 
     fun setPlaybackNotificationCheckHandler(handler: (() -> Unit)?) {
         playbackNotificationCheckHandler = handler
@@ -275,9 +297,12 @@ class PlaybackController(
                 _positionMs.value = pos
                 _state.update { it.copy(isPlaying = isPlaying, positionMs = pos) }
                 if (isPlaying) {
+                    ensureTrackedSpinStarted(_state.value.currentItem, isPlaying = true)
                     startTicker()
                     startPersistenceTicker()
                 } else {
+                    flushTrackedListening(controller, forceFlushTime = true)
+                    trackedLastElapsedMs = 0L
                     stopTicker()
                     stopPersistenceTicker()
                     schedulePersistSession(positionOverrideMs = pos)
@@ -291,12 +316,16 @@ class PlaybackController(
                     onSleepTimerExpired()
                     return
                 }
+                flushTrackedListening(controller, forceFlushTime = true)
                 syncStateFromPlayer(controller)
                 val current = _state.value.currentItem
+                resetTrackedSpin(current, isPlaying = controller.isPlaying)
                 if (current != null) {
                     loadAndAttachArtworkAsync(current)
-                    ioScope.launch {
-                        mediaRepository.savePlaybackProgress(current, 0L)
+                    if (listeningHistoryEnabled) {
+                        ioScope.launch {
+                            mediaRepository.savePlaybackProgress(current, 0L)
+                        }
                     }
                     schedulePersistSession(positionOverrideMs = controller.currentPosition.coerceAtLeast(0L))
                 }
@@ -368,10 +397,14 @@ class PlaybackController(
             val mediaItems = items.map { it.toPlayableMedia3AudioItem() }
 
             ioScope.launch {
-                mediaRepository.savePlaybackProgress(target, 0L)
+                if (listeningHistoryEnabled) {
+                    mediaRepository.savePlaybackProgress(target, 0L)
+                }
             }
 
             val execute: (MediaController) -> Unit = { controller ->
+                flushTrackedListening(controller, forceFlushTime = true)
+                resetTrackedSpin(target, isPlaying = true)
                 notifyPlaybackStarting("playAudioQueue:${target.title}")
                 controller.setMediaItems(mediaItems, safeIndex, 0L)
                 controller.prepare()
@@ -402,6 +435,15 @@ class PlaybackController(
         }
     }
 
+    fun playAudioQueueShuffled(
+        items: List<MediaItemModel>,
+        sourceLabel: String = "Songs"
+    ) {
+        if (items.isEmpty()) return
+        val shuffled = items.shuffled()
+        playAudioQueue(shuffled, 0, sourceLabel)
+    }
+
     fun playNext(item: MediaItemModel) {
         val controller = mediaController
         if (controller == null || queueItems.isEmpty() || controller.mediaItemCount == 0) {
@@ -425,18 +467,24 @@ class PlaybackController(
     }
 
     fun addToQueue(item: MediaItemModel) {
+        addAllToQueue(listOf(item))
+    }
+
+    fun addAllToQueue(items: List<MediaItemModel>, sourceLabel: String = "Songs") {
+        if (items.isEmpty()) return
         val controller = mediaController
         if (controller == null || queueItems.isEmpty() || controller.mediaItemCount == 0) {
-            playAudioQueue(listOf(item), 0)
+            playAudioQueue(items, 0, sourceLabel)
             return
         }
         scope.launch {
-            if (!mediaRepository.isMediaReadable(item.uri)) {
-                _state.update { it.copy(errorMessage = "This audio file is no longer available on your device.") }
+            val readableItems = items.filter { mediaRepository.isMediaReadable(it.uri) }
+            if (readableItems.isEmpty()) {
+                _state.update { it.copy(errorMessage = "Selected audio files are no longer available on your device.") }
                 return@launch
             }
-            controller.addMediaItem(item.toPlayableMedia3AudioItem())
-            val updatedQueue = queueItems + item
+            controller.addMediaItems(readableItems.map { it.toPlayableMedia3AudioItem() })
+            val updatedQueue = queueItems + readableItems
             queueItems = updatedQueue
             _state.update { it.copy(queue = updatedQueue) }
             schedulePersistSession()
@@ -670,6 +718,8 @@ class PlaybackController(
     }
 
     private fun onSleepTimerExpired() {
+        flushTrackedListening(mediaController, forceFlushTime = true)
+        trackedLastElapsedMs = 0L
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         stopTicker()
@@ -907,11 +957,16 @@ class PlaybackController(
     private fun startPersistenceTicker() {
         if (persistenceTickerJob?.isActive == true) return
         persistenceTickerJob = scope.launch {
+            var tickCount = 0
             while (isActive) {
-                delay(SESSION_SAVE_INTERVAL_MS)
+                delay(LISTENING_TRACKER_INTERVAL_MS)
+                tickCount++
                 val controller = mediaController
                 if (controller != null && controller.isPlaying) {
-                    schedulePersistSession(positionOverrideMs = controller.currentPosition.coerceAtLeast(0L))
+                    flushTrackedListening(controller, forceFlushTime = false)
+                    if (tickCount % 3 == 0) {
+                        schedulePersistSession(positionOverrideMs = controller.currentPosition.coerceAtLeast(0L))
+                    }
                 } else {
                     break
                 }
@@ -923,6 +978,66 @@ class PlaybackController(
     private fun stopPersistenceTicker() {
         persistenceTickerJob?.cancel()
         persistenceTickerJob = null
+    }
+
+    private fun ensureTrackedSpinStarted(item: MediaItemModel?, isPlaying: Boolean) {
+        if (item == null || item.isVideo) return
+        if (trackedItem?.uri != item.uri) {
+            resetTrackedSpin(item, isPlaying)
+        } else if (isPlaying && trackedLastElapsedMs <= 0L) {
+            trackedLastElapsedMs = SystemClock.elapsedRealtime()
+        }
+    }
+
+    private fun resetTrackedSpin(item: MediaItemModel?, isPlaying: Boolean) {
+        trackedItem = item?.takeIf { !it.isVideo }
+        trackedAccumulatedMs = 0L
+        trackedUnflushedMs = 0L
+        trackedPlayCounted = false
+        trackedLastElapsedMs = if (isPlaying && trackedItem != null) SystemClock.elapsedRealtime() else 0L
+    }
+
+    private fun flushTrackedListening(controller: MediaController?, forceFlushTime: Boolean) {
+        val item = trackedItem ?: return
+        if (item.isVideo) return
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (trackedLastElapsedMs > 0L) {
+            val delta = (nowElapsed - trackedLastElapsedMs).coerceIn(0L, 15_000L)
+            trackedAccumulatedMs += delta
+            if (listeningHistoryEnabled) {
+                trackedUnflushedMs += delta
+            } else {
+                trackedUnflushedMs = 0L
+            }
+            trackedLastElapsedMs = if (controller?.isPlaying == true) nowElapsed else 0L
+        } else if (controller?.isPlaying == true) {
+            trackedLastElapsedMs = nowElapsed
+        }
+
+        if (!listeningHistoryEnabled) {
+            trackedUnflushedMs = 0L
+            return
+        }
+
+        val resolvedDuration = maxOf(
+            item.durationMs,
+            controller?.duration?.takeIf { it > 0L } ?: 0L
+        )
+        val nowWallMs = System.currentTimeMillis()
+        if (!trackedPlayCounted && shouldCountSongPlay(trackedAccumulatedMs, resolvedDuration)) {
+            trackedPlayCounted = true
+            val listened = trackedUnflushedMs.coerceAtLeast(0L)
+            trackedUnflushedMs = 0L
+            ioScope.launch {
+                mediaRepository.recordSongPlay(item, nowWallMs, listened)
+            }
+        } else if ((forceFlushTime && trackedUnflushedMs >= 1_000L) || trackedUnflushedMs >= 10_000L) {
+            val deltaToFlush = trackedUnflushedMs
+            trackedUnflushedMs = 0L
+            ioScope.launch {
+                mediaRepository.addSongListeningTime(item, nowWallMs, deltaToFlush)
+            }
+        }
     }
 
     private fun loadAndAttachArtworkAsync(item: MediaItemModel) {
@@ -1016,6 +1131,7 @@ class PlaybackController(
 
     companion object {
         private const val SESSION_SAVE_INTERVAL_MS = 5000L
+        private const val LISTENING_TRACKER_INTERVAL_MS = 2000L
     }
 }
 

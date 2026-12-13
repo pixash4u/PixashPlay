@@ -32,11 +32,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
@@ -49,6 +52,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayCircleOutline
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Swipe
@@ -86,10 +90,12 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.FolderPreferencesEntity
 import com.example.data.model.DamagedVideoAction
+import com.example.data.model.SongsHomeRowType
 import com.example.data.model.SubtitleSizeOption
 import com.example.data.model.ThemeMode
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VolumeBoostOption
+import com.example.data.model.normalizeSongsHomeRowOrder
 import com.example.ui.components.LiquidGlassDialog
 import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.LiquidGlassPill
@@ -148,6 +154,12 @@ fun SettingsScreen(
     onSetRestoreLastSession: (Boolean) -> Unit = {},
     onUnhideFolder: (String) -> Unit = {},
     onDismissBatteryHint: () -> Unit = {},
+    onSetListeningHistoryEnabled: (Boolean) -> Unit = {},
+    onClearListeningHistory: () -> Unit = {},
+    onSelectTopTracksMinPlays: (Int) -> Unit = {},
+    onToggleSongsHomeRowVisibility: (SongsHomeRowType) -> Unit = {},
+    onMoveSongsHomeRow: (SongsHomeRowType, Int) -> Unit = { _, _ -> },
+    onRebuildCollections: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -222,6 +234,12 @@ fun SettingsScreen(
             onSetRestoreLastSession = onSetRestoreLastSession,
             onUnhideFolder = onUnhideFolder,
             onDismissBatteryHint = onDismissBatteryHint,
+            onSetListeningHistoryEnabled = onSetListeningHistoryEnabled,
+            onClearListeningHistory = onClearListeningHistory,
+            onSelectTopTracksMinPlays = onSelectTopTracksMinPlays,
+            onToggleSongsHomeRowVisibility = onToggleSongsHomeRowVisibility,
+            onMoveSongsHomeRow = onMoveSongsHomeRow,
+            onRebuildCollections = onRebuildCollections,
             bottomPadding = 24.dp,
             modifier = Modifier
                 .weight(1f)
@@ -257,6 +275,12 @@ fun SettingsContent(
     onSetRestoreLastSession: (Boolean) -> Unit = {},
     onUnhideFolder: (String) -> Unit = {},
     onDismissBatteryHint: () -> Unit = {},
+    onSetListeningHistoryEnabled: (Boolean) -> Unit = {},
+    onClearListeningHistory: () -> Unit = {},
+    onSelectTopTracksMinPlays: (Int) -> Unit = {},
+    onToggleSongsHomeRowVisibility: (SongsHomeRowType) -> Unit = {},
+    onMoveSongsHomeRow: (SongsHomeRowType, Int) -> Unit = { _, _ -> },
+    onRebuildCollections: () -> Unit = {},
     bottomPadding: Dp = 24.dp,
     headerContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -265,6 +289,7 @@ fun SettingsContent(
     val context = LocalContext.current
     val lastCrashReport = remember(context) { CrashLogManager.getLastCrashReport(context) }
     var showLastCrashDialog by remember { mutableStateOf(false) }
+    var showClearHistoryDialog by remember { mutableStateOf(false) }
     val isIgnoringBatteryOptimizations = remember(context) {
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         pm?.isIgnoringBatteryOptimizations(context.packageName) ?: false
@@ -472,6 +497,205 @@ fun SettingsContent(
                                     style = MaterialTheme.typography.labelLarge,
                                     color = if (selected) glass.onSelectedContainer else glass.textPrimary
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Songs: Home Rows, Order, Min Plays, Listening History, Rebuild
+        item(key = "songs_settings_section", contentType = "settings_card") {
+            val orderedRows = remember(uiState.songsHomeRowOrder) {
+                normalizeSongsHomeRowOrder(uiState.songsHomeRowOrder)
+            }
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.testTag("settings_songs_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SettingsSectionTitle(
+                        icon = Icons.Rounded.MusicNote,
+                        title = "Songs & Home Feed",
+                        tint = glass.folderTintIcon
+                    )
+
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.History,
+                        title = "Listening history",
+                        subtitle = "Track play counts (30s or 50% played) and listening stats",
+                        checked = uiState.listeningHistoryEnabled,
+                        onCheckedChange = onSetListeningHistoryEnabled,
+                        testTag = "settings_listening_history_switch"
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        LiquidGlassPill(
+                            selected = false,
+                            onClick = { showClearHistoryDialog = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .testTag("settings_clear_listening_history")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteSweep,
+                                    contentDescription = "Clear listening history",
+                                    tint = glass.textPrimary,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Clear history",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = glass.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        LiquidGlassPill(
+                            selected = true,
+                            onClick = onRebuildCollections,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .testTag("settings_rebuild_collections")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Rebuild collections",
+                                    tint = glass.onSelectedContainer,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Rebuild collections",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = glass.onSelectedContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = glass.dividerColor)
+
+                    Text(
+                        text = "Minimum play count for \"Your top tracks\"",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = glass.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(1, 2, 3, 5, 10).forEach { count ->
+                            val selected = uiState.topTracksMinPlays == count
+                            LiquidGlassPill(
+                                selected = selected,
+                                onClick = { onSelectTopTracksMinPlays(count) },
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .testTag("settings_min_plays_$count")
+                            ) {
+                                Text(
+                                    text = "${count}+",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) glass.onSelectedContainer else glass.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = glass.dividerColor)
+
+                    Text(
+                        text = "Home sections & order",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = glass.textSecondary
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        orderedRows.forEachIndexed { idx, rowType ->
+                            val isVisible = rowType !in uiState.hiddenSongsHomeRows
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(glass.cardElevated)
+                                    .border(0.75.dp, glass.dividerColor, RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Switch(
+                                    checked = isVisible,
+                                    onCheckedChange = { onToggleSongsHomeRowVisibility(rowType) },
+                                    colors = SwitchDefaults.colors(
+                                        checkedTrackColor = glass.selectedContainer,
+                                        checkedThumbColor = glass.onSelectedContainer
+                                    ),
+                                    modifier = Modifier.testTag("settings_home_row_toggle_${rowType.name.lowercase()}")
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = rowType.title,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = if (isVisible) glass.textPrimary else glass.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { onMoveSongsHomeRow(rowType, -1) },
+                                    enabled = idx > 0,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .testTag("settings_home_row_up_${rowType.name.lowercase()}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ArrowUpward,
+                                        contentDescription = "Move ${rowType.title} up",
+                                        tint = if (idx > 0) glass.textPrimary else glass.textSecondary.copy(alpha = 0.35f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onMoveSongsHomeRow(rowType, 1) },
+                                    enabled = idx < orderedRows.lastIndex,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .testTag("settings_home_row_down_${rowType.name.lowercase()}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ArrowDownward,
+                                        contentDescription = "Move ${rowType.title} down",
+                                        tint = if (idx < orderedRows.lastIndex) glass.textPrimary else glass.textSecondary.copy(alpha = 0.35f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1148,6 +1372,57 @@ fun SettingsContent(
             onDismiss = { showLastCrashDialog = false },
             dismissLabel = "Close"
         )
+    }
+
+    if (showClearHistoryDialog) {
+        LiquidGlassDialog(onDismissRequest = { showClearHistoryDialog = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Clear listening history?",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = glass.textPrimary
+                )
+                Text(
+                    text = "This resets play counts, listening time, and song play history used for Top Tracks and Heavy Rotation. Your audio files and playlists stay untouched.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = glass.textSecondary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(
+                        onClick = { showClearHistoryDialog = false },
+                        modifier = Modifier.testTag("clear_history_cancel")
+                    ) {
+                        Text(stringResource(R.string.cancel), color = glass.textSecondary)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    LiquidGlassPill(
+                        selected = true,
+                        onClick = {
+                            showClearHistoryDialog = false
+                            onClearListeningHistory()
+                        },
+                        modifier = Modifier
+                            .height(40.dp)
+                            .testTag("clear_history_confirm")
+                    ) {
+                        Text(
+                            text = "Clear",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = glass.onSelectedContainer,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

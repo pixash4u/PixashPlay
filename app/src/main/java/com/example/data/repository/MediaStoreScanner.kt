@@ -91,7 +91,8 @@ class MediaStoreScanner(private val context: Context) {
             MediaStore.Audio.Media.DATE_ADDED,
             MediaStore.Audio.Media.MIME_TYPE,
             MediaStore.Audio.Media.DATA,
-            MediaStore.Audio.Media.YEAR
+            MediaStore.Audio.Media.YEAR,
+            MediaStore.Audio.Media.TRACK
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             baseProjection.add(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME)
@@ -99,6 +100,7 @@ class MediaStoreScanner(private val context: Context) {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             baseProjection.add(MediaStore.MediaColumns.IS_TRASHED)
+            baseProjection.add(MediaStore.MediaColumns.GENRE)
         }
 
         val sortOrder = "${MediaStore.Audio.Media.DATE_ADDED} DESC, ${MediaStore.Audio.Media._ID} DESC"
@@ -135,6 +137,7 @@ class MediaStoreScanner(private val context: Context) {
             val mimeCol = c.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
             val dataCol = c.getColumnIndex(MediaStore.Audio.Media.DATA)
             val yearCol = c.getColumnIndex(MediaStore.Audio.Media.YEAR)
+            val trackCol = c.getColumnIndex(MediaStore.Audio.Media.TRACK)
             val bucketCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 c.getColumnIndex(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME)
             } else -1
@@ -143,6 +146,9 @@ class MediaStoreScanner(private val context: Context) {
             } else -1
             val trashedCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 c.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED)
+            } else -1
+            val genreCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                c.getColumnIndex(MediaStore.MediaColumns.GENRE)
             } else -1
 
             while (c.moveToNext()) {
@@ -193,6 +199,9 @@ class MediaStoreScanner(private val context: Context) {
                     mime.substringAfterLast('/').uppercase().take(5).ifBlank { "AUDIO" }
                 }
 
+                val rawGenre = c.safeString(genreCol).let { g ->
+                    if (g.equals("<unknown>", ignoreCase = true)) "" else g.trim()
+                }
                 results.add(
                     MediaItemModel(
                         id = id,
@@ -211,7 +220,9 @@ class MediaStoreScanner(private val context: Context) {
                         formatLabel = formatLabel,
                         filePath = path.ifBlank { relPath + displayName },
                         displayName = displayName,
-                        year = c.safeInt(yearCol)
+                        genre = rawGenre,
+                        year = c.safeInt(yearCol),
+                        trackNumber = c.safeInt(trackCol)
                     )
                 )
             }
@@ -385,6 +396,9 @@ class MediaStoreScanner(private val context: Context) {
             var durationMs = 0L
             var width = 0
             var height = 0
+            var genre = ""
+            var year = 0
+            var trackNumber = 0
 
             runCatching {
                 retriever.setDataSource(context, uri)
@@ -400,6 +414,10 @@ class MediaStoreScanner(private val context: Context) {
                     ?.toIntOrNull() ?: 0
                 height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
                     ?.toIntOrNull() ?: 0
+                genre = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)?.trim().orEmpty()
+                year = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)?.trim()?.take(4)?.toIntOrNull() ?: 0
+                trackNumber = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
+                    ?.substringBefore('/')?.trim()?.toIntOrNull() ?: 0
             }
             runCatching { retriever.release() }
 
@@ -425,7 +443,10 @@ class MediaStoreScanner(private val context: Context) {
                     ext.uppercase().ifBlank { "AUDIO" }
                 },
                 filePath = uri.path ?: displayName,
-                displayName = displayName
+                displayName = displayName,
+                genre = genre,
+                year = year,
+                trackNumber = trackNumber
             )
         }.getOrNull()
     }

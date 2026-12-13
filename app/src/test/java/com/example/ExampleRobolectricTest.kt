@@ -109,7 +109,8 @@ class ExampleRobolectricTest {
         PixashDatabase.MIGRATION_10_11,
         PixashDatabase.MIGRATION_11_12,
         PixashDatabase.MIGRATION_12_13,
-        PixashDatabase.MIGRATION_13_14
+        PixashDatabase.MIGRATION_13_14,
+        PixashDatabase.MIGRATION_14_15
       )
       .allowMainThreadQueries()
       .build()
@@ -623,5 +624,92 @@ class ExampleRobolectricTest {
       )
     )
     return ftyp + moov + mdat
+  }
+
+  @Test
+  fun `room migration v14 to v15 preserves existing data and tracks play counts and listening history`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val dbName = "test_pixash_v14_to_v15.db"
+    val dbFile = context.getDatabasePath(dbName)
+    dbFile.parentFile?.mkdirs()
+    if (dbFile.exists()) dbFile.delete()
+
+    val legacyDb = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+    try {
+      legacyDb.execSQL("CREATE TABLE `playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL)")
+      legacyDb.execSQL("CREATE TABLE `playlist_items` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `playlistId` INTEGER NOT NULL, `mediaId` INTEGER NOT NULL, `mediaUri` TEXT NOT NULL, `isVideo` INTEGER NOT NULL, `title` TEXT NOT NULL, `subtitle` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `albumArtUri` TEXT, `addedAt` INTEGER NOT NULL, FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+      legacyDb.execSQL("CREATE INDEX `index_playlist_items_playlistId` ON `playlist_items` (`playlistId`)")
+      legacyDb.execSQL("CREATE UNIQUE INDEX `index_playlist_items_playlistId_mediaUri` ON `playlist_items` (`playlistId`, `mediaUri`)")
+      legacyDb.execSQL("CREATE TABLE `favorites` (`mediaUri` TEXT NOT NULL, `mediaId` INTEGER NOT NULL, `isVideo` INTEGER NOT NULL, `title` TEXT NOT NULL, `subtitle` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `albumArtUri` TEXT, `addedAt` INTEGER NOT NULL, PRIMARY KEY(`mediaUri`))")
+      legacyDb.execSQL("CREATE UNIQUE INDEX `index_favorites_mediaUri` ON `favorites` (`mediaUri`)")
+      legacyDb.execSQL("CREATE TABLE `playback_history` (`mediaUri` TEXT NOT NULL, `mediaId` INTEGER NOT NULL, `isVideo` INTEGER NOT NULL, `title` TEXT NOT NULL, `subtitle` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `albumArtUri` TEXT, `lastPositionMs` INTEGER NOT NULL, `lastPlayedAt` INTEGER NOT NULL, PRIMARY KEY(`mediaUri`))")
+      legacyDb.execSQL("CREATE TABLE `picked_media` (`mediaUri` TEXT NOT NULL, `mediaId` INTEGER NOT NULL, `isVideo` INTEGER NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `albumArtUri` TEXT, `durationMs` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, `dateAddedSec` INTEGER NOT NULL, `folderName` TEXT NOT NULL, `folderPath` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `width` INTEGER NOT NULL, `height` INTEGER NOT NULL, `formatLabel` TEXT NOT NULL, `addedAt` INTEGER NOT NULL, PRIMARY KEY(`mediaUri`))")
+      legacyDb.execSQL("CREATE TABLE `track_metadata` (`mediaUri` TEXT NOT NULL, `title` TEXT, `artist` TEXT, `album` TEXT, `genre` TEXT, `year` INTEGER, `customArtUri` TEXT, `customDisplayName` TEXT, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`mediaUri`))")
+      legacyDb.execSQL("CREATE TABLE `video_preferences` (`mediaUri` TEXT NOT NULL, `playbackSpeed` REAL NOT NULL, `aspectRatioMode` TEXT NOT NULL, `preferredAudioLanguage` TEXT, `preferredAudioLabel` TEXT, `preferredAudioGroupIndex` INTEGER NOT NULL, `preferredAudioTrackIndex` INTEGER NOT NULL, `preferredSubtitleLanguage` TEXT, `preferredSubtitleLabel` TEXT, `preferredSubtitleGroupIndex` INTEGER NOT NULL, `preferredSubtitleTrackIndex` INTEGER NOT NULL, `subtitlesDisabled` INTEGER NOT NULL, `useCompatibilityEngine` INTEGER NOT NULL DEFAULT 0, `useTolerantExtractor` INTEGER NOT NULL DEFAULT 0, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`mediaUri`))")
+      legacyDb.execSQL("CREATE TABLE `video_bookmarks` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `mediaUri` TEXT NOT NULL, `label` TEXT NOT NULL, `positionMs` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)")
+      legacyDb.execSQL("CREATE INDEX `index_video_bookmarks_mediaUri` ON `video_bookmarks` (`mediaUri`)")
+      legacyDb.execSQL("CREATE TABLE `network_sources` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `protocol` TEXT NOT NULL, `host` TEXT NOT NULL, `port` INTEGER NOT NULL, `basePath` TEXT NOT NULL, `username` TEXT NOT NULL, `password` TEXT NOT NULL, `useTls` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)")
+      legacyDb.execSQL("CREATE TABLE `saved_audio_session` (`id` INTEGER NOT NULL, `currentMediaUri` TEXT NOT NULL, `currentIndex` INTEGER NOT NULL, `positionMs` INTEGER NOT NULL, `shuffleEnabled` INTEGER NOT NULL, `repeatMode` INTEGER NOT NULL, `playbackSpeed` REAL NOT NULL, `sourceLabel` TEXT NOT NULL, `queueJson` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+      legacyDb.execSQL("CREATE TABLE `folder_preferences` (`folderPath` TEXT NOT NULL, `customDisplayName` TEXT, `isHidden` INTEGER NOT NULL DEFAULT 0, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`folderPath`))")
+      legacyDb.execSQL("CREATE TABLE `video_damaged_ranges` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `mediaUri` TEXT NOT NULL, `startMs` INTEGER NOT NULL, `endMs` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)")
+      legacyDb.execSQL("CREATE INDEX `index_video_damaged_ranges_mediaUri` ON `video_damaged_ranges` (`mediaUri`)")
+      legacyDb.execSQL("CREATE TABLE `cached_media` (`uri` TEXT NOT NULL, `id` INTEGER NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `albumArtUri` TEXT, `durationMs` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, `dateAddedSec` INTEGER NOT NULL, `folderName` TEXT NOT NULL, `folderPath` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `width` INTEGER NOT NULL, `height` INTEGER NOT NULL, `isVideo` INTEGER NOT NULL, `formatLabel` TEXT NOT NULL, `filePath` TEXT NOT NULL, `displayName` TEXT NOT NULL, `genre` TEXT NOT NULL, `year` INTEGER NOT NULL, `bitrateKbps` INTEGER NOT NULL, PRIMARY KEY(`uri`))")
+      legacyDb.execSQL("CREATE INDEX `index_cached_media_isVideo` ON `cached_media` (`isVideo`)")
+
+      legacyDb.execSQL("INSERT INTO favorites (mediaUri, mediaId, isVideo, title, subtitle, durationMs, albumArtUri, addedAt) VALUES ('content://media/external/audio/media/55', 55, 0, 'Existing Song', 'Artist A', 210000, NULL, 1000)")
+      legacyDb.execSQL("INSERT INTO cached_media (uri, id, title, artist, album, albumArtUri, durationMs, sizeBytes, dateAddedSec, folderName, folderPath, mimeType, width, height, isVideo, formatLabel, filePath, displayName, genre, year, bitrateKbps) VALUES ('content://media/external/audio/media/55', 55, 'Existing Song', 'Artist A', 'Album A', NULL, 210000, 4096000, 1700000000, 'Music', '/Music', 'audio/mpeg', 0, 0, 0, 'MP3', '/Music/Existing.mp3', 'Existing.mp3', 'Indie', 2022, 320)")
+      legacyDb.version = 14
+    } finally {
+      legacyDb.close()
+    }
+
+    val migratedDb = Room.databaseBuilder(context, PixashDatabase::class.java, dbName)
+      .addMigrations(PixashDatabase.MIGRATION_14_15)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      runBlocking {
+        val dao = migratedDb.pixashDao()
+        assertEquals(listOf("content://media/external/audio/media/55"), dao.observeFavoriteUris().first())
+        val cachedAudio = dao.getCachedSongsSnapshot()
+        assertEquals(1, cachedAudio.size)
+        assertEquals("Existing Song", cachedAudio[0].title)
+        assertEquals(0, cachedAudio[0].trackNumber)
+
+        val now = 1_750_000_000_000L
+        dao.recordSongPlay(
+          mediaUri = "content://media/external/audio/media/55",
+          playedAt = now,
+          firstAddedCandidateMs = 1_700_000_000_000L,
+          durationListenedMs = 35_000L
+        )
+        dao.addSongListeningTime(
+          mediaUri = "content://media/external/audio/media/55",
+          nowMs = now + 15_000L,
+          firstAddedCandidateMs = 1_700_000_000_000L,
+          deltaMs = 15_000L
+        )
+
+        val stats = dao.observeSongPlayStats().first()
+        assertEquals(1, stats.size)
+        assertEquals(1, stats[0].playCount)
+        assertEquals(now + 15_000L, stats[0].lastPlayedAt)
+        assertEquals(50_000L, stats[0].totalListeningTimeMs)
+
+        val events = dao.observeAllSongPlayEvents().first()
+        assertEquals(1, events.size)
+        assertEquals("content://media/external/audio/media/55", events[0].mediaUri)
+        assertEquals(now, events[0].playedAt)
+
+        dao.clearSongListeningHistory()
+        assertTrue(dao.observeSongPlayStats().first().isEmpty())
+        assertTrue(dao.observeAllSongPlayEvents().first().isEmpty())
+        // Favorites and cached media stay intact after clearing listening history
+        assertEquals(listOf("content://media/external/audio/media/55"), dao.observeFavoriteUris().first())
+      }
+    } finally {
+      migratedDb.close()
+      dbFile.delete()
+    }
   }
 }

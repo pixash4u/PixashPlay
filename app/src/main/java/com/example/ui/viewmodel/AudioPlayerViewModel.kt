@@ -117,12 +117,20 @@ class AudioPlayerViewModel(
         playbackController.playAudioQueue(items, index, sourceLabel)
     }
 
+    fun playAudioShuffled(items: List<MediaItemModel>, sourceLabel: String = "Songs") {
+        playbackController.playAudioQueueShuffled(items, sourceLabel)
+    }
+
     fun playNext(item: MediaItemModel) {
         playbackController.playNext(item)
     }
 
     fun addToQueue(item: MediaItemModel) {
         playbackController.addToQueue(item)
+    }
+
+    fun addAllToQueue(items: List<MediaItemModel>, sourceLabel: String = "Songs") {
+        playbackController.addAllToQueue(items, sourceLabel)
     }
 
     fun updateTrackInQueue(updated: MediaItemModel) {

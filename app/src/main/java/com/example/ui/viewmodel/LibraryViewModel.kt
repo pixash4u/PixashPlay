@@ -23,6 +23,9 @@ import com.example.data.model.MediaTab
 import com.example.data.model.NetworkEntry
 import com.example.data.model.NetworkProtocol
 import com.example.data.model.PlayerCustomizeConfig
+import com.example.data.model.SongsChip
+import com.example.data.model.SongsCollectionsData
+import com.example.data.model.SongsHomeRowType
 import com.example.data.model.SortOption
 import com.example.data.model.SortOrder
 import com.example.data.model.SubtitleSizeOption
@@ -31,6 +34,7 @@ import com.example.data.model.ThemeMode
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoFilterOption
 import com.example.data.model.VolumeBoostOption
+import com.example.data.model.normalizeSongsHomeRowOrder
 import com.example.data.network.DiscoveredLanHost
 import com.example.data.network.LanDiscoveryHelper
 import com.example.data.network.LocalStreamProxyServer
@@ -42,6 +46,7 @@ import com.example.data.repository.MediaDetailsInfo
 import com.example.data.repository.MediaRepository
 import com.example.data.repository.PreferencesRepository
 import com.example.data.repository.UserPreferences
+import com.example.data.repository.decodeAudioQueueJson
 import com.example.playback.CastHelper
 import com.example.playback.PlaybackContentionGuard
 import com.example.playback.VideoQueueManager
@@ -60,6 +65,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -197,7 +203,13 @@ data class LibraryUiState(
     val libraryRefreshCount: Int = 0,
     val hasLoadedCache: Boolean = false,
     val hasCompletedInitialScan: Boolean = false,
-    val scrollPositions: Map<String, TabScrollPosition> = emptyMap()
+    val scrollPositions: Map<String, TabScrollPosition> = emptyMap(),
+    val listeningHistoryEnabled: Boolean = true,
+    val songsChip: SongsChip = SongsChip.HOME,
+    val songsHomeRowOrder: List<SongsHomeRowType> = SongsHomeRowType.entries,
+    val hiddenSongsHomeRows: Set<SongsHomeRowType> = emptySet(),
+    val topTracksMinPlays: Int = 2,
+    val songsCollections: SongsCollectionsData = SongsCollectionsData()
 )
 
 @OptIn(FlowPreview::class)
@@ -243,6 +255,7 @@ class LibraryViewModel(
     private val libraryRefreshCount = MutableStateFlow(0)
     private val hasLoadedCache = MutableStateFlow(false)
     private val hasCompletedInitialScanState = MutableStateFlow(false)
+    private val rebuildCollectionsTrigger = MutableStateFlow(0)
     private val scanMutex = Mutex()
 
     @Volatile
@@ -549,12 +562,71 @@ class LibraryViewModel(
         )
     }.distinctUntilChanged()
 
+    private val savedContinueQueueFlow = mediaRepository.observeSavedAudioSession()
+        .map { session ->
+            if (session == null || session.queueJson.isBlank()) {
+                emptyList()
+            } else {
+                val queue = decodeAudioQueueJson(session.queueJson)
+                if (queue.isEmpty()) {
+                    emptyList()
+                } else {
+                    val idx = session.currentIndex.coerceIn(0, queue.lastIndex)
+                    queue.subList(idx, queue.size) + queue.subList(0, idx)
+                }
+            }
+        }
+        .flowOn(defaultDispatcher)
+        .distinctUntilChanged()
+
+    private val songsCollectionPrefsFlow = preferencesRepository.preferencesFlow
+        .map { Triple(it.songsHomeRowOrder, it.hiddenSongsHomeRows, it.topTracksMinPlays) }
+        .distinctUntilChanged()
+
+    private val songsCollectionsFlow = combine(
+        staticLibraryFlow,
+        mediaRepository.observeSongPlayStats(),
+        mediaRepository.observeAllSongPlayEvents(),
+        mediaRepository.observeAllHistory(),
+        savedContinueQueueFlow,
+        songsCollectionPrefsFlow,
+        rebuildCollectionsTrigger
+    ) { vals ->
+        val data = vals[0] as StaticLibraryData
+        @Suppress("UNCHECKED_CAST")
+        val stats = vals[1] as List<com.example.data.local.SongPlayStatsEntity>
+        @Suppress("UNCHECKED_CAST")
+        val events = vals[2] as List<com.example.data.local.SongPlayEventEntity>
+        @Suppress("UNCHECKED_CAST")
+        val allHistory = vals[3] as List<PlaybackHistoryEntity>
+        @Suppress("UNCHECKED_CAST")
+        val continueQueue = vals[4] as List<MediaItemModel>
+        @Suppress("UNCHECKED_CAST")
+        val colPrefs = vals[5] as Triple<List<SongsHomeRowType>, Set<SongsHomeRowType>, Int>
+
+        SongCollectionsBuilder.build(
+            songs = data.songs,
+            stats = stats,
+            events = events,
+            audioPlaybackHistory = allHistory.filter { !it.isVideo },
+            favoriteUris = data.favoriteUris,
+            continueListeningQueue = continueQueue,
+            folderPrefs = data.folderPrefs,
+            homeRowOrder = colPrefs.first,
+            hiddenHomeRows = colPrefs.second,
+            topTracksMinPlays = colPrefs.third
+        )
+    }
+        .flowOn(defaultDispatcher)
+        .distinctUntilChanged()
+
     val uiState: StateFlow<LibraryUiState> = combine(
         filterAndSortFlow,
         staticLibraryFlow,
         overlayFlow,
-        combinedExtrasFlow
-    ) { params, data, overlay, extras ->
+        combinedExtrasFlow,
+        songsCollectionsFlow
+    ) { params, data, overlay, extras, songsCollections ->
         val queueState = extras.queueState
         val netSlice = extras.netSlice
         val castSlice = extras.castSlice
@@ -673,7 +745,13 @@ class LibraryViewModel(
             libraryRefreshCount = overlay.refreshCount,
             hasLoadedCache = overlay.cacheLoaded,
             hasCompletedInitialScan = overlay.initialScanDone,
-            scrollPositions = prefs.scrollPositions
+            scrollPositions = prefs.scrollPositions,
+            listeningHistoryEnabled = prefs.listeningHistoryEnabled,
+            songsChip = prefs.lastSongsChip,
+            songsHomeRowOrder = prefs.songsHomeRowOrder,
+            hiddenSongsHomeRows = prefs.hiddenSongsHomeRows,
+            topTracksMinPlays = prefs.topTracksMinPlays,
+            songsCollections = songsCollections
         )
     }
         .flowOn(defaultDispatcher)
@@ -812,14 +890,24 @@ class LibraryViewModel(
         searchQuery.value = query
     }
 
+    fun selectSongsChip(chip: SongsChip) {
+        selectedFolderPath.value = null
+        viewModelScope.launch {
+            preferencesRepository.setLastSongsChip(chip)
+            preferencesRepository.setFolderViewSongs(chip == SongsChip.FOLDERS)
+        }
+    }
+
     fun toggleFolderView() {
         val tab = currentTab.value
         viewModelScope.launch {
             when (tab) {
                 MediaTab.SONGS -> {
-                    val next = !uiState.value.folderViewSongs
-                    preferencesRepository.setFolderViewSongs(next)
-                    if (!next) selectedFolderPath.value = null
+                    val currentIsFolders = uiState.value.songsChip == SongsChip.FOLDERS || uiState.value.folderViewSongs
+                    val nextChip = if (currentIsFolders) SongsChip.SONGS else SongsChip.FOLDERS
+                    preferencesRepository.setLastSongsChip(nextChip)
+                    preferencesRepository.setFolderViewSongs(nextChip == SongsChip.FOLDERS)
+                    if (nextChip != SongsChip.FOLDERS) selectedFolderPath.value = null
                 }
                 MediaTab.VIDEOS -> {
                     val next = !uiState.value.folderViewVideos
@@ -834,10 +922,57 @@ class LibraryViewModel(
     fun setFolderViewSongs(enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setFolderViewSongs(enabled)
+            preferencesRepository.setLastSongsChip(if (enabled) SongsChip.FOLDERS else SongsChip.SONGS)
             if (!enabled && currentTab.value == MediaTab.SONGS) {
                 selectedFolderPath.value = null
             }
         }
+    }
+
+    fun setListeningHistoryEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setListeningHistoryEnabled(enabled)
+        }
+    }
+
+    fun clearListeningHistory() {
+        viewModelScope.launch {
+            mediaRepository.clearSongListeningHistory()
+            rebuildCollectionsTrigger.value += 1
+            statusMessage.value = "Listening history cleared"
+        }
+    }
+
+    fun setTopTracksMinPlays(minPlays: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setTopTracksMinPlays(minPlays)
+        }
+    }
+
+    fun toggleSongsHomeRowVisibility(rowType: SongsHomeRowType) {
+        viewModelScope.launch {
+            val current = uiState.value.hiddenSongsHomeRows
+            val updated = if (rowType in current) current - rowType else current + rowType
+            preferencesRepository.setHiddenSongsHomeRows(updated)
+        }
+    }
+
+    fun moveSongsHomeRow(rowType: SongsHomeRowType, delta: Int) {
+        viewModelScope.launch {
+            val order = normalizeSongsHomeRowOrder(uiState.value.songsHomeRowOrder).toMutableList()
+            val idx = order.indexOf(rowType)
+            if (idx < 0) return@launch
+            val targetIdx = (idx + delta).coerceIn(0, order.lastIndex)
+            if (idx == targetIdx) return@launch
+            val moved = order.removeAt(idx)
+            order.add(targetIdx, moved)
+            preferencesRepository.setSongsHomeRowOrder(order)
+        }
+    }
+
+    fun rebuildCollections() {
+        rebuildCollectionsTrigger.value += 1
+        statusMessage.value = "Collections rebuilt"
     }
 
     fun setFolderViewVideos(enabled: Boolean) {

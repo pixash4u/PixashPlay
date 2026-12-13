@@ -847,6 +847,30 @@ private fun PixashRoot(
                         onSetRestoreLastSession = libraryViewModel::setRestoreLastSessionOnLaunch,
                         onUnhideFolder = libraryViewModel::unhideFolder,
                         onDismissBatteryHint = libraryViewModel::dismissBatteryHint,
+                        onSelectSongsChip = libraryViewModel::selectSongsChip,
+                        onPlaySongCollection = { list, index, sourceLabel ->
+                            videoViewModel.stopBackgroundPlayIfActive()
+                            audioViewModel.playAudio(list, index, sourceLabel)
+                        },
+                        onShufflePlayAudio = { list, sourceLabel ->
+                            videoViewModel.stopBackgroundPlayIfActive()
+                            audioViewModel.playAudioShuffled(list, sourceLabel)
+                            libraryViewModel.showStatus("Shuffling $sourceLabel")
+                        },
+                        onAddAllToAudioQueue = { list, sourceLabel ->
+                            audioViewModel.addAllToQueue(list, sourceLabel)
+                            libraryViewModel.showStatus("Added ${list.size} songs to queue")
+                        },
+                        onPlayNextAudio = { item ->
+                            audioViewModel.playNext(item)
+                            libraryViewModel.showStatus("Playing next: ${item.title}")
+                        },
+                        onSetListeningHistoryEnabled = libraryViewModel::setListeningHistoryEnabled,
+                        onClearListeningHistory = libraryViewModel::clearListeningHistory,
+                        onSelectTopTracksMinPlays = libraryViewModel::setTopTracksMinPlays,
+                        onToggleSongsHomeRowVisibility = libraryViewModel::toggleSongsHomeRowVisibility,
+                        onMoveSongsHomeRow = libraryViewModel::moveSongsHomeRow,
+                        onRebuildCollections = libraryViewModel::rebuildCollections,
                         onSaveScrollPosition = libraryViewModel::saveScrollPosition
                     )
                 }
@@ -971,7 +995,13 @@ private fun PixashRoot(
                         onSetFolderViewVideos = libraryViewModel::setFolderViewVideos,
                         onSetRestoreLastSession = libraryViewModel::setRestoreLastSessionOnLaunch,
                         onUnhideFolder = libraryViewModel::unhideFolder,
-                        onDismissBatteryHint = libraryViewModel::dismissBatteryHint
+                        onDismissBatteryHint = libraryViewModel::dismissBatteryHint,
+                        onSetListeningHistoryEnabled = libraryViewModel::setListeningHistoryEnabled,
+                        onClearListeningHistory = libraryViewModel::clearListeningHistory,
+                        onSelectTopTracksMinPlays = libraryViewModel::setTopTracksMinPlays,
+                        onToggleSongsHomeRowVisibility = libraryViewModel::toggleSongsHomeRowVisibility,
+                        onMoveSongsHomeRow = libraryViewModel::moveSongsHomeRow,
+                        onRebuildCollections = libraryViewModel::rebuildCollections
                     )
                 }
 

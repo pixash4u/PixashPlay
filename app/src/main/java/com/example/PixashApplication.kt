@@ -59,7 +59,8 @@ class PixashApplication : Application(), ImageLoaderFactory {
             context = this,
             mediaRepository = mediaRepository,
             audioEffectsManager = audioEffectsManager,
-            localStreamProxyServerProvider = { localStreamProxyServer }
+            localStreamProxyServerProvider = { localStreamProxyServer },
+            preferencesRepository = preferencesRepository
         )
     }
 

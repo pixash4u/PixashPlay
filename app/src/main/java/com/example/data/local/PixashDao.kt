@@ -147,6 +147,9 @@ interface PixashDao {
 
     // Saved Audio Session (single-row persistent audio queue & position)
     @Query("SELECT * FROM saved_audio_session WHERE id = 0 LIMIT 1")
+    fun observeSavedAudioSession(): Flow<SavedAudioSessionEntity?>
+
+    @Query("SELECT * FROM saved_audio_session WHERE id = 0 LIMIT 1")
     suspend fun getSavedAudioSession(): SavedAudioSessionEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -251,4 +254,106 @@ interface PixashDao {
 
     @Query("DELETE FROM cached_media")
     suspend fun clearCachedMedia()
+
+    // Song Play Counts & Listening History
+    @Query("SELECT * FROM song_play_stats")
+    fun observeSongPlayStats(): Flow<List<SongPlayStatsEntity>>
+
+    @Query("SELECT * FROM song_play_stats WHERE mediaUri = :mediaUri LIMIT 1")
+    suspend fun getSongPlayStats(mediaUri: String): SongPlayStatsEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSongPlayStats(stats: SongPlayStatsEntity)
+
+    @Query("SELECT * FROM song_play_events WHERE playedAt >= :sinceMs ORDER BY playedAt DESC")
+    fun observeSongPlayEventsSince(sinceMs: Long): Flow<List<SongPlayEventEntity>>
+
+    @Query("SELECT * FROM song_play_events ORDER BY playedAt DESC")
+    fun observeAllSongPlayEvents(): Flow<List<SongPlayEventEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSongPlayEvent(event: SongPlayEventEntity): Long
+
+    @Query("DELETE FROM song_play_stats WHERE mediaUri = :mediaUri")
+    suspend fun deleteSongPlayStatsByUri(mediaUri: String)
+
+    @Query("DELETE FROM song_play_events WHERE mediaUri = :mediaUri")
+    suspend fun deleteSongPlayEventsByUri(mediaUri: String)
+
+    @Query("DELETE FROM song_play_stats")
+    suspend fun clearSongPlayStats()
+
+    @Query("DELETE FROM song_play_events")
+    suspend fun clearSongPlayEvents()
+
+    @Query("DELETE FROM playback_history WHERE isVideo = 0")
+    suspend fun clearAudioPlaybackHistory()
+
+    @Transaction
+    suspend fun recordSongPlay(
+        mediaUri: String,
+        playedAt: Long,
+        firstAddedCandidateMs: Long,
+        durationListenedMs: Long
+    ) {
+        val existing = getSongPlayStats(mediaUri)
+        val resolvedFirstAdded = when {
+            existing != null && existing.firstAddedAt > 0L && firstAddedCandidateMs > 0L ->
+                minOf(existing.firstAddedAt, firstAddedCandidateMs)
+            existing != null && existing.firstAddedAt > 0L -> existing.firstAddedAt
+            firstAddedCandidateMs > 0L -> firstAddedCandidateMs
+            else -> playedAt
+        }
+        val safeListened = durationListenedMs.coerceAtLeast(0L)
+        upsertSongPlayStats(
+            SongPlayStatsEntity(
+                mediaUri = mediaUri,
+                playCount = (existing?.playCount ?: 0) + 1,
+                lastPlayedAt = maxOf(existing?.lastPlayedAt ?: 0L, playedAt),
+                totalListeningTimeMs = (existing?.totalListeningTimeMs ?: 0L) + safeListened,
+                firstAddedAt = resolvedFirstAdded
+            )
+        )
+        insertSongPlayEvent(
+            SongPlayEventEntity(
+                mediaUri = mediaUri,
+                playedAt = playedAt,
+                durationListenedMs = safeListened
+            )
+        )
+    }
+
+    @Transaction
+    suspend fun addSongListeningTime(
+        mediaUri: String,
+        nowMs: Long,
+        firstAddedCandidateMs: Long,
+        deltaMs: Long
+    ) {
+        if (deltaMs <= 0L) return
+        val existing = getSongPlayStats(mediaUri)
+        val resolvedFirstAdded = when {
+            existing != null && existing.firstAddedAt > 0L && firstAddedCandidateMs > 0L ->
+                minOf(existing.firstAddedAt, firstAddedCandidateMs)
+            existing != null && existing.firstAddedAt > 0L -> existing.firstAddedAt
+            firstAddedCandidateMs > 0L -> firstAddedCandidateMs
+            else -> nowMs
+        }
+        upsertSongPlayStats(
+            SongPlayStatsEntity(
+                mediaUri = mediaUri,
+                playCount = existing?.playCount ?: 0,
+                lastPlayedAt = maxOf(existing?.lastPlayedAt ?: 0L, nowMs),
+                totalListeningTimeMs = (existing?.totalListeningTimeMs ?: 0L) + deltaMs,
+                firstAddedAt = resolvedFirstAdded
+            )
+        )
+    }
+
+    @Transaction
+    suspend fun clearSongListeningHistory() {
+        clearSongPlayStats()
+        clearSongPlayEvents()
+        clearAudioPlaybackHistory()
+    }
 }

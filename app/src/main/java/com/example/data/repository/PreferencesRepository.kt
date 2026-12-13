@@ -18,6 +18,8 @@ import com.example.data.model.PlayButtonStyle
 import com.example.data.model.PlayerBackgroundStyle
 import com.example.data.model.PlayerCustomizeConfig
 import com.example.data.model.PlayerLayoutStyle
+import com.example.data.model.SongsChip
+import com.example.data.model.SongsHomeRowType
 import com.example.data.model.SortOption
 import com.example.data.model.SortOrder
 import com.example.data.model.SubtitleBackgroundOption
@@ -28,6 +30,11 @@ import com.example.data.model.TabScrollPosition
 import com.example.data.model.ThemeMode
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VolumeBoostOption
+import com.example.data.model.decodeHiddenSongsHomeRows
+import com.example.data.model.decodeSongsHomeRowOrder
+import com.example.data.model.encodeHiddenSongsHomeRows
+import com.example.data.model.encodeSongsHomeRowOrder
+import com.example.data.model.normalizeSongsHomeRowOrder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -65,7 +72,12 @@ data class UserPreferences(
     val damagedVideoAction: DamagedVideoAction = DamagedVideoAction.SKIP_AUTO,
     val recentNetworkStreams: List<String> = emptyList(),
     val lastSelectedTab: MediaTab = MediaTab.SONGS,
-    val scrollPositions: Map<String, TabScrollPosition> = emptyMap()
+    val scrollPositions: Map<String, TabScrollPosition> = emptyMap(),
+    val listeningHistoryEnabled: Boolean = true,
+    val lastSongsChip: SongsChip = SongsChip.HOME,
+    val songsHomeRowOrder: List<SongsHomeRowType> = SongsHomeRowType.entries,
+    val hiddenSongsHomeRows: Set<SongsHomeRowType> = emptySet(),
+    val topTracksMinPlays: Int = 2
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -117,6 +129,11 @@ class PreferencesRepository(private val context: Context) {
         val RECENT_NETWORK_STREAMS = stringPreferencesKey("recent_network_streams")
         val LAST_SELECTED_TAB = stringPreferencesKey("last_selected_tab")
         val TAB_SCROLL_POSITIONS = stringPreferencesKey("tab_scroll_positions")
+        val LISTENING_HISTORY_ENABLED = booleanPreferencesKey("listening_history_enabled")
+        val LAST_SONGS_CHIP = stringPreferencesKey("last_songs_chip")
+        val SONGS_HOME_ROW_ORDER = stringPreferencesKey("songs_home_row_order")
+        val SONGS_HIDDEN_HOME_ROWS = stringPreferencesKey("songs_hidden_home_rows")
+        val TOP_TRACKS_MIN_PLAYS = intPreferencesKey("top_tracks_min_plays")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.pixashDataStore.data.map { prefs ->
@@ -204,7 +221,14 @@ class PreferencesRepository(private val context: Context) {
             } ?: DamagedVideoAction.SKIP_AUTO,
             recentNetworkStreams = rawStreams,
             lastSelectedTab = parseMediaTab(prefs[Keys.LAST_SELECTED_TAB]),
-            scrollPositions = decodeScrollPositions(prefs[Keys.TAB_SCROLL_POSITIONS])
+            scrollPositions = decodeScrollPositions(prefs[Keys.TAB_SCROLL_POSITIONS]),
+            listeningHistoryEnabled = prefs[Keys.LISTENING_HISTORY_ENABLED] ?: true,
+            lastSongsChip = prefs[Keys.LAST_SONGS_CHIP]?.let {
+                runCatching { SongsChip.valueOf(it) }.getOrNull()
+            } ?: SongsChip.HOME,
+            songsHomeRowOrder = decodeSongsHomeRowOrder(prefs[Keys.SONGS_HOME_ROW_ORDER]),
+            hiddenSongsHomeRows = decodeHiddenSongsHomeRows(prefs[Keys.SONGS_HIDDEN_HOME_ROWS]),
+            topTracksMinPlays = (prefs[Keys.TOP_TRACKS_MIN_PLAYS] ?: 2).coerceIn(1, 20)
         )
     }
 
@@ -393,6 +417,32 @@ class PreferencesRepository(private val context: Context) {
             val current = decodeScrollPositions(prefs[Keys.TAB_SCROLL_POSITIONS]).toMutableMap()
             current[cleanKey] = TabScrollPosition(index.coerceAtLeast(0), offset.coerceAtLeast(0))
             prefs[Keys.TAB_SCROLL_POSITIONS] = encodeScrollPositions(current)
+        }
+    }
+
+    suspend fun setListeningHistoryEnabled(enabled: Boolean) {
+        context.pixashDataStore.edit { it[Keys.LISTENING_HISTORY_ENABLED] = enabled }
+    }
+
+    suspend fun setLastSongsChip(chip: SongsChip) {
+        context.pixashDataStore.edit { it[Keys.LAST_SONGS_CHIP] = chip.name }
+    }
+
+    suspend fun setSongsHomeRowOrder(order: List<SongsHomeRowType>) {
+        context.pixashDataStore.edit {
+            it[Keys.SONGS_HOME_ROW_ORDER] = encodeSongsHomeRowOrder(normalizeSongsHomeRowOrder(order))
+        }
+    }
+
+    suspend fun setHiddenSongsHomeRows(hidden: Set<SongsHomeRowType>) {
+        context.pixashDataStore.edit {
+            it[Keys.SONGS_HIDDEN_HOME_ROWS] = encodeHiddenSongsHomeRows(hidden)
+        }
+    }
+
+    suspend fun setTopTracksMinPlays(minPlays: Int) {
+        context.pixashDataStore.edit {
+            it[Keys.TOP_TRACKS_MIN_PLAYS] = minPlays.coerceIn(1, 20)
         }
     }
 }

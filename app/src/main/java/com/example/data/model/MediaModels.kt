@@ -209,7 +209,8 @@ data class MediaItemModel(
     val displayName: String = "",
     val genre: String = "",
     val year: Int = 0,
-    val bitrateKbps: Int = 0
+    val bitrateKbps: Int = 0,
+    val trackNumber: Int = 0
 ) {
     @Transient
     val formattedDuration: String = formatDuration(durationMs)

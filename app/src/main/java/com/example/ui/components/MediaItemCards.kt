@@ -66,7 +66,9 @@ fun MediaItemRowCard(
     modifier: Modifier = Modifier,
     isMultiSelectMode: Boolean = false,
     isSelected: Boolean = false,
-    onLongClick: (() -> Unit)? = null
+    onLongClick: (() -> Unit)? = null,
+    leadingTrackNumber: Int? = null,
+    extraBadge: String? = null
 ) {
     val glass = LocalPixashColors.current
 
@@ -94,6 +96,16 @@ fun MediaItemRowCard(
                     modifier = Modifier
                         .padding(end = 10.dp)
                         .size(22.dp)
+                )
+            } else if (leadingTrackNumber != null && leadingTrackNumber > 0) {
+                Text(
+                    text = "$leadingTrackNumber",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (isCurrentlyPlaying) glass.folderTintIcon else glass.textSecondary,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .width(26.dp)
+                        .padding(end = 4.dp)
                 )
             }
 
@@ -151,6 +163,23 @@ fun MediaItemRowCard(
                             softWrap = false,
                             overflow = TextOverflow.Clip
                         )
+                    }
+                    if (!extraBadge.isNullOrBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(glass.folderTintBg)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = extraBadge,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = glass.folderTintIcon,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Clip
+                            )
+                        }
                     }
                     Text(
                         text = item.audioRowSubtitle,

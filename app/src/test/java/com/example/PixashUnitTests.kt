@@ -1345,5 +1345,176 @@ class PixashUnitTests {
     fun databaseMigration13To14_targetsVersion14Cleanly() {
         assertEquals(13, PixashDatabase.MIGRATION_13_14.startVersion)
         assertEquals(14, PixashDatabase.MIGRATION_13_14.endVersion)
+        assertEquals(14, PixashDatabase.MIGRATION_14_15.startVersion)
+        assertEquals(15, PixashDatabase.MIGRATION_14_15.endVersion)
+    }
+
+    @Test
+    fun songPlayThresholdAndHomeRowPrefs_behaveAsSpecified() {
+        // >= 30 seconds counts on normal tracks even if under 50%
+        assertTrue(
+            com.example.data.model.shouldCountSongPlay(
+                listenedMs = 30_000L,
+                durationMs = 240_000L
+            )
+        )
+        assertFalse(
+            com.example.data.model.shouldCountSongPlay(
+                listenedMs = 29_500L,
+                durationMs = 240_000L
+            )
+        )
+        // >= 50% counts on short tracks under 60s
+        assertTrue(
+            com.example.data.model.shouldCountSongPlay(
+                listenedMs = 10_000L,
+                durationMs = 20_000L
+            )
+        )
+        assertFalse(
+            com.example.data.model.shouldCountSongPlay(
+                listenedMs = 9_000L,
+                durationMs = 20_000L
+            )
+        )
+
+        val customOrder = listOf(
+            com.example.data.model.SongsHomeRowType.TOP_TRACKS,
+            com.example.data.model.SongsHomeRowType.CONTINUE_LISTENING
+        )
+        val encoded = com.example.data.model.encodeSongsHomeRowOrder(customOrder)
+        val decoded = com.example.data.model.decodeSongsHomeRowOrder(encoded)
+        assertEquals(com.example.data.model.SongsHomeRowType.TOP_TRACKS, decoded[0])
+        assertEquals(com.example.data.model.SongsHomeRowType.CONTINUE_LISTENING, decoded[1])
+        assertEquals(com.example.data.model.SongsHomeRowType.entries.size, decoded.size)
+    }
+
+    @Test
+    fun songCollectionsBuilder_buildsAlbumsArtistsMixesAndConditionalMoods() {
+        val nowMs = 1_750_000_000_000L
+        val dayMs = 24L * 60L * 60L * 1000L
+        fun makeSong(
+            id: Long,
+            title: String,
+            artist: String,
+            album: String,
+            genre: String,
+            year: Int,
+            trackNumber: Int,
+            folder: String,
+            artUri: String? = "content://art/$album",
+            addedDaysAgo: Long = 5L
+        ) = MediaItemModel(
+            id = id,
+            uri = "content://audio/$id",
+            title = title,
+            artist = artist,
+            album = album,
+            albumArtUri = artUri,
+            durationMs = 200_000L,
+            sizeBytes = 4_000_000L,
+            dateAddedSec = (nowMs - addedDaysAgo * dayMs) / 1000L,
+            folderName = folder,
+            folderPath = "/Music/$folder",
+            mimeType = "audio/mpeg",
+            isVideo = false,
+            formatLabel = "MP3",
+            genre = genre,
+            year = year,
+            trackNumber = trackNumber
+        )
+
+        val songs = listOf(
+            makeSong(1, "Track Two", "Nova", "Midnight LP", "Synthpop", 2018, 2, "Synth", "content://art/midnight"),
+            makeSong(2, "Track One", "Nova", "Midnight LP", "Synthpop", 2018, 1, "Synth", "content://art/midnight"),
+            makeSong(3, "Forgotten Gem", "Nova", "Old Echoes", "Synthpop", 2012, 1, "Synth", "content://art/old", addedDaysAgo = 90),
+            makeSong(4, "Sprint Beat", "Dash", "Run Mix", "Electronic", 2023, 1, "Gym", "content://art/run"),
+            makeSong(5, "Cardio Rush", "Dash", "Run Mix", "Electronic", 2023, 2, "Gym", "content://art/run2"),
+            makeSong(6, "Hiit Pulse", "Dash", "Run Mix", "Electronic", 2023, 3, "Gym", "content://art/run3"),
+            makeSong(7, "Forgotten Echo", "Nova", "Old Echoes", "Synthpop", 2012, 2, "Synth", "content://art/old", addedDaysAgo = 95),
+            makeSong(8, "Forgotten Haze", "Nova", "Old Echoes", "Synthpop", 2012, 3, "Synth", "content://art/old", addedDaysAgo = 100)
+        )
+
+        val stats = listOf(
+            com.example.data.local.SongPlayStatsEntity("content://audio/1", playCount = 12, lastPlayedAt = nowMs - 2 * dayMs, totalListeningTimeMs = 900_000L),
+            com.example.data.local.SongPlayStatsEntity("content://audio/2", playCount = 15, lastPlayedAt = nowMs - dayMs, totalListeningTimeMs = 1_400_000L),
+            com.example.data.local.SongPlayStatsEntity("content://audio/3", playCount = 7, lastPlayedAt = nowMs - 75 * dayMs, totalListeningTimeMs = 1_100_000L),
+            com.example.data.local.SongPlayStatsEntity("content://audio/7", playCount = 6, lastPlayedAt = nowMs - 80 * dayMs, totalListeningTimeMs = 950_000L),
+            com.example.data.local.SongPlayStatsEntity("content://audio/8", playCount = 4, lastPlayedAt = nowMs - 85 * dayMs, totalListeningTimeMs = 600_000L)
+        )
+
+        val calLate = java.util.Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            set(java.util.Calendar.HOUR_OF_DAY, 23)
+            set(java.util.Calendar.MINUTE, 15)
+        }.timeInMillis
+
+        val events = listOf(
+            com.example.data.local.SongPlayEventEntity(1, "content://audio/1", calLate, 60_000L),
+            com.example.data.local.SongPlayEventEntity(2, "content://audio/2", calLate - dayMs, 60_000L),
+            com.example.data.local.SongPlayEventEntity(3, "content://audio/4", nowMs - dayMs, 60_000L),
+            com.example.data.local.SongPlayEventEntity(4, "content://audio/7", calLate - 2 * dayMs, 60_000L)
+        )
+
+        val collections = com.example.ui.viewmodel.SongCollectionsBuilder.build(
+            songs = songs,
+            stats = stats,
+            events = events,
+            audioPlaybackHistory = emptyList(),
+            favoriteUris = setOf("content://audio/3"),
+            continueListeningQueue = listOf(songs[0], songs[1]),
+            folderPrefs = emptyMap(),
+            homeRowOrder = com.example.data.model.SongsHomeRowType.entries,
+            hiddenHomeRows = emptySet(),
+            topTracksMinPlays = 2,
+            nowMs = nowMs
+        )
+
+        // Album track numbering sorts Track One before Track Two
+        val midnightAlbum = collections.albums.first { it.name == "Midnight LP" }
+        assertEquals(listOf("Track One", "Track Two"), midnightAlbum.songs.map { it.title })
+
+        // Artist avatar comes from most-played album artwork
+        val novaArtist = collections.artists.first { it.name == "Nova" }
+        assertEquals("content://art/midnight", novaArtist.avatarArtUri)
+
+        // Forgotten favorites includes songs 3, 7, 8 (last played >60 days ago) and excludes recently played songs 1 & 2
+        val forgotten = collections.homeRows.firstOrNull { it.type == com.example.data.model.SongsHomeRowType.FORGOTTEN_FAVORITES }
+        assertNotNull(forgotten)
+        assertEquals(listOf("Forgotten Gem", "Forgotten Echo", "Forgotten Haze"), forgotten!!.allSongs.map { it.title })
+
+        // Both Late night mix and Workout mix are present when metadata/events support them
+        assertTrue(collections.autoMixes.any { it.title == "Late night mix" })
+        assertTrue(collections.autoMixes.any { it.title == "Workout mix" })
+
+        // Plain library without workout keywords or late-night events should NOT show Workout/Late night mix
+        val plainSongs = listOf(
+            makeSong(10, "Paper Boat", "River", "Harbor", "Folk", 2019, 1, "Calm", "content://art/h1"),
+            makeSong(11, "Cedar Bridge", "River", "Harbor", "Folk", 2019, 2, "Calm", "content://art/h2"),
+            makeSong(12, "Warm Tea", "River", "Harbor", "Folk", 2019, 3, "Calm", "content://art/h3")
+        )
+        val plainCollections = com.example.ui.viewmodel.SongCollectionsBuilder.build(
+            songs = plainSongs,
+            stats = emptyList(),
+            events = emptyList(),
+            audioPlaybackHistory = emptyList(),
+            favoriteUris = emptySet(),
+            continueListeningQueue = emptyList(),
+            folderPrefs = emptyMap(),
+            homeRowOrder = com.example.data.model.SongsHomeRowType.entries,
+            hiddenHomeRows = emptySet(),
+            topTracksMinPlays = 2,
+            nowMs = nowMs
+        )
+        assertFalse(plainCollections.autoMixes.any { it.title == "Workout mix" })
+        assertFalse(plainCollections.autoMixes.any { it.title == "Late night mix" })
+
+        // Decades & Genres built
+        assertTrue(collections.genres.any { it.title == "Synthpop" })
+        assertTrue(collections.decades.any { it.title == "2020s" })
+
+        // Folder 2x2 mosaic collects up to 4 distinct album art URIs
+        val gymFolder = collections.folderCollections.first { it.name == "Gym" }
+        assertEquals(3, gymFolder.mosaicArtUris.size)
     }
 }

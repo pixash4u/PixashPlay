@@ -15,6 +15,8 @@ import com.example.data.local.PlaylistEntity
 import com.example.data.local.PlaylistItemEntity
 import com.example.data.local.PlaylistSummary
 import com.example.data.local.SavedAudioSessionEntity
+import com.example.data.local.SongPlayEventEntity
+import com.example.data.local.SongPlayStatsEntity
 import com.example.data.local.VideoBookmarkEntity
 import com.example.data.model.MediaItemModel
 import com.example.data.model.VideoBookmark
@@ -272,7 +274,48 @@ class MediaRepository(
         )
     }
 
+    // Song Play Counts & Listening History
+    fun observeSongPlayStats(): Flow<List<SongPlayStatsEntity>> = dao.observeSongPlayStats()
+
+    fun observeAllSongPlayEvents(): Flow<List<SongPlayEventEntity>> = dao.observeAllSongPlayEvents()
+
+    suspend fun recordSongPlay(
+        item: MediaItemModel,
+        playedAtMs: Long,
+        durationListenedMs: Long
+    ) = withContext(Dispatchers.IO) {
+        if (item.isVideo) return@withContext
+        val firstAddedCandidate = if (item.dateAddedSec > 0L) item.dateAddedSec * 1000L else playedAtMs
+        dao.recordSongPlay(
+            mediaUri = item.uri,
+            playedAt = playedAtMs,
+            firstAddedCandidateMs = firstAddedCandidate,
+            durationListenedMs = durationListenedMs
+        )
+    }
+
+    suspend fun addSongListeningTime(
+        item: MediaItemModel,
+        nowMs: Long,
+        deltaMs: Long
+    ) = withContext(Dispatchers.IO) {
+        if (item.isVideo || deltaMs <= 0L) return@withContext
+        val firstAddedCandidate = if (item.dateAddedSec > 0L) item.dateAddedSec * 1000L else nowMs
+        dao.addSongListeningTime(
+            mediaUri = item.uri,
+            nowMs = nowMs,
+            firstAddedCandidateMs = firstAddedCandidate,
+            deltaMs = deltaMs
+        )
+    }
+
+    suspend fun clearSongListeningHistory() = withContext(Dispatchers.IO) {
+        dao.clearSongListeningHistory()
+    }
+
     // Persistent Audio Session
+    fun observeSavedAudioSession(): Flow<SavedAudioSessionEntity?> = dao.observeSavedAudioSession()
+
     suspend fun getSavedAudioSession(): SavedAudioSessionEntity? = withContext(Dispatchers.IO) {
         dao.getSavedAudioSession()
     }
@@ -548,6 +591,8 @@ class MediaRepository(
         dao.deleteBookmarksForMedia(mediaUri)
         dao.deleteDamagedRangesForMedia(mediaUri)
         dao.deleteCachedMediaByUri(mediaUri)
+        dao.deleteSongPlayStatsByUri(mediaUri)
+        dao.deleteSongPlayEventsByUri(mediaUri)
     }
 
     suspend fun extractDetails(item: MediaItemModel): MediaDetailsInfo =
@@ -682,7 +727,8 @@ private fun CachedMediaEntity.toModel(): MediaItemModel = MediaItemModel(
     displayName = displayName,
     genre = genre,
     year = year,
-    bitrateKbps = bitrateKbps
+    bitrateKbps = bitrateKbps,
+    trackNumber = trackNumber
 )
 
 private fun MediaItemModel.toCachedEntity(): CachedMediaEntity = CachedMediaEntity(
@@ -706,5 +752,6 @@ private fun MediaItemModel.toCachedEntity(): CachedMediaEntity = CachedMediaEnti
     displayName = displayName,
     genre = genre,
     year = year,
-    bitrateKbps = bitrateKbps
+    bitrateKbps = bitrateKbps,
+    trackNumber = trackNumber
 )
