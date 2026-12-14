@@ -299,98 +299,6 @@ class LibraryViewModel(
     @Volatile
     private var hasUserChangedTab: Boolean = false
 
-    init {
-        viewModelScope.launch(Dispatchers.IO) {
-            val cacheStartMs = SystemClock.elapsedRealtime()
-            runCatching {
-                coroutineScope {
-                    val prefsDeferred = async { preferencesRepository.preferencesFlow.first() }
-                    val cachedSongsDeferred = async { mediaRepository.getCachedAudioLibrary() }
-                    val cachedVideosDeferred = async { mediaRepository.getCachedVideoLibrary() }
-                    val prefs = prefsDeferred.await()
-                    val cachedSongs = cachedSongsDeferred.await()
-                    val cachedVideos = cachedVideosDeferred.await()
-                    if (!hasUserChangedTab) {
-                        currentTab.value = prefs.lastSelectedTab
-                    }
-                    if (!hasCompletedInitialScan) {
-                        if (rawSongs.value.isEmpty() && cachedSongs.isNotEmpty()) {
-                            rawSongs.value = cachedSongs
-                        }
-                        if (rawVideos.value.isEmpty() && cachedVideos.isNotEmpty()) {
-                            rawVideos.value = cachedVideos
-                        }
-                    }
-                    val elapsedMs = (SystemClock.elapsedRealtime() - cacheStartMs).coerceAtLeast(0L)
-                    com.example.util.CrashLogManager.logEvent(
-                        appContext,
-                        "Timing",
-                        "Cached lists shown in ${elapsedMs}ms (tab=${currentTab.value.name}, songs=${cachedSongs.size}, videos=${cachedVideos.size})"
-                    )
-                }
-            }
-            hasLoadedCache.value = true
-        }
-
-        viewModelScope.launch {
-            mediaRepository.observeMediaStoreChanges()
-                .debounce(OBSERVER_DEBOUNCE_MS)
-                .collect {
-                    if (mediaRepository.isWithinAppWriteSuppression()) return@collect
-                    val access = permissionAccess.value
-                    val hasAnyAccess = access.hasAudioAccess || access.hasVideoAccess || access.isPartialVideoAccess
-                    if (!hasAnyAccess) return@collect
-                    if (PlaybackContentionGuard.isVideoPlaybackActive) {
-                        pendingObserverRescan = true
-                        return@collect
-                    }
-                    if (!shouldSkipObserverRescan(
-                            nowMs = System.currentTimeMillis(),
-                            lastScanCompletedAtMs = lastScanCompletedAtMs,
-                            isScanning = scanMutex.isLocked || isScanning.value,
-                            isVideoPlaying = PlaybackContentionGuard.isVideoPlaybackActive
-                        )
-                    ) {
-                        pendingObserverRescan = false
-                        refreshLibrarySilently()
-                    }
-                }
-        }
-
-        viewModelScope.launch {
-            PlaybackContentionGuard.videoPlaybackActiveFlow.collect { videoActive ->
-                if (!videoActive && pendingObserverRescan) {
-                    pendingObserverRescan = false
-                    if (mediaRepository.isWithinAppWriteSuppression()) return@collect
-                    val access = permissionAccess.value
-                    val hasAnyAccess = access.hasAudioAccess || access.hasVideoAccess || access.isPartialVideoAccess
-                    if (hasAnyAccess && !shouldSkipObserverRescan(
-                            nowMs = System.currentTimeMillis(),
-                            lastScanCompletedAtMs = lastScanCompletedAtMs,
-                            isScanning = scanMutex.isLocked || isScanning.value,
-                            isVideoPlaying = false
-                        )
-                    ) {
-                        refreshLibrarySilently()
-                    }
-                }
-                if (!videoActive) {
-                    scheduleTmdbSyncIfNeeded()
-                }
-            }
-        }
-
-        viewModelScope.launch {
-            preferencesRepository.preferencesFlow
-                .map { Triple(it.fetchTmdbPosters, it.tmdbWifiOnly, it.tmdbApiKey) }
-                .distinctUntilChanged()
-                .debounce(700L)
-                .collect {
-                    scheduleTmdbSyncIfNeeded()
-                }
-        }
-    }
-
     private val filterAndSortFlow = combine(
         currentTab,
         searchQuery,
@@ -869,6 +777,98 @@ class LibraryViewModel(
             initialValue = LibraryUiState()
         )
 
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            val cacheStartMs = SystemClock.elapsedRealtime()
+            runCatching {
+                coroutineScope {
+                    val prefsDeferred = async { preferencesRepository.preferencesFlow.first() }
+                    val cachedSongsDeferred = async { mediaRepository.getCachedAudioLibrary() }
+                    val cachedVideosDeferred = async { mediaRepository.getCachedVideoLibrary() }
+                    val prefs = prefsDeferred.await()
+                    val cachedSongs = cachedSongsDeferred.await()
+                    val cachedVideos = cachedVideosDeferred.await()
+                    if (!hasUserChangedTab) {
+                        currentTab.value = prefs.lastSelectedTab
+                    }
+                    if (!hasCompletedInitialScan) {
+                        if (rawSongs.value.isEmpty() && cachedSongs.isNotEmpty()) {
+                            rawSongs.value = cachedSongs
+                        }
+                        if (rawVideos.value.isEmpty() && cachedVideos.isNotEmpty()) {
+                            rawVideos.value = cachedVideos
+                        }
+                    }
+                    val elapsedMs = (SystemClock.elapsedRealtime() - cacheStartMs).coerceAtLeast(0L)
+                    com.example.util.CrashLogManager.logEvent(
+                        appContext,
+                        "Timing",
+                        "Cached lists shown in ${elapsedMs}ms (tab=${currentTab.value.name}, songs=${cachedSongs.size}, videos=${cachedVideos.size})"
+                    )
+                }
+            }
+            hasLoadedCache.value = true
+        }
+
+        viewModelScope.launch {
+            mediaRepository.observeMediaStoreChanges()
+                .debounce(OBSERVER_DEBOUNCE_MS)
+                .collect {
+                    if (mediaRepository.isWithinAppWriteSuppression()) return@collect
+                    val access = permissionAccess.value
+                    val hasAnyAccess = access.hasAudioAccess || access.hasVideoAccess || access.isPartialVideoAccess
+                    if (!hasAnyAccess) return@collect
+                    if (PlaybackContentionGuard.isVideoPlaybackActive) {
+                        pendingObserverRescan = true
+                        return@collect
+                    }
+                    if (!shouldSkipObserverRescan(
+                            nowMs = System.currentTimeMillis(),
+                            lastScanCompletedAtMs = lastScanCompletedAtMs,
+                            isScanning = scanMutex.isLocked || isScanning.value,
+                            isVideoPlaying = PlaybackContentionGuard.isVideoPlaybackActive
+                        )
+                    ) {
+                        pendingObserverRescan = false
+                        refreshLibrarySilently()
+                    }
+                }
+        }
+
+        viewModelScope.launch {
+            PlaybackContentionGuard.videoPlaybackActiveFlow.collect { videoActive ->
+                if (!videoActive && pendingObserverRescan) {
+                    pendingObserverRescan = false
+                    if (mediaRepository.isWithinAppWriteSuppression()) return@collect
+                    val access = permissionAccess.value
+                    val hasAnyAccess = access.hasAudioAccess || access.hasVideoAccess || access.isPartialVideoAccess
+                    if (hasAnyAccess && !shouldSkipObserverRescan(
+                            nowMs = System.currentTimeMillis(),
+                            lastScanCompletedAtMs = lastScanCompletedAtMs,
+                            isScanning = scanMutex.isLocked || isScanning.value,
+                            isVideoPlaying = false
+                        )
+                    ) {
+                        refreshLibrarySilently()
+                    }
+                }
+                if (!videoActive) {
+                    scheduleTmdbSyncIfNeeded()
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            preferencesRepository.preferencesFlow
+                .map { Triple(it.fetchTmdbPosters, it.tmdbWifiOnly, it.tmdbApiKey) }
+                .distinctUntilChanged()
+                .debounce(700L)
+                .collect {
+                    scheduleTmdbSyncIfNeeded()
+                }
+        }
+    }
+
     fun onFirstFrameRendered(elapsedMs: Long) {
         if (elapsedMs > 0L && startupTimeMs.value == 0L) {
             startupTimeMs.value = elapsedMs
@@ -1197,8 +1197,6 @@ class LibraryViewModel(
 
     private fun scheduleTmdbSyncIfNeeded(explicitVideos: List<MediaItemModel>? = null) {
         val repo = tmdbRepository ?: return
-        val prefs = uiState.value
-        if (!prefs.fetchTmdbPosters || prefs.tmdbApiKey.isBlank()) return
         if (PlaybackContentionGuard.isVideoPlaybackActive) return
         val videos = explicitVideos ?: rawVideos.value
         if (videos.isEmpty()) return
@@ -1207,6 +1205,8 @@ class LibraryViewModel(
         tmdbSyncJob = viewModelScope.launch(Dispatchers.IO) {
             delay(900L)
             if (PlaybackContentionGuard.isVideoPlaybackActive) return@launch
+            val prefs = preferencesRepository.preferencesFlow.first()
+            if (!prefs.fetchTmdbPosters || prefs.tmdbApiKey.isBlank()) return@launch
             isSyncingTmdb.value = true
             try {
                 repo.syncMissingPostersAndMetadata(

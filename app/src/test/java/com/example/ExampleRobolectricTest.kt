@@ -37,6 +37,8 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.room.Room
 import com.example.data.local.FolderPreferencesEntity
@@ -47,11 +49,15 @@ import com.example.ui.theme.PixashTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import android.os.Looper
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -853,5 +859,221 @@ class ExampleRobolectricTest {
     assertNotNull(details)
     assertEquals("Sci-Fi • Adventure", details?.genres)
     assertEquals(166, details?.runtimeMinutes)
+  }
+
+  @Test
+  fun `libraryViewModel initializes safely with tmdbRepository and emits initial state`() {
+    val app = ApplicationProvider.getApplicationContext<PixashApplication>()
+    val viewModel = com.example.ui.viewmodel.LibraryViewModel(
+      appContext = app,
+      mediaRepository = app.mediaRepository,
+      preferencesRepository = app.preferencesRepository,
+      videoQueueManager = app.videoQueueManager,
+      localStreamProxyServer = app.localStreamProxyServer,
+      videoTimelineThumbnailer = app.videoTimelineThumbnailer,
+      tmdbRepository = app.tmdbRepository
+    )
+    assertNotNull(viewModel.uiState.value)
+  }
+
+  @Test
+  fun `mainActivity launches and completes startup splash without crashing`() {
+    val app = ApplicationProvider.getApplicationContext<PixashApplication>()
+    shadowOf(app).declareComponentUnbindable(
+      android.content.ComponentName(app, com.example.playback.PixashPlaybackService::class.java)
+    )
+    val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+    val activity = controller.get()
+    assertNotNull(activity)
+    // Advance main looper past the 450ms startup timeout so PixashRoot & LibraryScreen mount cleanly
+    shadowOf(Looper.getMainLooper()).idleFor(700, TimeUnit.MILLISECONDS)
+    shadowOf(Looper.getMainLooper()).idle()
+    assertTrue(!activity.isFinishing)
+    controller.pause().stop().destroy()
+  }
+
+  @Test
+  fun `libraryScreen renders populated songs and videos OTT hub across all tabs and chips without exceptions`() {
+    val video1 = com.example.data.model.MediaItemModel(
+      id = 101L,
+      uri = "content://media/external/video/media/101",
+      title = "Dune.Part.Two.2024.1080p.mkv",
+      artist = "Movies",
+      album = "",
+      albumArtUri = null,
+      durationMs = 9_960_000L,
+      sizeBytes = 4_000_000_000L,
+      dateAddedSec = 1_740_000_000L,
+      folderName = "Movies",
+      folderPath = "/storage/emulated/0/Movies",
+      mimeType = "video/x-matroska",
+      isVideo = true,
+      width = 1920,
+      height = 1080,
+      formatLabel = "MKV"
+    )
+    val ep1 = com.example.data.model.MediaItemModel(
+      id = 102L,
+      uri = "content://media/external/video/media/102",
+      title = "Severance.S01E01.Good.News.About.Hell.mkv",
+      artist = "Series",
+      album = "",
+      albumArtUri = null,
+      durationMs = 3_300_000L,
+      sizeBytes = 1_200_000_000L,
+      dateAddedSec = 1_740_000_100L,
+      folderName = "Series",
+      folderPath = "/storage/emulated/0/Series",
+      mimeType = "video/x-matroska",
+      isVideo = true,
+      width = 1920,
+      height = 1080,
+      formatLabel = "MKV"
+    )
+    val enrichedMovie = com.example.data.model.VideoEnrichedItem(
+      mediaItem = video1,
+      cleanedTitle = "Dune Part Two",
+      effectiveYear = 2024,
+      classification = com.example.data.model.VideoClassification.MOVIE,
+      displayTitle = "Dune: Part Two",
+      overview = "Paul Atreides unites with the Fremen.",
+      genres = "Sci-Fi",
+      rating = 8.4f,
+      lastPositionMs = 1_200_000L,
+      lastPlayedAt = 1_740_005_000L
+    )
+    val enrichedEp = com.example.data.model.VideoEnrichedItem(
+      mediaItem = ep1,
+      cleanedTitle = "Severance",
+      displayTitle = "Good News About Hell",
+      classification = com.example.data.model.VideoClassification.SERIES_EPISODE,
+      seriesName = "Severance",
+      seasonNumber = 1,
+      episodeNumber = 1
+    )
+    val seriesCol = com.example.data.model.SeriesCollection(
+      key = "severance",
+      title = "Severance",
+      seasons = listOf(
+        com.example.data.model.SeriesSeasonGroup(
+          seasonNumber = 1,
+          label = "Season 1",
+          episodes = listOf(
+            com.example.data.model.SeriesEpisodeItem(
+              item = enrichedEp,
+              seasonNumber = 1,
+              episodeNumber = 1,
+              episodeLabel = "S01E01"
+            )
+          )
+        )
+      ),
+      allEpisodesOrdered = listOf(enrichedEp),
+      posterUri = null,
+      backdropUri = null,
+      overview = "Work-life balance",
+      genres = "Drama",
+      rating = 8.7f,
+      episodeCount = 1,
+      seasonCount = 1
+    )
+    val folderCol = com.example.data.model.VideoFolderCollection(
+      name = "Movies",
+      path = "/storage/emulated/0/Movies",
+      videos = listOf(enrichedMovie),
+      itemCount = 1,
+      totalDurationMs = video1.durationMs,
+      totalSizeBytes = video1.sizeBytes,
+      collageArtUris = listOf(video1.uri)
+    )
+    val videosCollections = com.example.data.model.VideosCollectionsData(
+      heroItem = enrichedMovie,
+      homeRows = listOf(
+        com.example.data.model.VideosHomeRow(
+          key = "cw",
+          title = "Continue Watching",
+          type = com.example.data.model.VideosHomeRowType.CONTINUE_WATCHING,
+          items = listOf(enrichedMovie)
+        ),
+        com.example.data.model.VideosHomeRow(
+          key = "movies",
+          title = "Movies",
+          type = com.example.data.model.VideosHomeRowType.MOVIES,
+          items = listOf(enrichedMovie)
+        ),
+        com.example.data.model.VideosHomeRow(
+          key = "series",
+          title = "Series",
+          type = com.example.data.model.VideosHomeRowType.SERIES,
+          seriesItems = listOf(seriesCol)
+        )
+      ),
+      continueWatching = listOf(enrichedMovie),
+      movies = listOf(enrichedMovie),
+      series = listOf(seriesCol),
+      unsureItems = emptyList(),
+      folders = listOf(folderCol),
+      allEnriched = listOf(enrichedMovie, enrichedEp),
+      enrichedByUri = mapOf(video1.uri to enrichedMovie, ep1.uri to enrichedEp)
+    )
+
+    var tabState by androidx.compose.runtime.mutableStateOf(com.example.data.model.MediaTab.SONGS)
+    var videosChipState by androidx.compose.runtime.mutableStateOf(com.example.data.model.VideosChip.HOME)
+
+    composeTestRule.setContent {
+      PixashTheme(themeMode = ThemeMode.DARK, activeMedia = null) {
+        com.example.ui.screens.LibraryScreen(
+          uiState = com.example.ui.viewmodel.LibraryUiState(
+            currentTab = tabState,
+            videosChip = videosChipState,
+            videos = listOf(video1, ep1),
+            videosCollections = videosCollections,
+            hasAudioAccess = true,
+            hasVideoAccess = true,
+            hasLoadedCache = true,
+            hasCompletedInitialScan = true,
+            permissionState = com.example.ui.viewmodel.PermissionState.GRANTED
+          ),
+          audioState = com.example.playback.AudioPlaybackState(),
+          onSelectTab = { tabState = it },
+          onToggleSearch = {},
+          onSearchQueryChange = {},
+          onOpenSort = {},
+          onToggleFolderView = {},
+          onSelectFolder = {},
+          onCycleTheme = {},
+          onOpenSettings = { tabState = com.example.data.model.MediaTab.SETTINGS },
+          onRefresh = {},
+          onOpenExternalFile = {},
+          onRequestPermissions = {},
+          onOpenAppSettings = {},
+          onPlaySong = { _, _ -> },
+          onPlayVideo = {},
+          onOpenRecent = {},
+          onToggleFavorite = {},
+          onItemMoreClick = {},
+          onCreatePlaylistClick = {},
+          onOpenPlaylist = {},
+          onPlaylistMoreClick = {},
+          onOpenNowPlaying = {},
+          onToggleAudioPlayPause = {},
+          onNextAudio = {},
+          onSelectVideosChip = { videosChipState = it }
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    tabState = com.example.data.model.MediaTab.VIDEOS
+    com.example.data.model.VideosChip.entries.forEach { chip ->
+      videosChipState = chip
+      composeTestRule.waitForIdle()
+    }
+
+    tabState = com.example.data.model.MediaTab.PLAYLISTS
+    composeTestRule.waitForIdle()
+
+    tabState = com.example.data.model.MediaTab.SETTINGS
+    composeTestRule.waitForIdle()
   }
 }
