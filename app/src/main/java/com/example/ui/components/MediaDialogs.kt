@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -200,12 +201,15 @@ fun MediaItemOptionsSheet(
     onShowDetails: () -> Unit,
     onDelete: () -> Unit,
     dontFetchTmdb: Boolean = false,
+    displayTitleOverride: String? = null,
     onSetVideoClassification: () -> Unit = {},
+    onEditVideoTitleOverride: () -> Unit = {},
     onFixTmdbMatch: () -> Unit = {},
     onToggleDontFetchTmdb: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val glass = LocalPixashColors.current
+    val headerTitle = displayTitleOverride?.takeIf { it.isNotBlank() } ?: item.title
     LiquidGlassBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -221,14 +225,14 @@ fun MediaItemOptionsSheet(
                     uri = item.albumArtUri,
                     mediaId = item.id,
                     isVideo = item.isVideo,
-                    contentDescription = item.title,
+                    contentDescription = headerTitle,
                     modifier = Modifier.size(46.dp),
                     cornerRadius = 12.dp
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = item.title,
+                        text = headerTitle,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = glass.textPrimary,
                         maxLines = 1,
@@ -331,6 +335,16 @@ fun MediaItemOptionsSheet(
             )
 
             if (item.isVideo) {
+                SheetActionRow(
+                    icon = Icons.Rounded.Title,
+                    label = stringResource(R.string.menu_video_title_override),
+                    tint = glass.textPrimary,
+                    testTag = "sheet_video_title_override",
+                    onClick = {
+                        onDismiss()
+                        onEditVideoTitleOverride()
+                    }
+                )
                 SheetActionRow(
                     icon = Icons.Rounded.Category,
                     label = stringResource(R.string.menu_set_video_type),

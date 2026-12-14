@@ -103,9 +103,12 @@ import com.example.data.model.DamagedVideoAction
 import com.example.data.model.SongsHomeRowType
 import com.example.data.model.SubtitleSizeOption
 import com.example.data.model.ThemeMode
+import com.example.data.model.VideoCardShape
 import com.example.data.model.VideoClassificationThresholds
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoThumbnailPositionOption
+import com.example.data.model.VideoTitleDisplayMode
+import com.example.data.model.VideosChip
 import com.example.data.model.VolumeBoostOption
 import com.example.data.model.normalizeSongsHomeRowOrder
 import com.example.ui.components.LiquidGlassDialog
@@ -174,6 +177,9 @@ fun SettingsScreen(
     onRebuildCollections: () -> Unit = {},
     onSelectVideoThumbnailPosition: (VideoThumbnailPositionOption) -> Unit = {},
     onRegenerateVideoThumbnails: () -> Unit = {},
+    onSelectVideoTitleDisplayMode: (VideoTitleDisplayMode) -> Unit = {},
+    onSelectVideoCardShapeAll: (VideoCardShape) -> Unit = {},
+    onSelectVideoCardsPerRowAll: (Int) -> Unit = {},
     onUpdateVideoClassificationThresholds: (VideoClassificationThresholds) -> Unit = {},
     onSetFetchTmdbPosters: (Boolean) -> Unit = {},
     onSetTmdbWifiOnly: (Boolean) -> Unit = {},
@@ -260,6 +266,9 @@ fun SettingsScreen(
             onRebuildCollections = onRebuildCollections,
             onSelectVideoThumbnailPosition = onSelectVideoThumbnailPosition,
             onRegenerateVideoThumbnails = onRegenerateVideoThumbnails,
+            onSelectVideoTitleDisplayMode = onSelectVideoTitleDisplayMode,
+            onSelectVideoCardShapeAll = onSelectVideoCardShapeAll,
+            onSelectVideoCardsPerRowAll = onSelectVideoCardsPerRowAll,
             onUpdateVideoClassificationThresholds = onUpdateVideoClassificationThresholds,
             onSetFetchTmdbPosters = onSetFetchTmdbPosters,
             onSetTmdbWifiOnly = onSetTmdbWifiOnly,
@@ -307,6 +316,9 @@ fun SettingsContent(
     onRebuildCollections: () -> Unit = {},
     onSelectVideoThumbnailPosition: (VideoThumbnailPositionOption) -> Unit = {},
     onRegenerateVideoThumbnails: () -> Unit = {},
+    onSelectVideoTitleDisplayMode: (VideoTitleDisplayMode) -> Unit = {},
+    onSelectVideoCardShapeAll: (VideoCardShape) -> Unit = {},
+    onSelectVideoCardsPerRowAll: (Int) -> Unit = {},
     onUpdateVideoClassificationThresholds: (VideoClassificationThresholds) -> Unit = {},
     onSetFetchTmdbPosters: (Boolean) -> Unit = {},
     onSetTmdbWifiOnly: (Boolean) -> Unit = {},
@@ -768,6 +780,117 @@ fun SettingsContent(
                         title = "Videos & Posters",
                         tint = glass.folderTintIcon
                     )
+
+                    Text(
+                        text = "Video titles",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = glass.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VideoTitleDisplayMode.entries.forEach { mode ->
+                            val selected = uiState.videoTitleDisplayMode == mode
+                            LiquidGlassPill(
+                                selected = selected,
+                                onClick = { onSelectVideoTitleDisplayMode(mode) },
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .testTag("settings_video_title_${mode.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) glass.onSelectedContainer else glass.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Default shows the original file name without renaming storage files. TMDB title falls back to file name if no confident match exists.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = glass.textSecondary
+                    )
+
+                    HorizontalDivider(color = glass.dividerColor)
+
+                    val activeAllShape = uiState.videoCardShapes[VideosChip.ALL_VIDEOS] ?: VideoCardShape.LANDSCAPE_16_9
+                    Text(
+                        text = "Card shape",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = glass.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VideoCardShape.entries.forEach { shape ->
+                            val selected = activeAllShape == shape
+                            LiquidGlassPill(
+                                selected = selected,
+                                onClick = { onSelectVideoCardShapeAll(shape) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .testTag("settings_video_card_shape_${shape.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = shape.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) glass.onSelectedContainer else glass.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 10.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    val activeAllCols = uiState.videoCardsPerRow[VideosChip.ALL_VIDEOS] ?: 0
+                    Text(
+                        text = "Cards per row",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = glass.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            0 to "Auto (3 / 4)",
+                            2 to "2",
+                            3 to "3",
+                            4 to "4",
+                            5 to "5"
+                        ).forEach { (cols, label) ->
+                            val selected = activeAllCols == cols
+                            LiquidGlassPill(
+                                selected = selected,
+                                onClick = { onSelectVideoCardsPerRowAll(cols) },
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .testTag("settings_video_cols_$cols")
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) glass.onSelectedContainer else glass.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Auto uses 3 cards per row in portrait and 4 in landscape. You can also set per-tab options from the Videos grid icon.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = glass.textSecondary
+                    )
+
+                    HorizontalDivider(color = glass.dividerColor)
 
                     Text(
                         text = "Auto thumbnail position",

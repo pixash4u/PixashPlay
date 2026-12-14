@@ -15,9 +15,12 @@ import com.example.data.model.VideoClassification
 import com.example.data.model.VideoClassificationThresholds
 import com.example.data.model.VideoEnrichedItem
 import com.example.data.model.VideoFolderCollection
+import com.example.data.model.VideoItemTitleOverride
+import com.example.data.model.VideoTitleDisplayMode
 import com.example.data.model.VideosCollectionsData
 import com.example.data.model.VideosHomeRow
 import com.example.data.model.VideosHomeRowType
+import com.example.data.model.extractFileNameWithoutExtension
 import java.io.File
 
 object VideoCollectionsBuilder {
@@ -31,7 +34,8 @@ object VideoCollectionsBuilder {
         folderPrefsMap: Map<String, FolderPreferencesEntity>,
         thresholds: VideoClassificationThresholds,
         sortOption: SortOption,
-        sortOrder: SortOrder
+        sortOrder: SortOrder,
+        titleDisplayMode: VideoTitleDisplayMode = VideoTitleDisplayMode.FILE_NAME
     ): VideosCollectionsData {
         if (videos.isEmpty()) return VideosCollectionsData()
 
@@ -43,8 +47,9 @@ object VideoCollectionsBuilder {
             val tmdb = vMeta?.tmdbCacheKey?.let { tmdbCacheMap[it] }
                 ?.takeIf { !it.noMatch && it.tmdbId > 0L }
 
+            val rawFileNameNoExt = extractFileNameWithoutExtension(item)
             val parsed = VideoFilenameClassifier.parseFilename(
-                rawNameOrTitle = item.displayName.ifBlank { item.title },
+                rawNameOrTitle = rawFileNameNoExt,
                 fallbackYear = item.year
             )
 
@@ -62,7 +67,7 @@ object VideoCollectionsBuilder {
             val seriesName = vMeta?.manualSeriesName?.takeIf { it.isNotBlank() }
                 ?: parsed.seriesName?.takeIf { it.isNotBlank() }
                 ?: tmdb?.takeIf { it.mediaType == "tv" }?.title?.takeIf { it.isNotBlank() }
-                ?: parsed.cleanedTitle
+                ?: if (parsed.isFallbackToRaw) rawFileNameNoExt else parsed.cleanedTitle
 
             val seasonNum = vMeta?.manualSeason ?: parsed.season
             val episodeNum = vMeta?.manualEpisode ?: parsed.episode
@@ -81,12 +86,24 @@ object VideoCollectionsBuilder {
             val useFrameOverride = vMeta?.useVideoFrameOverride == true
             val canUseTmdbPoster = !hasManualCustomThumb && !useFrameOverride && !posterCard.isNullOrBlank()
 
-            val preferredCardArt = when {
+            // 16:9 card thumbnail: manual custom -> TMDB backdrop -> timeline frame -> TMDB poster (cropped 16:9) -> scanner thumb
+            val landscapeThumbUri = when {
+                hasManualCustomThumb -> customThumb
+                !useFrameOverride && !backdrop.isNullOrBlank() -> backdrop
+                !autoThumb.isNullOrBlank() -> autoThumb
+                !useFrameOverride && !posterCard.isNullOrBlank() -> posterCard
+                else -> scannerThumb
+            }
+
+            // 2:3 card poster: manual custom -> TMDB poster -> timeline frame -> scanner thumb
+            val posterThumbUri = when {
                 hasManualCustomThumb -> customThumb
                 canUseTmdbPoster -> posterCard
                 !autoThumb.isNullOrBlank() -> autoThumb
                 else -> scannerThumb
             }
+
+            val preferredCardArt = landscapeThumbUri
 
             val preferredDetailPoster = when {
                 hasManualCustomThumb -> customThumb
@@ -107,15 +124,46 @@ object VideoCollectionsBuilder {
                 ?: parsed.year.takeIf { it > 0 }
                 ?: item.year
 
-            val displayTitle = when {
-                trackMeta?.title?.isNotBlank() == true -> trackMeta.title
-                tmdb?.title?.isNotBlank() == true &&
-                    resolvedClass == VideoClassification.MOVIE -> tmdb.title
-                parsed.hasEpisodePattern && seasonNum != null && episodeNum != null -> {
-                    val code = "S%02dE%02d".format(seasonNum, episodeNum)
-                    if (seriesName.isNotBlank()) "$seriesName • $code" else item.title
+            val parsedOverride = vMeta?.titleOverride?.let { raw ->
+                VideoItemTitleOverride.entries.firstOrNull { it.name == raw }
+            }
+            val customTitle = vMeta?.customTitle?.takeIf { it.isNotBlank() }
+                ?: trackMeta?.title?.takeIf { it.isNotBlank() }
+                ?: ""
+            val titleOverrideMode = parsedOverride ?: if (trackMeta?.title?.isNotBlank() == true) {
+                VideoItemTitleOverride.CUSTOM
+            } else {
+                VideoItemTitleOverride.GLOBAL
+            }
+
+            val cleanedDisplayTitle = when {
+                parsed.isFallbackToRaw || parsed.cleanedTitle.isBlank() -> rawFileNameNoExt
+                parsed.hasEpisodePattern && seasonNum != null && episodeNum != null && !parsed.seriesName.isNullOrBlank() ->
+                    "${parsed.seriesName} • S%02dE%02d".format(seasonNum, episodeNum)
+                parsed.year > 0 -> "${parsed.cleanedTitle} (${parsed.year})"
+                else -> parsed.cleanedTitle
+            }
+
+            val hasConfidentTmdb = tmdb != null && !tmdb.noMatch && tmdb.tmdbId > 0L && tmdb.title.isNotBlank()
+            val tmdbDisplayTitle = if (hasConfidentTmdb) {
+                if (resolvedClass == VideoClassification.SERIES_EPISODE && seasonNum != null && episodeNum != null) {
+                    "${tmdb!!.title} • S%02dE%02d".format(seasonNum, episodeNum)
+                } else {
+                    tmdb!!.title
                 }
-                else -> parsed.cleanedTitle.ifBlank { item.title }
+            } else {
+                rawFileNameNoExt
+            }
+
+            val displayTitle = when (titleOverrideMode) {
+                VideoItemTitleOverride.CUSTOM -> customTitle.ifBlank { rawFileNameNoExt }
+                VideoItemTitleOverride.FILE_NAME -> rawFileNameNoExt
+                VideoItemTitleOverride.CLEANED_NAME -> cleanedDisplayTitle
+                VideoItemTitleOverride.GLOBAL -> when (titleDisplayMode) {
+                    VideoTitleDisplayMode.FILE_NAME -> rawFileNameNoExt
+                    VideoTitleDisplayMode.CLEANED_NAME -> cleanedDisplayTitle
+                    VideoTitleDisplayMode.TMDB_TITLE -> tmdbDisplayTitle
+                }
             }
 
             val hist = historyByUri[item.uri]
@@ -126,8 +174,11 @@ object VideoCollectionsBuilder {
                 seriesName = seriesName,
                 seasonNumber = seasonNum,
                 episodeNumber = episodeNum,
+                rawFileNameNoExt = rawFileNameNoExt,
                 cleanedTitle = parsed.cleanedTitle,
                 displayTitle = displayTitle,
+                titleOverrideMode = titleOverrideMode,
+                customTitle = customTitle,
                 effectiveYear = effectiveYear,
                 overview = tmdb?.overview.orEmpty(),
                 genres = tmdb?.genres.orEmpty(),
@@ -142,6 +193,8 @@ object VideoCollectionsBuilder {
                 posterLargePath = posterLarge,
                 backdropLocalPath = backdrop,
                 autoThumbPath = autoThumb,
+                landscapeThumbUri = landscapeThumbUri,
+                posterThumbUri = posterThumbUri,
                 preferredCardArtUri = preferredCardArt,
                 preferredDetailPosterUri = preferredDetailPoster,
                 preferredDetailBackdropUri = preferredBackdrop,
@@ -296,7 +349,7 @@ object VideoCollectionsBuilder {
                 .map { (seasonNum, eps) ->
                     val sortedEps = eps.sortedWith(
                         compareBy<VideoEnrichedItem> { it.episodeNumber ?: Int.MAX_VALUE }
-                            .thenBy { it.mediaItem.title.lowercase() }
+                            .thenBy { it.displayTitle.lowercase() }
                     ).map { ep ->
                         val epCode = if (ep.episodeNumber != null) {
                             "S%02dE%02d".format(seasonNum, ep.episodeNumber)
@@ -320,8 +373,8 @@ object VideoCollectionsBuilder {
                 }
 
             val orderedEpisodes = seasons.flatMap { s -> s.episodes.map { it.item } }
-            val posterUri = groupItems.firstNotNullOfOrNull { it.preferredCardArtUri }
-            val backdropUri = groupItems.firstNotNullOfOrNull { it.preferredDetailBackdropUri } ?: posterUri
+            val posterUri = groupItems.firstNotNullOfOrNull { it.posterThumbUri ?: it.preferredCardArtUri }
+            val backdropUri = groupItems.firstNotNullOfOrNull { it.landscapeThumbUri ?: it.preferredDetailBackdropUri } ?: posterUri
             val allCombined = groupItems.all { it.classification == VideoClassification.COMBINED_SERIES }
 
             SeriesCollection(

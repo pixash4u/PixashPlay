@@ -28,20 +28,29 @@ import com.example.data.model.SubtitleSizeOption
 import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.TabScrollPosition
 import com.example.data.model.ThemeMode
+import com.example.data.model.VideoCardShape
 import com.example.data.model.VideoClassificationThresholds
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoThumbnailPositionOption
+import com.example.data.model.VideoTitleDisplayMode
 import com.example.data.model.VideoViewMode
 import com.example.data.model.VideosChip
 import com.example.data.model.VolumeBoostOption
 import com.example.data.model.decodeHiddenSongsHomeRows
 import com.example.data.model.decodeSongsHomeRowOrder
+import com.example.data.model.decodeVideoCardShapes
+import com.example.data.model.decodeVideoCardsPerRow
 import com.example.data.model.decodeVideoViewModes
+import com.example.data.model.defaultVideoCardShapesMap
+import com.example.data.model.defaultVideoCardsPerRowMap
 import com.example.data.model.defaultVideoViewModesMap
 import com.example.data.model.encodeHiddenSongsHomeRows
 import com.example.data.model.encodeSongsHomeRowOrder
+import com.example.data.model.encodeVideoCardShapes
+import com.example.data.model.encodeVideoCardsPerRow
 import com.example.data.model.encodeVideoViewModes
 import com.example.data.model.normalizeSongsHomeRowOrder
+import com.example.data.model.sanitizeVideoCardsPerRow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -87,6 +96,9 @@ data class UserPreferences(
     val topTracksMinPlays: Int = 2,
     val lastVideosChip: VideosChip = VideosChip.HOME,
     val videoViewModes: Map<VideosChip, VideoViewMode> = defaultVideoViewModesMap(),
+    val videoCardShapes: Map<VideosChip, VideoCardShape> = defaultVideoCardShapesMap(),
+    val videoCardsPerRow: Map<VideosChip, Int> = defaultVideoCardsPerRowMap(),
+    val videoTitleDisplayMode: VideoTitleDisplayMode = VideoTitleDisplayMode.FILE_NAME,
     val videoThumbnailPosition: VideoThumbnailPositionOption = VideoThumbnailPositionOption.AUTO,
     val videoClassificationThresholds: VideoClassificationThresholds = VideoClassificationThresholds(),
     val fetchTmdbPosters: Boolean = true,
@@ -150,6 +162,9 @@ class PreferencesRepository(private val context: Context) {
         val TOP_TRACKS_MIN_PLAYS = intPreferencesKey("top_tracks_min_plays")
         val LAST_VIDEOS_CHIP = stringPreferencesKey("last_videos_chip")
         val VIDEO_VIEW_MODES = stringPreferencesKey("video_view_modes")
+        val VIDEO_CARD_SHAPES = stringPreferencesKey("video_card_shapes")
+        val VIDEO_CARDS_PER_ROW = stringPreferencesKey("video_cards_per_row")
+        val VIDEO_TITLE_DISPLAY_MODE = stringPreferencesKey("video_title_display_mode")
         val VIDEO_THUMB_POSITION = stringPreferencesKey("video_thumb_position")
         val VIDEO_MOVIE_MIN_MIN = intPreferencesKey("video_movie_min_min")
         val VIDEO_MOVIE_MAX_MIN = intPreferencesKey("video_movie_max_min")
@@ -257,6 +272,11 @@ class PreferencesRepository(private val context: Context) {
                 runCatching { VideosChip.valueOf(it) }.getOrNull()
             } ?: VideosChip.HOME,
             videoViewModes = decodeVideoViewModes(prefs[Keys.VIDEO_VIEW_MODES]),
+            videoCardShapes = decodeVideoCardShapes(prefs[Keys.VIDEO_CARD_SHAPES]),
+            videoCardsPerRow = decodeVideoCardsPerRow(prefs[Keys.VIDEO_CARDS_PER_ROW]),
+            videoTitleDisplayMode = prefs[Keys.VIDEO_TITLE_DISPLAY_MODE]?.let {
+                runCatching { VideoTitleDisplayMode.valueOf(it) }.getOrNull()
+            } ?: VideoTitleDisplayMode.FILE_NAME,
             videoThumbnailPosition = prefs[Keys.VIDEO_THUMB_POSITION]?.let {
                 runCatching { VideoThumbnailPositionOption.valueOf(it) }.getOrNull()
             } ?: VideoThumbnailPositionOption.AUTO,
@@ -497,6 +517,44 @@ class PreferencesRepository(private val context: Context) {
             val current = decodeVideoViewModes(prefs[Keys.VIDEO_VIEW_MODES]).toMutableMap()
             current[chip] = mode
             prefs[Keys.VIDEO_VIEW_MODES] = encodeVideoViewModes(current)
+        }
+    }
+
+    suspend fun setVideoCardShape(chip: VideosChip, shape: VideoCardShape) {
+        context.pixashDataStore.edit { prefs ->
+            val current = decodeVideoCardShapes(prefs[Keys.VIDEO_CARD_SHAPES]).toMutableMap()
+            current[chip] = shape
+            prefs[Keys.VIDEO_CARD_SHAPES] = encodeVideoCardShapes(current)
+        }
+    }
+
+    suspend fun setVideoCardShapeForAllChips(shape: VideoCardShape) {
+        context.pixashDataStore.edit { prefs ->
+            val updated = VideosChip.entries.associateWith { shape }
+            prefs[Keys.VIDEO_CARD_SHAPES] = encodeVideoCardShapes(updated)
+        }
+    }
+
+    suspend fun setVideoCardsPerRow(chip: VideosChip, count: Int) {
+        val clean = sanitizeVideoCardsPerRow(count)
+        context.pixashDataStore.edit { prefs ->
+            val current = decodeVideoCardsPerRow(prefs[Keys.VIDEO_CARDS_PER_ROW]).toMutableMap()
+            current[chip] = clean
+            prefs[Keys.VIDEO_CARDS_PER_ROW] = encodeVideoCardsPerRow(current)
+        }
+    }
+
+    suspend fun setVideoCardsPerRowForAllChips(count: Int) {
+        val clean = sanitizeVideoCardsPerRow(count)
+        context.pixashDataStore.edit { prefs ->
+            val updated = VideosChip.entries.associateWith { clean }
+            prefs[Keys.VIDEO_CARDS_PER_ROW] = encodeVideoCardsPerRow(updated)
+        }
+    }
+
+    suspend fun setVideoTitleDisplayMode(mode: VideoTitleDisplayMode) {
+        context.pixashDataStore.edit {
+            it[Keys.VIDEO_TITLE_DISPLAY_MODE] = mode.name
         }
     }
 

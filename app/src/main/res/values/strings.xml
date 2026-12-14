@@ -166,6 +166,7 @@
     <string name="menu_track_details">Track details</string>
     <string name="menu_video_details">Video details</string>
     <string name="menu_set_video_type">Set as… / Series info</string>
+    <string name="menu_video_title_override">Display title…</string>
     <string name="menu_fix_tmdb_match">Fix match (TMDB)</string>
     <string name="menu_dont_fetch_tmdb">Don\'t fetch poster for this video</string>
     <string name="menu_allow_tmdb_fetch">Allow online poster fetch</string>

@@ -99,6 +99,7 @@ import com.example.ui.components.TmdbFixMatchDialog
 import com.example.ui.components.TrimAudioDialog
 import com.example.ui.components.VideoFramePickerDialog
 import com.example.ui.components.VideoQueueBottomSheet
+import com.example.ui.components.VideoTitleOverrideDialog
 import com.example.ui.screens.CrashReportDialog
 import com.example.ui.screens.CustomizeScreen
 import com.example.ui.screens.LibraryScreen
@@ -405,6 +406,7 @@ private fun PixashRoot(
     var thumbnailSourceTarget by remember { mutableStateOf<MediaItemModel?>(null) }
     var framePickerTarget by remember { mutableStateOf<MediaItemModel?>(null) }
     var setVideoTypeTarget by remember { mutableStateOf<MediaItemModel?>(null) }
+    var titleOverrideTarget by remember { mutableStateOf<MediaItemModel?>(null) }
     var fixMatchTarget by remember { mutableStateOf<MediaItemModel?>(null) }
     var folderOptionsTarget by remember { mutableStateOf<FolderGroup?>(null) }
     var renameFolderTarget by remember { mutableStateOf<FolderGroup?>(null) }
@@ -879,6 +881,11 @@ private fun PixashRoot(
                         onRebuildCollections = libraryViewModel::rebuildCollections,
                         onSelectVideosChip = libraryViewModel::selectVideosChip,
                         onChangeVideoViewMode = libraryViewModel::setVideoViewMode,
+                        onChangeVideoCardShape = libraryViewModel::setVideoCardShape,
+                        onChangeVideoCardsPerRow = libraryViewModel::setVideoCardsPerRow,
+                        onSelectVideoCardShapeAll = libraryViewModel::setVideoCardShapeForAllChips,
+                        onSelectVideoCardsPerRowAll = libraryViewModel::setVideoCardsPerRowForAllChips,
+                        onSelectVideoTitleDisplayMode = libraryViewModel::setVideoTitleDisplayMode,
                         onPlayVideoQueue = { item, queue -> playVideoItem(item, queue) },
                         onToggleUseVideoFrameOverride = libraryViewModel::toggleUseVideoFrameOverride,
                         onRequestVisibleVideoThumb = libraryViewModel::requestVisibleVideoThumbnail,
@@ -1021,6 +1028,9 @@ private fun PixashRoot(
                         onRebuildCollections = libraryViewModel::rebuildCollections,
                         onSelectVideoThumbnailPosition = libraryViewModel::setVideoThumbnailPosition,
                         onRegenerateVideoThumbnails = libraryViewModel::regenerateVideoThumbnails,
+                        onSelectVideoTitleDisplayMode = libraryViewModel::setVideoTitleDisplayMode,
+                        onSelectVideoCardShapeAll = libraryViewModel::setVideoCardShapeForAllChips,
+                        onSelectVideoCardsPerRowAll = libraryViewModel::setVideoCardsPerRowForAllChips,
                         onUpdateVideoClassificationThresholds = libraryViewModel::setVideoClassificationThresholds,
                         onSetFetchTmdbPosters = libraryViewModel::setFetchTmdbPosters,
                         onSetTmdbWifiOnly = libraryViewModel::setTmdbWifiOnly,
@@ -1272,7 +1282,9 @@ private fun PixashRoot(
             onShowDetails = { detailsItem = item },
             onDelete = { deleteTarget = item },
             dontFetchTmdb = enrichedItem?.dontFetchTmdb ?: false,
+            displayTitleOverride = enrichedItem?.displayTitle,
             onSetVideoClassification = { setVideoTypeTarget = item },
+            onEditVideoTitleOverride = { titleOverrideTarget = item },
             onFixTmdbMatch = { fixMatchTarget = item },
             onToggleDontFetchTmdb = { libraryViewModel.toggleDontFetchTmdb(item) },
             onDismiss = { optionsItem = null }
@@ -1448,6 +1460,19 @@ private fun PixashRoot(
                 libraryViewModel.setVideoSeriesInfo(target, seriesName, season, episode)
             },
             onDismiss = { setVideoTypeTarget = null }
+        )
+    }
+
+    titleOverrideTarget?.let { target ->
+        val enriched = libraryState.videosCollections.enrichedByUri[target.uri]
+        VideoTitleOverrideDialog(
+            item = target,
+            enriched = enriched,
+            globalMode = libraryState.videoTitleDisplayMode,
+            onSave = { overrideMode, custom ->
+                libraryViewModel.setVideoTitleOverride(target, overrideMode, custom)
+            },
+            onDismiss = { titleOverrideTarget = null }
         )
     }
 

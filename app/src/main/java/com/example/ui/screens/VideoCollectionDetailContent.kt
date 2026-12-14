@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -28,14 +29,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.VideoFile
+import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +68,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.model.MediaItemModel
 import com.example.data.model.SeriesCollection
+import com.example.data.model.VideoCardShape
 import com.example.data.model.VideoChapter
 import com.example.data.model.VideoClassification
 import com.example.data.model.VideoCollectionDetail
@@ -71,6 +80,7 @@ import com.example.data.model.VideosChip
 import com.example.data.model.VideosCollectionsData
 import com.example.data.model.formatDuration
 import com.example.data.model.formatFileSize
+import com.example.data.model.resolveEffectiveVideoColumns
 import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.LiquidGlassPill
 import com.example.ui.components.LiquidGlassSurface
@@ -93,6 +103,8 @@ fun VideoCollectionDetailContent(
     favoriteUris: Set<String>,
     thumbOption: VideoThumbnailPositionOption,
     folderViewMode: VideoViewMode,
+    folderCardShape: VideoCardShape = VideoCardShape.LANDSCAPE_16_9,
+    folderCardsPerRow: Int = 0,
     bottomPadding: Dp,
     onBack: () -> Unit,
     onPlayVideoQueue: (MediaItemModel, List<MediaItemModel>) -> Unit,
@@ -100,6 +112,8 @@ fun VideoCollectionDetailContent(
     onMoreClick: (MediaItemModel) -> Unit,
     onToggleUseFrameOverride: (MediaItemModel) -> Unit,
     onChangeFolderViewMode: (VideoViewMode) -> Unit,
+    onChangeFolderCardShape: (VideoCardShape) -> Unit = {},
+    onChangeFolderCardsPerRow: (Int) -> Unit = {},
     onRequestAutoThumb: (MediaItemModel) -> Unit
 ) {
     BackHandler { onBack() }
@@ -161,6 +175,8 @@ fun VideoCollectionDetailContent(
                 favoriteUris = favoriteUris,
                 thumbOption = thumbOption,
                 viewMode = folderViewMode,
+                cardShape = folderCardShape,
+                cardsPerRow = folderCardsPerRow,
                 bottomPadding = bottomPadding,
                 onBack = onBack,
                 onPlayVideo = { item ->
@@ -169,6 +185,8 @@ fun VideoCollectionDetailContent(
                 onToggleFavorite = onToggleFavorite,
                 onMoreClick = onMoreClick,
                 onChangeViewMode = onChangeFolderViewMode,
+                onChangeCardShape = onChangeFolderCardShape,
+                onChangeCardsPerRow = onChangeFolderCardsPerRow,
                 onRequestAutoThumb = onRequestAutoThumb
             )
         }
@@ -191,7 +209,12 @@ private fun MovieDetailScreen(
 ) {
     val glass = LocalPixashColors.current
     val context = LocalContext.current
-    ObserveVisibleVideoThumb(movie, thumbOption, onRequestAutoThumb)
+    ObserveVisibleVideoThumb(
+        item = movie,
+        thumbOption = thumbOption,
+        cardShape = VideoCardShape.LANDSCAPE_16_9,
+        onRequestAutoThumb = onRequestAutoThumb
+    )
 
     var chapters by remember(movie.mediaItem.uri) { mutableStateOf<List<VideoChapter>>(emptyList()) }
     LaunchedEffect(movie.mediaItem.uri) {
@@ -815,15 +838,20 @@ private fun FolderVideosDetailScreen(
     favoriteUris: Set<String>,
     thumbOption: VideoThumbnailPositionOption,
     viewMode: VideoViewMode,
+    cardShape: VideoCardShape,
+    cardsPerRow: Int,
     bottomPadding: Dp,
     onBack: () -> Unit,
     onPlayVideo: (VideoEnrichedItem) -> Unit,
     onToggleFavorite: (MediaItemModel) -> Unit,
     onMoreClick: (MediaItemModel) -> Unit,
     onChangeViewMode: (VideoViewMode) -> Unit,
+    onChangeCardShape: (VideoCardShape) -> Unit,
+    onChangeCardsPerRow: (Int) -> Unit,
     onRequestAutoThumb: (MediaItemModel) -> Unit
 ) {
     val glass = LocalPixashColors.current
+    var showFolderLayoutMenu by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -894,82 +922,205 @@ private fun FolderVideosDetailScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            VideoViewMode.entries.forEach { mode ->
-                val selected = mode == viewMode
-                LiquidGlassPill(
-                    selected = selected,
-                    onClick = { onChangeViewMode(mode) },
-                    modifier = Modifier.height(34.dp)
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                VideoViewMode.entries.forEach { mode ->
+                    val selected = mode == viewMode
+                    LiquidGlassPill(
+                        selected = selected,
+                        onClick = { onChangeViewMode(mode) },
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Text(
+                            text = mode.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (selected) glass.onSelectedContainer else glass.textPrimary,
+                            modifier = Modifier.padding(horizontal = 10.dp)
+                        )
+                    }
+                }
+            }
+
+            Box {
+                LiquidGlassIconButton(
+                    onClick = { showFolderLayoutMenu = true },
+                    size = 36.dp,
+                    highlighted = showFolderLayoutMenu,
+                    modifier = Modifier.testTag("folder_video_view_mode_toggle")
+                ) {
+                    Icon(
+                        imageVector = when (viewMode) {
+                            VideoViewMode.POSTER_GRID -> Icons.Rounded.GridView
+                            VideoViewMode.LIST -> Icons.AutoMirrored.Rounded.ViewList
+                            VideoViewMode.LARGE_CARDS -> Icons.Rounded.ViewAgenda
+                        },
+                        contentDescription = "Card layout options",
+                        tint = if (showFolderLayoutMenu) glass.onSelectedContainer else glass.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                DropdownMenu(
+                    expanded = showFolderLayoutMenu,
+                    onDismissRequest = { showFolderLayoutMenu = false },
+                    containerColor = glass.cardColor,
+                    shape = RoundedCornerShape(18.dp)
                 ) {
                     Text(
-                        text = mode.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (selected) glass.onSelectedContainer else glass.textPrimary,
-                        modifier = Modifier.padding(horizontal = 10.dp)
+                        text = "Card shape",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = glass.textSecondary,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
                     )
+                    VideoCardShape.entries.forEach { shape ->
+                        val selected = shape == cardShape
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = shape.label,
+                                    color = if (selected) glass.accentGlow else glass.textPrimary,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            },
+                            trailingIcon = if (selected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = glass.accentGlow,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else null,
+                            onClick = {
+                                showFolderLayoutMenu = false
+                                onChangeCardShape(shape)
+                            },
+                            modifier = Modifier.testTag("folder_menu_shape_${shape.name.lowercase()}")
+                        )
+                    }
+
+                    HorizontalDivider(
+                        color = glass.dividerColor,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+
+                    Text(
+                        text = "Cards per row",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = glass.textSecondary,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                    )
+                    listOf(
+                        0 to "Auto (3 portrait / 4 landscape)",
+                        2 to "2 per row",
+                        3 to "3 per row",
+                        4 to "4 per row",
+                        5 to "5 per row"
+                    ).forEach { (cols, label) ->
+                        val selected = cardsPerRow == cols
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = label,
+                                    color = if (selected) glass.accentGlow else glass.textPrimary,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            },
+                            trailingIcon = if (selected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = glass.accentGlow,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else null,
+                            onClick = {
+                                showFolderLayoutMenu = false
+                                onChangeCardsPerRow(cols)
+                                if (viewMode != VideoViewMode.POSTER_GRID) {
+                                    onChangeViewMode(VideoViewMode.POSTER_GRID)
+                                }
+                            },
+                            modifier = Modifier.testTag("folder_menu_cols_$cols")
+                        )
+                    }
                 }
             }
         }
 
-        val cols = when (viewMode) {
-            VideoViewMode.POSTER_GRID -> GridCells.Adaptive(minSize = 136.dp)
-            VideoViewMode.LIST, VideoViewMode.LARGE_CARDS -> GridCells.Fixed(1)
-        }
-        LazyVerticalGrid(
-            columns = cols,
-            contentPadding = PaddingValues(
-                start = 14.dp,
-                end = 14.dp,
-                top = 8.dp,
-                bottom = bottomPadding
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            items(
-                items = folder.videos,
-                key = { it.mediaItem.uri }
-            ) { item ->
-                when (viewMode) {
-                    VideoViewMode.POSTER_GRID -> VideoPosterCard(
-                        item = item,
-                        thumbOption = thumbOption,
-                        isFavorite = item.mediaItem.uri in favoriteUris,
-                        isMultiSelectMode = false,
-                        isSelected = false,
-                        onClick = { onPlayVideo(item) },
-                        onLongClick = {},
-                        onToggleFavorite = { onToggleFavorite(item.mediaItem) },
-                        onMoreClick = { onMoreClick(item.mediaItem) },
-                        onRequestAutoThumb = onRequestAutoThumb
-                    )
-                    VideoViewMode.LARGE_CARDS -> VideoLargeCard(
-                        item = item,
-                        thumbOption = thumbOption,
-                        isFavorite = item.mediaItem.uri in favoriteUris,
-                        isMultiSelectMode = false,
-                        isSelected = false,
-                        onClick = { onPlayVideo(item) },
-                        onLongClick = {},
-                        onToggleFavorite = { onToggleFavorite(item.mediaItem) },
-                        onMoreClick = { onMoreClick(item.mediaItem) },
-                        onRequestAutoThumb = onRequestAutoThumb
-                    )
-                    VideoViewMode.LIST -> VideoOttListRowCard(
-                        item = item,
-                        thumbOption = thumbOption,
-                        isFavorite = item.mediaItem.uri in favoriteUris,
-                        isMultiSelectMode = false,
-                        isSelected = false,
-                        onClick = { onPlayVideo(item) },
-                        onLongClick = {},
-                        onToggleFavorite = { onToggleFavorite(item.mediaItem) },
-                        onMoreClick = { onMoreClick(item.mediaItem) },
-                        onRequestAutoThumb = onRequestAutoThumb
-                    )
+        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            val isLandscapeContainer = maxWidth > maxHeight
+            val effectiveCols = resolveEffectiveVideoColumns(cardsPerRow, isLandscapeContainer)
+            val cols = when (viewMode) {
+                VideoViewMode.POSTER_GRID -> GridCells.Fixed(effectiveCols)
+                VideoViewMode.LARGE_CARDS -> if (isLandscapeContainer) GridCells.Fixed(2) else GridCells.Fixed(1)
+                VideoViewMode.LIST -> GridCells.Fixed(1)
+            }
+            LazyVerticalGrid(
+                columns = cols,
+                contentPadding = PaddingValues(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = 6.dp,
+                    bottom = bottomPadding
+                ),
+                verticalArrangement = Arrangement.spacedBy(if (viewMode == VideoViewMode.LIST) 6.dp else 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(
+                    items = folder.videos,
+                    key = { it.mediaItem.uri }
+                ) { item ->
+                    when (viewMode) {
+                        VideoViewMode.POSTER_GRID -> VideoPosterCard(
+                            item = item,
+                            thumbOption = thumbOption,
+                            isFavorite = item.mediaItem.uri in favoriteUris,
+                            isMultiSelectMode = false,
+                            isSelected = false,
+                            onClick = { onPlayVideo(item) },
+                            onLongClick = {},
+                            onToggleFavorite = { onToggleFavorite(item.mediaItem) },
+                            onMoreClick = { onMoreClick(item.mediaItem) },
+                            onRequestAutoThumb = onRequestAutoThumb,
+                            cardShape = cardShape
+                        )
+                        VideoViewMode.LARGE_CARDS -> VideoLargeCard(
+                            item = item,
+                            thumbOption = thumbOption,
+                            isFavorite = item.mediaItem.uri in favoriteUris,
+                            isMultiSelectMode = false,
+                            isSelected = false,
+                            onClick = { onPlayVideo(item) },
+                            onLongClick = {},
+                            onToggleFavorite = { onToggleFavorite(item.mediaItem) },
+                            onMoreClick = { onMoreClick(item.mediaItem) },
+                            onRequestAutoThumb = onRequestAutoThumb
+                        )
+                        VideoViewMode.LIST -> VideoOttListRowCard(
+                            item = item,
+                            thumbOption = thumbOption,
+                            isFavorite = item.mediaItem.uri in favoriteUris,
+                            isMultiSelectMode = false,
+                            isSelected = false,
+                            onClick = { onPlayVideo(item) },
+                            onLongClick = {},
+                            onToggleFavorite = { onToggleFavorite(item.mediaItem) },
+                            onMoreClick = { onMoreClick(item.mediaItem) },
+                            onRequestAutoThumb = onRequestAutoThumb
+                        )
+                    }
                 }
             }
         }

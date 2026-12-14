@@ -12,9 +12,27 @@ enum class VideosChip(val label: String) {
 }
 
 enum class VideoViewMode(val label: String) {
-    POSTER_GRID("Poster grid"),
+    POSTER_GRID("Grid"),
     LIST("List"),
     LARGE_CARDS("Large cards")
+}
+
+enum class VideoCardShape(val label: String) {
+    LANDSCAPE_16_9("Landscape 16:9"),
+    POSTER_2_3("Poster 2:3")
+}
+
+enum class VideoTitleDisplayMode(val label: String) {
+    FILE_NAME("File name"),
+    CLEANED_NAME("Cleaned name"),
+    TMDB_TITLE("TMDB title")
+}
+
+enum class VideoItemTitleOverride(val label: String) {
+    GLOBAL("Use global setting"),
+    FILE_NAME("File name"),
+    CLEANED_NAME("Cleaned name"),
+    CUSTOM("Custom")
 }
 
 enum class VideoClassification(val label: String, val shortBadge: String) {
@@ -60,8 +78,8 @@ fun defaultVideoViewModeForChip(chip: VideosChip): VideoViewMode = when (chip) {
     VideosChip.MOVIES -> VideoViewMode.POSTER_GRID
     VideosChip.SERIES -> VideoViewMode.POSTER_GRID
     VideosChip.FOLDERS -> VideoViewMode.POSTER_GRID
-    VideosChip.ALL_VIDEOS -> VideoViewMode.LIST
-    VideosChip.CONTINUE_WATCHING -> VideoViewMode.LARGE_CARDS
+    VideosChip.ALL_VIDEOS -> VideoViewMode.POSTER_GRID
+    VideosChip.CONTINUE_WATCHING -> VideoViewMode.POSTER_GRID
 }
 
 fun defaultVideoViewModesMap(): Map<VideosChip, VideoViewMode> =
@@ -90,6 +108,89 @@ fun encodeVideoViewModes(map: Map<VideosChip, VideoViewMode>): String {
     }
 }
 
+fun defaultVideoCardShapesMap(): Map<VideosChip, VideoCardShape> =
+    VideosChip.entries.associateWith { VideoCardShape.LANDSCAPE_16_9 }
+
+fun decodeVideoCardShapes(raw: String?): Map<VideosChip, VideoCardShape> {
+    val base = defaultVideoCardShapesMap().toMutableMap()
+    if (raw.isNullOrBlank()) return base
+    raw.split("|").forEach { entry ->
+        val parts = entry.split(":")
+        if (parts.size == 2) {
+            val chip = runCatching { VideosChip.valueOf(parts[0].trim()) }.getOrNull()
+            val shape = runCatching { VideoCardShape.valueOf(parts[1].trim()) }.getOrNull()
+            if (chip != null && shape != null) {
+                base[chip] = shape
+            }
+        }
+    }
+    return base
+}
+
+fun encodeVideoCardShapes(map: Map<VideosChip, VideoCardShape>): String {
+    return VideosChip.entries.joinToString("|") { chip ->
+        val shape = map[chip] ?: VideoCardShape.LANDSCAPE_16_9
+        "${chip.name}:${shape.name}"
+    }
+}
+
+/**
+ * Value `0` means Auto (3 columns in portrait container, 4 columns in landscape container).
+ * Explicit values `2..5` pin that column count regardless of orientation.
+ */
+fun defaultVideoCardsPerRowMap(): Map<VideosChip, Int> =
+    VideosChip.entries.associateWith { 0 }
+
+fun sanitizeVideoCardsPerRow(count: Int): Int =
+    if (count in 2..5) count else 0
+
+fun resolveEffectiveVideoColumns(configuredCount: Int, isLandscapeContainer: Boolean): Int {
+    return if (configuredCount in 2..5) {
+        configuredCount
+    } else if (isLandscapeContainer) {
+        4
+    } else {
+        3
+    }
+}
+
+fun decodeVideoCardsPerRow(raw: String?): Map<VideosChip, Int> {
+    val base = defaultVideoCardsPerRowMap().toMutableMap()
+    if (raw.isNullOrBlank()) return base
+    raw.split("|").forEach { entry ->
+        val parts = entry.split(":")
+        if (parts.size == 2) {
+            val chip = runCatching { VideosChip.valueOf(parts[0].trim()) }.getOrNull()
+            val count = parts[1].trim().toIntOrNull()
+            if (chip != null && count != null) {
+                base[chip] = sanitizeVideoCardsPerRow(count)
+            }
+        }
+    }
+    return base
+}
+
+fun encodeVideoCardsPerRow(map: Map<VideosChip, Int>): String {
+    return VideosChip.entries.joinToString("|") { chip ->
+        val count = sanitizeVideoCardsPerRow(map[chip] ?: 0)
+        "${chip.name}:$count"
+    }
+}
+
+fun extractFileNameWithoutExtension(item: MediaItemModel): String {
+    val raw = item.displayName.takeIf { it.isNotBlank() }
+        ?: item.filePath.substringAfterLast('/').takeIf { it.isNotBlank() }
+        ?: item.title
+    val trimmed = raw.trim()
+    val dotIdx = trimmed.lastIndexOf('.')
+    val stripped = if (dotIdx > 0 && trimmed.length - dotIdx <= 7) {
+        trimmed.substring(0, dotIdx)
+    } else {
+        trimmed
+    }
+    return stripped.ifBlank { item.title.ifBlank { "Video" } }
+}
+
 @Immutable
 data class ParsedVideoFilename(
     val cleanedTitle: String,
@@ -97,7 +198,8 @@ data class ParsedVideoFilename(
     val seriesName: String? = null,
     val season: Int? = null,
     val episode: Int? = null,
-    val hasEpisodePattern: Boolean = false
+    val hasEpisodePattern: Boolean = false,
+    val isFallbackToRaw: Boolean = false
 )
 
 @Immutable
@@ -136,8 +238,11 @@ data class VideoEnrichedItem(
     val seriesName: String = "",
     val seasonNumber: Int? = null,
     val episodeNumber: Int? = null,
+    val rawFileNameNoExt: String = extractFileNameWithoutExtension(mediaItem),
     val cleanedTitle: String = mediaItem.title,
-    val displayTitle: String = mediaItem.title,
+    val displayTitle: String = rawFileNameNoExt,
+    val titleOverrideMode: VideoItemTitleOverride = VideoItemTitleOverride.GLOBAL,
+    val customTitle: String = "",
     val effectiveYear: Int = mediaItem.year,
     val overview: String = "",
     val genres: String = "",
@@ -152,6 +257,8 @@ data class VideoEnrichedItem(
     val posterLargePath: String? = null,
     val backdropLocalPath: String? = null,
     val autoThumbPath: String? = null,
+    val landscapeThumbUri: String? = null,
+    val posterThumbUri: String? = null,
     val preferredCardArtUri: String? = null,
     val preferredDetailPosterUri: String? = null,
     val preferredDetailBackdropUri: String? = null,
@@ -161,6 +268,11 @@ data class VideoEnrichedItem(
 ) {
     val watchedFraction: Float
         get() = computeWatchedFraction(lastPositionMs, mediaItem.durationMs)
+
+    fun cardArtForShape(shape: VideoCardShape): String? = when (shape) {
+        VideoCardShape.LANDSCAPE_16_9 -> landscapeThumbUri ?: preferredCardArtUri
+        VideoCardShape.POSTER_2_3 -> posterThumbUri ?: preferredCardArtUri
+    }
 }
 
 @Immutable

@@ -1761,4 +1761,162 @@ class PixashUnitTests {
         // Continue watching includes partially watched episode
         assertEquals(listOf(ep1.uri), built.continueWatching.map { it.mediaItem.uri })
     }
+
+    @Test
+    fun videoFilenameClassifier_stripsWebsitePrefixesAndRejectsShortJunkFragments() {
+        val thunderbolts = com.example.data.video.VideoFilenameClassifier.parseFilename(
+            "HDHub4u.Tv - Thunderbolts (2025) 1080p Hindi + English WEB-DL x264 ESub.mkv"
+        )
+        assertEquals("Thunderbolts", thunderbolts.cleanedTitle)
+        assertEquals(2025, thunderbolts.year)
+        assertFalse(thunderbolts.isFallbackToRaw)
+
+        val avatar = com.example.data.video.VideoFilenameClassifier.parseFilename(
+            "MovieNestBD.Com_Avatar.The.Way.of.Water.2022.4K.HEVC.mp4"
+        )
+        assertEquals("Avatar The Way of Water", avatar.cleanedTitle)
+        assertEquals(2022, avatar.year)
+        assertFalse(avatar.isFallbackToRaw)
+
+        val nineteen17 = com.example.data.video.VideoFilenameClassifier.parseFilename(
+            "1917 (2019) 1080p BluRay.mkv"
+        )
+        assertEquals("1917", nineteen17.cleanedTitle)
+        assertEquals(2019, nineteen17.year)
+        assertFalse(nineteen17.isFallbackToRaw)
+
+        val shortAg = com.example.data.video.VideoFilenameClassifier.parseFilename("Ag.1080p.mkv")
+        assertTrue(shortAg.isFallbackToRaw)
+        assertTrue(shortAg.cleanedTitle != "Ag")
+
+        val shortMs = com.example.data.video.VideoFilenameClassifier.parseFilename("HDHub4u.Tv - MS.mp4")
+        assertTrue(shortMs.isFallbackToRaw)
+        assertTrue(shortMs.cleanedTitle != "MS")
+
+        val domainOnly = com.example.data.video.VideoFilenameClassifier.parseFilename("www.site.com.1080p.x264.mkv")
+        assertTrue(domainOnly.isFallbackToRaw)
+        assertTrue(domainOnly.cleanedTitle != "Tv")
+    }
+
+    @Test
+    fun videoCollectionsBuilder_respectsTitleDisplayModesOverridesAndCardShapes() {
+        fun makeVideo(id: Long, displayName: String, folder: String = "Movies") = MediaItemModel(
+            id = id,
+            uri = "content://video/$id",
+            title = displayName,
+            artist = folder,
+            album = folder,
+            albumArtUri = "content://scanner/$id",
+            durationMs = 7_200_000L,
+            sizeBytes = 1_500_000_000L,
+            dateAddedSec = 1_750_000_000L + id,
+            folderName = folder,
+            folderPath = "/Videos/$folder",
+            mimeType = "video/mp4",
+            width = 1920,
+            height = 1080,
+            isVideo = true,
+            formatLabel = "1080p • MP4",
+            displayName = displayName
+        )
+
+        val matchedMovie = makeVideo(1L, "HDHub4u.Tv - Thunderbolts (2025) 1080p WEB-DL.mkv")
+        val unmatchedMovie = makeVideo(2L, "Family_Picnic_2024_Final.mp4")
+        val customMovie = makeVideo(3L, "Clip_009.mkv")
+
+        val tmdbCache = mapOf(
+            "movie|thunderbolts|2025" to com.example.data.local.TmdbCacheEntity(
+                cacheKey = "movie|thunderbolts|2025",
+                tmdbId = 986056L,
+                mediaType = "movie",
+                title = "Thunderbolts*",
+                year = 2025,
+                posterLocalPath = "content://tmdb/thunderbolts_poster",
+                backdropLocalPath = "content://tmdb/thunderbolts_backdrop"
+            )
+        )
+        val videoMeta = mapOf(
+            matchedMovie.uri to com.example.data.local.VideoMetadataEntity(
+                mediaUri = matchedMovie.uri,
+                tmdbCacheKey = "movie|thunderbolts|2025",
+                tmdbId = 986056L,
+                tmdbMediaType = "movie",
+                autoThumbPath = "content://auto/thunderbolts"
+            ),
+            customMovie.uri to com.example.data.local.VideoMetadataEntity(
+                mediaUri = customMovie.uri,
+                titleOverride = com.example.data.model.VideoItemTitleOverride.CUSTOM.name,
+                customTitle = "Summer Road Trip",
+                autoThumbPath = "content://auto/clip9"
+            )
+        )
+
+        // Default mode: FILE_NAME keeps raw file name without extension; CUSTOM override still wins
+        val fileNameBuilt = com.example.data.video.VideoCollectionsBuilder.build(
+            videos = listOf(matchedMovie, unmatchedMovie, customMovie),
+            trackMetaMap = emptyMap(),
+            videoMetaMap = videoMeta,
+            tmdbCacheMap = tmdbCache,
+            historyList = emptyList(),
+            folderPrefsMap = emptyMap(),
+            thresholds = com.example.data.model.VideoClassificationThresholds(),
+            sortOption = com.example.data.model.SortOption.NAME,
+            sortOrder = com.example.data.model.SortOrder.ASC
+        )
+        val matchedFileItem = fileNameBuilt.enrichedByUri[matchedMovie.uri]!!
+        assertEquals("HDHub4u.Tv - Thunderbolts (2025) 1080p WEB-DL", matchedFileItem.displayTitle)
+        assertEquals("Summer Road Trip", fileNameBuilt.enrichedByUri[customMovie.uri]!!.displayTitle)
+
+        // Card shape art selection: LANDSCAPE_16_9 prefers backdrop/autoThumb; POSTER_2_3 prefers poster
+        assertEquals(
+            "content://tmdb/thunderbolts_backdrop",
+            matchedFileItem.cardArtForShape(com.example.data.model.VideoCardShape.LANDSCAPE_16_9)
+        )
+        assertEquals(
+            "content://tmdb/thunderbolts_poster",
+            matchedFileItem.cardArtForShape(com.example.data.model.VideoCardShape.POSTER_2_3)
+        )
+
+        // CLEANED_NAME mode
+        val cleanedBuilt = com.example.data.video.VideoCollectionsBuilder.build(
+            videos = listOf(matchedMovie, customMovie),
+            trackMetaMap = emptyMap(),
+            videoMetaMap = videoMeta,
+            tmdbCacheMap = tmdbCache,
+            historyList = emptyList(),
+            folderPrefsMap = emptyMap(),
+            thresholds = com.example.data.model.VideoClassificationThresholds(),
+            sortOption = com.example.data.model.SortOption.NAME,
+            sortOrder = com.example.data.model.SortOrder.ASC,
+            titleDisplayMode = com.example.data.model.VideoTitleDisplayMode.CLEANED_NAME
+        )
+        assertEquals("Thunderbolts (2025)", cleanedBuilt.enrichedByUri[matchedMovie.uri]!!.displayTitle)
+        assertEquals("Summer Road Trip", cleanedBuilt.enrichedByUri[customMovie.uri]!!.displayTitle)
+
+        // TMDB_TITLE mode: uses TMDB title when confident, falls back to raw file name when unmatched
+        val tmdbBuilt = com.example.data.video.VideoCollectionsBuilder.build(
+            videos = listOf(matchedMovie, unmatchedMovie),
+            trackMetaMap = emptyMap(),
+            videoMetaMap = videoMeta,
+            tmdbCacheMap = tmdbCache,
+            historyList = emptyList(),
+            folderPrefsMap = emptyMap(),
+            thresholds = com.example.data.model.VideoClassificationThresholds(),
+            sortOption = com.example.data.model.SortOption.NAME,
+            sortOrder = com.example.data.model.SortOrder.ASC,
+            titleDisplayMode = com.example.data.model.VideoTitleDisplayMode.TMDB_TITLE
+        )
+        assertEquals("Thunderbolts*", tmdbBuilt.enrichedByUri[matchedMovie.uri]!!.displayTitle)
+        assertEquals("Family_Picnic_2024_Final", tmdbBuilt.enrichedByUri[unmatchedMovie.uri]!!.displayTitle)
+    }
+
+    @Test
+    fun videoGridColumns_resolvesAutoPortraitLandscapeAndPinnedCounts() {
+        assertEquals(3, com.example.data.model.resolveEffectiveVideoColumns(0, isLandscapeContainer = false))
+        assertEquals(4, com.example.data.model.resolveEffectiveVideoColumns(0, isLandscapeContainer = true))
+        assertEquals(2, com.example.data.model.resolveEffectiveVideoColumns(2, isLandscapeContainer = false))
+        assertEquals(4, com.example.data.model.resolveEffectiveVideoColumns(4, isLandscapeContainer = false))
+        assertEquals(5, com.example.data.model.resolveEffectiveVideoColumns(5, isLandscapeContainer = true))
+    }
 }
+

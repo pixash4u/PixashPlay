@@ -117,11 +117,13 @@ import com.example.data.model.SongsHomeRowType
 import com.example.data.model.SubtitleSizeOption
 import com.example.data.model.TabScrollPosition
 import com.example.data.model.ThemeMode
+import com.example.data.model.VideoCardShape
 import com.example.data.model.VideoClassificationThresholds
 import com.example.data.model.VideoCollectionDetail
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoFilterOption
 import com.example.data.model.VideoThumbnailPositionOption
+import com.example.data.model.VideoTitleDisplayMode
 import com.example.data.model.VideoViewMode
 import com.example.data.model.VideosChip
 import com.example.data.model.VolumeBoostOption
@@ -216,6 +218,11 @@ fun LibraryScreen(
     onRebuildCollections: () -> Unit = {},
     onSelectVideosChip: (VideosChip) -> Unit = {},
     onChangeVideoViewMode: (VideosChip, VideoViewMode) -> Unit = { _, _ -> },
+    onChangeVideoCardShape: (VideosChip, VideoCardShape) -> Unit = { _, _ -> },
+    onChangeVideoCardsPerRow: (VideosChip, Int) -> Unit = { _, _ -> },
+    onSelectVideoCardShapeAll: (VideoCardShape) -> Unit = {},
+    onSelectVideoCardsPerRowAll: (Int) -> Unit = {},
+    onSelectVideoTitleDisplayMode: (VideoTitleDisplayMode) -> Unit = {},
     onPlayVideoQueue: (MediaItemModel, List<MediaItemModel>) -> Unit = { item, _ -> onPlayVideo(item) },
     onToggleUseVideoFrameOverride: (MediaItemModel) -> Unit = {},
     onRequestVisibleVideoThumb: (MediaItemModel) -> Unit = {},
@@ -628,6 +635,8 @@ fun LibraryScreen(
                                     onSelectVideosChip(chip)
                                 },
                                 onChangeViewMode = onChangeVideoViewMode,
+                                onChangeCardShape = onChangeVideoCardShape,
+                                onChangeCardsPerRow = onChangeVideoCardsPerRow,
                                 isWide = isWideScreen,
                                 bottomPadding = bottomOverlayPadding,
                                 isMultiSelectMode = selectedMediaUris.isNotEmpty(),
@@ -704,6 +713,9 @@ fun LibraryScreen(
                                 onRebuildCollections = onRebuildCollections,
                                 onSelectVideoThumbnailPosition = onSelectVideoThumbnailPosition,
                                 onRegenerateVideoThumbnails = onRegenerateVideoThumbnails,
+                                onSelectVideoTitleDisplayMode = onSelectVideoTitleDisplayMode,
+                                onSelectVideoCardShapeAll = onSelectVideoCardShapeAll,
+                                onSelectVideoCardsPerRowAll = onSelectVideoCardsPerRowAll,
                                 onUpdateVideoClassificationThresholds = onUpdateVideoClassificationThresholds,
                                 onSetFetchTmdbPosters = onSetFetchTmdbPosters,
                                 onSetTmdbWifiOnly = onSetTmdbWifiOnly,

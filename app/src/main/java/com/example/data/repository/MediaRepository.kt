@@ -702,6 +702,44 @@ class MediaRepository(
             )
         }
 
+    suspend fun setVideoTitleOverride(
+        item: MediaItemModel,
+        overrideMode: com.example.data.model.VideoItemTitleOverride,
+        customTitle: String? = null
+    ) = withContext(Dispatchers.IO) {
+        val existing = dao.getVideoMetadata(item.uri)
+        val parsed = VideoFilenameClassifier.parseFilename(item.displayName.ifBlank { item.title }, item.year)
+        val base = existing ?: VideoMetadataEntity(
+            mediaUri = item.uri,
+            cleanedTitle = parsed.cleanedTitle,
+            extractedYear = parsed.year,
+            parsedSeriesName = parsed.seriesName,
+            parsedSeason = parsed.season,
+            parsedEpisode = parsed.episode
+        )
+        val storedOverride = when (overrideMode) {
+            com.example.data.model.VideoItemTitleOverride.GLOBAL -> null
+            com.example.data.model.VideoItemTitleOverride.FILE_NAME -> overrideMode.name
+            com.example.data.model.VideoItemTitleOverride.CLEANED_NAME -> overrideMode.name
+            com.example.data.model.VideoItemTitleOverride.CUSTOM -> {
+                val cleanCustom = customTitle?.trim()
+                if (cleanCustom.isNullOrBlank()) null else overrideMode.name
+            }
+        }
+        val storedCustom = if (storedOverride == com.example.data.model.VideoItemTitleOverride.CUSTOM.name) {
+            customTitle?.trim()
+        } else {
+            null
+        }
+        dao.upsertVideoMetadata(
+            base.copy(
+                titleOverride = storedOverride,
+                customTitle = storedCustom,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
     suspend fun extractDetails(item: MediaItemModel): MediaDetailsInfo =
         MediaEditHelper.extractMediaDetails(context, item)
 

@@ -34,16 +34,23 @@ import com.example.data.model.SubtitleSizeOption
 import com.example.data.model.TabScrollPosition
 import com.example.data.model.ThemeMode
 import com.example.data.model.TmdbSearchResult
+import com.example.data.model.VideoCardShape
 import com.example.data.model.VideoClassification
 import com.example.data.model.VideoClassificationThresholds
 import com.example.data.model.VideoDecoderMode
+import com.example.data.model.VideoEnrichedItem
 import com.example.data.model.VideoFilterOption
+import com.example.data.model.VideoItemTitleOverride
 import com.example.data.model.VideoThumbnailPositionOption
+import com.example.data.model.VideoTitleDisplayMode
 import com.example.data.model.VideoViewMode
 import com.example.data.model.VideosChip
 import com.example.data.model.VideosCollectionsData
 import com.example.data.model.VolumeBoostOption
+import com.example.data.model.defaultVideoCardShapesMap
+import com.example.data.model.defaultVideoCardsPerRowMap
 import com.example.data.model.defaultVideoViewModesMap
+import com.example.data.model.extractFileNameWithoutExtension
 import com.example.data.model.normalizeSongsHomeRowOrder
 import com.example.data.network.DiscoveredLanHost
 import com.example.data.network.LanDiscoveryHelper
@@ -225,6 +232,9 @@ data class LibraryUiState(
     val songsCollections: SongsCollectionsData = SongsCollectionsData(),
     val videosChip: VideosChip = VideosChip.HOME,
     val videoViewModes: Map<VideosChip, VideoViewMode> = defaultVideoViewModesMap(),
+    val videoCardShapes: Map<VideosChip, VideoCardShape> = defaultVideoCardShapesMap(),
+    val videoCardsPerRow: Map<VideosChip, Int> = defaultVideoCardsPerRowMap(),
+    val videoTitleDisplayMode: VideoTitleDisplayMode = VideoTitleDisplayMode.FILE_NAME,
     val videoThumbnailPosition: VideoThumbnailPositionOption = VideoThumbnailPositionOption.AUTO,
     val videoClassificationThresholds: VideoClassificationThresholds = VideoClassificationThresholds(),
     val fetchTmdbPosters: Boolean = true,
@@ -570,11 +580,19 @@ class LibraryViewModel(
     private data class VideoCollectionPrefs(
         val thresholds: VideoClassificationThresholds,
         val sortOption: SortOption,
-        val sortOrder: SortOrder
+        val sortOrder: SortOrder,
+        val titleDisplayMode: VideoTitleDisplayMode
     )
 
     private val videoCollectionPrefsFlow = preferencesRepository.preferencesFlow
-        .map { VideoCollectionPrefs(it.videoClassificationThresholds, it.sortOption, it.sortOrder) }
+        .map {
+            VideoCollectionPrefs(
+                thresholds = it.videoClassificationThresholds,
+                sortOption = it.sortOption,
+                sortOrder = it.sortOrder,
+                titleDisplayMode = it.videoTitleDisplayMode
+            )
+        }
         .distinctUntilChanged()
 
     private val videosCollectionsFlow = combine(
@@ -603,7 +621,8 @@ class LibraryViewModel(
             folderPrefsMap = data.folderPrefs,
             thresholds = colPrefs.thresholds,
             sortOption = colPrefs.sortOption,
-            sortOrder = colPrefs.sortOrder
+            sortOrder = colPrefs.sortOrder,
+            titleDisplayMode = colPrefs.titleDisplayMode
         )
     }
         .flowOn(defaultDispatcher)
@@ -651,6 +670,7 @@ class LibraryViewModel(
             folderPath = if (params.folderView) params.selectedFolder else null,
             videoFilter = params.videoFilter,
             historyMap = historyMap,
+            enrichedByUri = videosCollections.enrichedByUri,
             sortOption = prefs.sortOption,
             sortOrder = prefs.sortOrder
         )
@@ -760,6 +780,9 @@ class LibraryViewModel(
             songsCollections = songsCollections,
             videosChip = prefs.lastVideosChip,
             videoViewModes = prefs.videoViewModes,
+            videoCardShapes = prefs.videoCardShapes,
+            videoCardsPerRow = prefs.videoCardsPerRow,
+            videoTitleDisplayMode = prefs.videoTitleDisplayMode,
             videoThumbnailPosition = prefs.videoThumbnailPosition,
             videoClassificationThresholds = prefs.videoClassificationThresholds,
             fetchTmdbPosters = prefs.fetchTmdbPosters,
@@ -1042,6 +1065,55 @@ class LibraryViewModel(
     fun setVideoViewMode(chip: VideosChip, mode: VideoViewMode) {
         viewModelScope.launch {
             preferencesRepository.setVideoViewMode(chip, mode)
+        }
+    }
+
+    fun setVideoCardShape(chip: VideosChip, shape: VideoCardShape) {
+        viewModelScope.launch {
+            preferencesRepository.setVideoCardShape(chip, shape)
+        }
+    }
+
+    fun setVideoCardShapeForAllChips(shape: VideoCardShape) {
+        viewModelScope.launch {
+            preferencesRepository.setVideoCardShapeForAllChips(shape)
+        }
+    }
+
+    fun setVideoCardsPerRow(chip: VideosChip, count: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setVideoCardsPerRow(chip, count)
+        }
+    }
+
+    fun setVideoCardsPerRowForAllChips(count: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setVideoCardsPerRowForAllChips(count)
+        }
+    }
+
+    fun setVideoTitleDisplayMode(mode: VideoTitleDisplayMode) {
+        viewModelScope.launch {
+            preferencesRepository.setVideoTitleDisplayMode(mode)
+        }
+    }
+
+    fun setVideoTitleOverride(
+        item: MediaItemModel,
+        overrideMode: VideoItemTitleOverride,
+        customTitle: String? = null
+    ) {
+        viewModelScope.launch {
+            mediaRepository.setVideoTitleOverride(item, overrideMode, customTitle)
+            statusMessage.value = when (overrideMode) {
+                VideoItemTitleOverride.GLOBAL -> "Using global title setting"
+                VideoItemTitleOverride.FILE_NAME -> "Showing original file name"
+                VideoItemTitleOverride.CLEANED_NAME -> "Showing cleaned name"
+                VideoItemTitleOverride.CUSTOM -> {
+                    val clean = customTitle?.trim().orEmpty()
+                    if (clean.isNotBlank()) "Display title set to \"$clean\"" else "Using global title setting"
+                }
+            }
         }
     }
 
@@ -2038,23 +2110,55 @@ class LibraryViewModel(
         folderPath: String?,
         videoFilter: VideoFilterOption,
         historyMap: Map<String, PlaybackHistoryEntity>,
+        enrichedByUri: Map<String, VideoEnrichedItem>,
         sortOption: SortOption,
         sortOrder: SortOrder
     ): List<MediaItemModel> {
         val nowSec = System.currentTimeMillis() / 1000L
         val weekAgo = nowSec - (7L * 24L * 3600L)
         val filtered = items.filter { item ->
+            val matchesFolder = folderPath == null || item.folderPath == folderPath
             val hist = historyMap[item.uri]
             val posMs = hist?.lastPositionMs ?: 0L
-            when (videoFilter) {
+            val matchesFilter = when (videoFilter) {
                 VideoFilterOption.ALL -> true
                 VideoFilterOption.NEW -> posMs <= 2000L && item.dateAddedSec >= weekAgo
                 VideoFilterOption.UNWATCHED -> posMs <= 2000L
                 VideoFilterOption.IN_PROGRESS -> posMs > 2000L && (item.durationMs <= 0L || posMs < item.durationMs - 4000L)
                 VideoFilterOption.HD_PLUS -> maxOf(item.width, item.height) >= 1280
             }
+            val enriched = enrichedByUri[item.uri]
+            val matchesQuery = query.isBlank() ||
+                item.title.contains(query, ignoreCase = true) ||
+                item.displayName.contains(query, ignoreCase = true) ||
+                extractFileNameWithoutExtension(item).contains(query, ignoreCase = true) ||
+                item.folderName.contains(query, ignoreCase = true) ||
+                (enriched?.displayTitle?.contains(query, ignoreCase = true) == true) ||
+                (enriched?.cleanedTitle?.contains(query, ignoreCase = true) == true) ||
+                (enriched?.seriesName?.contains(query, ignoreCase = true) == true)
+            matchesFolder && matchesFilter && matchesQuery
         }
-        return applyFilterAndSort(filtered, query, folderPath, sortOption, sortOrder, historyMap)
+
+        fun displayNameForSort(item: MediaItemModel): String =
+            enrichedByUri[item.uri]?.displayTitle ?: extractFileNameWithoutExtension(item)
+
+        val comparator: Comparator<MediaItemModel> = when (sortOption) {
+            SortOption.NAME -> compareBy(String.CASE_INSENSITIVE_ORDER) { displayNameForSort(it) }
+            SortOption.DATE -> compareBy { it.dateAddedSec }
+            SortOption.YEAR -> compareBy<MediaItemModel> {
+                enrichedByUri[it.uri]?.effectiveYear?.takeIf { y -> y > 0 } ?: it.year
+            }.thenBy(String.CASE_INSENSITIVE_ORDER) { displayNameForSort(it) }
+            SortOption.DURATION -> compareBy { it.durationMs }
+            SortOption.RECENTLY_PLAYED -> compareBy<MediaItemModel> { historyMap[it.uri]?.lastPlayedAt ?: 0L }
+                .thenBy { it.dateAddedSec }
+            SortOption.SIZE -> compareBy { it.sizeBytes }
+        }
+
+        return if (sortOrder == SortOrder.ASC) {
+            filtered.sortedWith(comparator)
+        } else {
+            filtered.sortedWith(comparator.reversed())
+        }
     }
 
     private fun applyFilterAndSort(

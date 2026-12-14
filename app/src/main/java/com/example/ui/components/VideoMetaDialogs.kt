@@ -60,6 +60,8 @@ import com.example.data.model.MediaItemModel
 import com.example.data.model.TmdbSearchResult
 import com.example.data.model.VideoClassification
 import com.example.data.model.VideoEnrichedItem
+import com.example.data.model.VideoItemTitleOverride
+import com.example.data.model.VideoTitleDisplayMode
 import com.example.ui.theme.LocalPixashColors
 import kotlinx.coroutines.launch
 
@@ -582,6 +584,163 @@ fun TmdbFixMatchDialog(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun VideoTitleOverrideDialog(
+    item: MediaItemModel,
+    enriched: VideoEnrichedItem?,
+    globalMode: VideoTitleDisplayMode,
+    onSave: (VideoItemTitleOverride, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val glass = LocalPixashColors.current
+    var selectedOverride by remember(item.uri) {
+        mutableStateOf(enriched?.titleOverrideMode ?: VideoItemTitleOverride.GLOBAL)
+    }
+    var customTitleDraft by remember(item.uri) {
+        mutableStateOf(
+            enriched?.customTitle?.takeIf { it.isNotBlank() }
+                ?: enriched?.displayTitle
+                ?: item.title
+        )
+    }
+
+    LiquidGlassDialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp)
+                .testTag("video_title_override_dialog"),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Display title",
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                color = glass.textPrimary
+            )
+            Text(
+                text = "File: ${enriched?.rawFileNameNoExt ?: item.title} (does not rename file on storage)",
+                style = MaterialTheme.typography.bodySmall,
+                color = glass.textSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                VideoItemTitleOverride.entries.forEach { option ->
+                    val selected = selectedOverride == option
+                    val subtitle = when (option) {
+                        VideoItemTitleOverride.GLOBAL -> "Follows Settings (${globalMode.label})"
+                        VideoItemTitleOverride.FILE_NAME -> enriched?.rawFileNameNoExt ?: item.title
+                        VideoItemTitleOverride.CLEANED_NAME -> {
+                            val base = enriched?.cleanedTitle?.takeIf { it.isNotBlank() }
+                                ?: enriched?.rawFileNameNoExt
+                                ?: item.title
+                            val s = enriched?.seasonNumber
+                            val e = enriched?.episodeNumber
+                            when {
+                                enriched?.seriesName?.isNotBlank() == true && s != null && e != null ->
+                                    "${enriched.seriesName} • S%02dE%02d".format(s, e)
+                                enriched?.effectiveYear != null && enriched.effectiveYear > 0 ->
+                                    "$base (${enriched.effectiveYear})"
+                                else -> base
+                            }
+                        }
+                        VideoItemTitleOverride.CUSTOM -> "Enter any title to display in library"
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (selected) glass.selectedContainer else glass.cardElevated)
+                            .border(
+                                1.dp,
+                                if (selected) glass.selectedContainer else glass.dividerColor,
+                                RoundedCornerShape(14.dp)
+                            )
+                            .clickable { selectedOverride = option }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("video_title_option_${option.name.lowercase()}"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = option.label,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (selected) glass.onSelectedContainer else glass.textPrimary
+                            )
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (selected) glass.onSelectedContainer.copy(alpha = 0.82f) else glass.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected",
+                                tint = glass.onSelectedContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (selectedOverride == VideoItemTitleOverride.CUSTOM) {
+                OutlinedTextField(
+                    value = customTitleDraft,
+                    onValueChange = { customTitleDraft = it },
+                    singleLine = true,
+                    label = { Text("Custom title") },
+                    placeholder = { Text("Enter display title") },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("video_custom_title_input")
+                )
+            }
+
+            val canSave = selectedOverride != VideoItemTitleOverride.CUSTOM || customTitleDraft.isNotBlank()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("video_title_override_cancel")
+                ) {
+                    Text(stringResource(R.string.cancel), color = glass.textSecondary)
+                }
+                Spacer(Modifier.width(8.dp))
+                LiquidGlassPill(
+                    selected = canSave,
+                    onClick = {
+                        if (canSave) {
+                            onSave(selectedOverride, customTitleDraft.trim())
+                            onDismiss()
+                        }
+                    },
+                    modifier = Modifier
+                        .height(42.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("video_title_override_save")
+                ) {
+                    Text(
+                        text = stringResource(R.string.save),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (canSave) glass.onSelectedContainer else glass.textSecondary,
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
                 }
             }
         }

@@ -265,6 +265,8 @@ data class VideoMetadataEntity(
     val autoThumbPath: String? = null,
     val autoThumbFingerprint: String = "",
     val tmdbLastAttemptAt: Long = 0L,
+    val titleOverride: String? = null,
+    val customTitle: String? = null,
     val updatedAt: Long = System.currentTimeMillis()
 )
 

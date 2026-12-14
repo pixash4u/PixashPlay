@@ -27,7 +27,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         VideoMetadataEntity::class,
         TmdbCacheEntity::class
     ],
-    version = 16,
+    version = 17,
     exportSchema = false
 )
 abstract class PixashDatabase : RoomDatabase() {
@@ -482,6 +482,13 @@ abstract class PixashDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `video_metadata` ADD COLUMN `titleOverride` TEXT")
+                db.execSQL("ALTER TABLE `video_metadata` ADD COLUMN `customTitle` TEXT")
+            }
+        }
+
         fun getInstance(context: Context): PixashDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -504,7 +511,8 @@ abstract class PixashDatabase : RoomDatabase() {
                         MIGRATION_12_13,
                         MIGRATION_13_14,
                         MIGRATION_14_15,
-                        MIGRATION_15_16
+                        MIGRATION_15_16,
+                        MIGRATION_16_17
                     )
                     .build()
                     .also { INSTANCE = it }
