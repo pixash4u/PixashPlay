@@ -724,11 +724,48 @@ private fun PixashRoot(
                 startDestination = LibraryRoute
             ) {
                 composable<LibraryRoute> {
+                    val hasExternalModalOpen = showSortSheet ||
+                        showNetworkDialog ||
+                        showHistoryDialog ||
+                        showVideoQueueSheet ||
+                        showCastDialog ||
+                        showCreatePlaylistDialog ||
+                        optionsItem != null ||
+                        playlistTargetItem != null ||
+                        detailsItem != null ||
+                        editInfoTarget != null ||
+                        renameTarget != null ||
+                        (cropImageUri != null && artworkTargetItem != null) ||
+                        trimTarget != null ||
+                        deleteTarget != null ||
+                        playlistOptionsTarget != null ||
+                        renamePlaylistTarget != null ||
+                        thumbnailSourceTarget != null ||
+                        framePickerTarget != null ||
+                        setVideoTypeTarget != null ||
+                        titleOverrideTarget != null ||
+                        fixMatchTarget != null ||
+                        folderOptionsTarget != null ||
+                        renameFolderTarget != null ||
+                        deleteFolderTarget != null ||
+                        batchPlaylistItems != null ||
+                        pendingCrashReport != null
                     LibraryScreen(
                         uiState = libraryState,
                         audioState = audioState,
                         audioPositionMsFlow = audioViewModel.positionMs,
+                        hasExternalModalOpen = hasExternalModalOpen,
+                        onSelectAppMode = libraryViewModel::selectAppMode,
+                        onSelectAudioNavTab = libraryViewModel::selectAudioNavTab,
+                        onSelectAudioLibraryChip = libraryViewModel::selectAudioLibraryChip,
+                        onSelectVideoNavTab = libraryViewModel::selectVideoNavTab,
                         onSelectTab = libraryViewModel::selectTab,
+                        onToggleSearchForMode = libraryViewModel::setSearchActiveForMode,
+                        onSearchQueryChangeForMode = libraryViewModel::setSearchQueryForMode,
+                        onSubmitSearch = libraryViewModel::submitSearchQuery,
+                        onSelectSearchHistory = libraryViewModel::selectSearchHistoryItem,
+                        onRemoveSearchHistory = libraryViewModel::removeSearchHistoryItem,
+                        onClearSearchHistory = libraryViewModel::clearSearchHistoryForMode,
                         onToggleSearch = libraryViewModel::setSearchActive,
                         onSearchQueryChange = libraryViewModel::setSearchQuery,
                         onOpenSort = { showSortSheet = true },
@@ -798,6 +835,7 @@ private fun PixashRoot(
                             }
                         },
                         onToggleFavorite = libraryViewModel::toggleFavorite,
+                        onToggleWatchLater = libraryViewModel::toggleWatchLater,
                         onItemMoreClick = { optionsItem = it },
                         onCreatePlaylistClick = { showCreatePlaylistDialog = true },
                         onOpenPlaylist = { playlistId ->
@@ -1230,10 +1268,12 @@ private fun PixashRoot(
 
     optionsItem?.let { item ->
         val isFav = item.uri in libraryState.favoriteUris
+        val isWatchLater = item.uri in libraryState.watchLaterUris
         val enrichedItem = libraryState.videosCollections.enrichedByUri[item.uri]
         MediaItemOptionsSheet(
             item = item,
             isFavorite = isFav,
+            isWatchLater = isWatchLater,
             onPlayNext = {
                 if (item.isVideo) {
                     libraryViewModel.playVideoNext(item)
@@ -1255,6 +1295,9 @@ private fun PixashRoot(
                 libraryViewModel.showStatus(
                     if (isFav) "Removed from favorites" else "Added to favorites"
                 )
+            },
+            onToggleWatchLater = {
+                libraryViewModel.toggleWatchLater(item)
             },
             onAddToPlaylist = { playlistTargetItem = item },
             onEditInfo = { editInfoTarget = item },

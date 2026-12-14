@@ -23,6 +23,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudOff
@@ -200,6 +202,8 @@ fun MediaItemOptionsSheet(
     onShare: () -> Unit,
     onShowDetails: () -> Unit,
     onDelete: () -> Unit,
+    isWatchLater: Boolean = false,
+    onToggleWatchLater: () -> Unit = {},
     dontFetchTmdb: Boolean = false,
     displayTitleOverride: String? = null,
     onSetVideoClassification: () -> Unit = {},
@@ -298,6 +302,23 @@ fun MediaItemOptionsSheet(
                     onDismiss()
                 }
             )
+
+            if (item.isVideo) {
+                SheetActionRow(
+                    icon = if (isWatchLater) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                    label = if (isWatchLater) {
+                        stringResource(R.string.menu_remove_watch_later)
+                    } else {
+                        stringResource(R.string.menu_add_watch_later)
+                    },
+                    tint = if (isWatchLater) glass.accentGlow else glass.textPrimary,
+                    testTag = "sheet_toggle_watch_later",
+                    onClick = {
+                        onToggleWatchLater()
+                        onDismiss()
+                    }
+                )
+            }
 
             if (!item.isVideo) {
                 SheetActionRow(

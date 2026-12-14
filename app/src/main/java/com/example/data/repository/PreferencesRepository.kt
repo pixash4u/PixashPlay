@@ -11,6 +11,9 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AccentColorMode
+import com.example.data.model.AppMode
+import com.example.data.model.AudioLibraryChip
+import com.example.data.model.AudioNavTab
 import com.example.data.model.DamagedVideoAction
 import com.example.data.model.MediaTab
 import com.example.data.model.PixashAccentPresets
@@ -31,6 +34,7 @@ import com.example.data.model.ThemeMode
 import com.example.data.model.VideoCardShape
 import com.example.data.model.VideoClassificationThresholds
 import com.example.data.model.VideoDecoderMode
+import com.example.data.model.VideoNavTab
 import com.example.data.model.VideoThumbnailPositionOption
 import com.example.data.model.VideoTitleDisplayMode
 import com.example.data.model.VideoViewMode
@@ -49,6 +53,7 @@ import com.example.data.model.encodeSongsHomeRowOrder
 import com.example.data.model.encodeVideoCardShapes
 import com.example.data.model.encodeVideoCardsPerRow
 import com.example.data.model.encodeVideoViewModes
+import com.example.data.model.inferAppModeFromLegacyTab
 import com.example.data.model.normalizeSongsHomeRowOrder
 import com.example.data.model.sanitizeVideoCardsPerRow
 import kotlinx.coroutines.flow.Flow
@@ -103,7 +108,14 @@ data class UserPreferences(
     val videoClassificationThresholds: VideoClassificationThresholds = VideoClassificationThresholds(),
     val fetchTmdbPosters: Boolean = true,
     val tmdbWifiOnly: Boolean = true,
-    val tmdbApiKey: String = ""
+    val tmdbApiKey: String = "",
+    val lastAppMode: AppMode = AppMode.AUDIO,
+    val lastAudioNavTab: AudioNavTab = AudioNavTab.HOME,
+    val lastAudioLibraryChip: AudioLibraryChip = AudioLibraryChip.ALBUMS,
+    val lastVideoNavTab: VideoNavTab = VideoNavTab.HOME,
+    val audioSearchHistory: List<String> = emptyList(),
+    val videoSearchHistory: List<String> = emptyList(),
+    val videoWatchLaterUris: Set<String> = emptySet()
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -173,6 +185,13 @@ class PreferencesRepository(private val context: Context) {
         val FETCH_TMDB_POSTERS = booleanPreferencesKey("fetch_tmdb_posters")
         val TMDB_WIFI_ONLY = booleanPreferencesKey("tmdb_wifi_only")
         val TMDB_API_KEY = stringPreferencesKey("tmdb_api_key")
+        val LAST_APP_MODE = stringPreferencesKey("last_app_mode")
+        val LAST_AUDIO_NAV_TAB = stringPreferencesKey("last_audio_nav_tab")
+        val LAST_AUDIO_LIBRARY_CHIP = stringPreferencesKey("last_audio_library_chip")
+        val LAST_VIDEO_NAV_TAB = stringPreferencesKey("last_video_nav_tab")
+        val AUDIO_SEARCH_HISTORY = stringPreferencesKey("audio_search_history")
+        val VIDEO_SEARCH_HISTORY = stringPreferencesKey("video_search_history")
+        val VIDEO_WATCH_LATER_URIS = stringSetPreferencesKey("video_watch_later_uris")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.pixashDataStore.data.map { prefs ->
@@ -288,7 +307,20 @@ class PreferencesRepository(private val context: Context) {
             ).sanitized(),
             fetchTmdbPosters = prefs[Keys.FETCH_TMDB_POSTERS] ?: true,
             tmdbWifiOnly = prefs[Keys.TMDB_WIFI_ONLY] ?: true,
-            tmdbApiKey = prefs[Keys.TMDB_API_KEY]?.trim().orEmpty()
+            tmdbApiKey = prefs[Keys.TMDB_API_KEY]?.trim().orEmpty(),
+            lastAppMode = parseAppMode(prefs[Keys.LAST_APP_MODE], prefs[Keys.LAST_SELECTED_TAB]),
+            lastAudioNavTab = prefs[Keys.LAST_AUDIO_NAV_TAB]?.let {
+                runCatching { AudioNavTab.valueOf(it) }.getOrNull()
+            } ?: AudioNavTab.HOME,
+            lastAudioLibraryChip = prefs[Keys.LAST_AUDIO_LIBRARY_CHIP]?.let {
+                runCatching { AudioLibraryChip.valueOf(it) }.getOrNull()
+            } ?: AudioLibraryChip.ALBUMS,
+            lastVideoNavTab = prefs[Keys.LAST_VIDEO_NAV_TAB]?.let {
+                runCatching { VideoNavTab.valueOf(it) }.getOrNull()
+            } ?: VideoNavTab.HOME,
+            audioSearchHistory = decodeSearchHistory(prefs[Keys.AUDIO_SEARCH_HISTORY]),
+            videoSearchHistory = decodeSearchHistory(prefs[Keys.VIDEO_SEARCH_HISTORY]),
+            videoWatchLaterUris = prefs[Keys.VIDEO_WATCH_LATER_URIS] ?: emptySet()
         )
     }
 
@@ -591,6 +623,72 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.TMDB_API_KEY] = apiKey.trim()
         }
     }
+
+    suspend fun setLastAppMode(mode: AppMode) {
+        context.pixashDataStore.edit {
+            it[Keys.LAST_APP_MODE] = mode.name
+        }
+    }
+
+    suspend fun setLastAudioNavTab(tab: AudioNavTab) {
+        context.pixashDataStore.edit {
+            it[Keys.LAST_AUDIO_NAV_TAB] = tab.name
+        }
+    }
+
+    suspend fun setLastAudioLibraryChip(chip: AudioLibraryChip) {
+        context.pixashDataStore.edit {
+            it[Keys.LAST_AUDIO_LIBRARY_CHIP] = chip.name
+        }
+    }
+
+    suspend fun setLastVideoNavTab(tab: VideoNavTab) {
+        context.pixashDataStore.edit {
+            it[Keys.LAST_VIDEO_NAV_TAB] = tab.name
+        }
+    }
+
+    suspend fun addSearchHistory(mode: AppMode, query: String) {
+        val clean = query.trim()
+        if (clean.isBlank()) return
+        val key = if (mode == AppMode.AUDIO) Keys.AUDIO_SEARCH_HISTORY else Keys.VIDEO_SEARCH_HISTORY
+        context.pixashDataStore.edit { prefs ->
+            val current = decodeSearchHistory(prefs[key])
+            val updated = updateSearchHistoryList(current, clean)
+            prefs[key] = encodeSearchHistory(updated)
+        }
+    }
+
+    suspend fun removeSearchHistory(mode: AppMode, query: String) {
+        val clean = query.trim()
+        val key = if (mode == AppMode.AUDIO) Keys.AUDIO_SEARCH_HISTORY else Keys.VIDEO_SEARCH_HISTORY
+        context.pixashDataStore.edit { prefs ->
+            val updated = decodeSearchHistory(prefs[key]).filterNot { it.equals(clean, ignoreCase = true) }
+            prefs[key] = encodeSearchHistory(updated)
+        }
+    }
+
+    suspend fun clearSearchHistory(mode: AppMode) {
+        val key = if (mode == AppMode.AUDIO) Keys.AUDIO_SEARCH_HISTORY else Keys.VIDEO_SEARCH_HISTORY
+        context.pixashDataStore.edit { prefs ->
+            prefs.remove(key)
+        }
+    }
+
+    suspend fun toggleVideoWatchLater(uri: String): Boolean {
+        var added = false
+        context.pixashDataStore.edit { prefs ->
+            val current = prefs[Keys.VIDEO_WATCH_LATER_URIS] ?: emptySet()
+            if (uri in current) {
+                prefs[Keys.VIDEO_WATCH_LATER_URIS] = current - uri
+                added = false
+            } else {
+                prefs[Keys.VIDEO_WATCH_LATER_URIS] = current + uri
+                added = true
+            }
+        }
+        return added
+    }
 }
 
 fun parseMediaTab(raw: String?): MediaTab {
@@ -598,6 +696,36 @@ fun parseMediaTab(raw: String?): MediaTab {
     if (raw == "SEARCH") return MediaTab.SONGS
     return runCatching { MediaTab.valueOf(raw) }.getOrDefault(MediaTab.SONGS)
 }
+
+fun parseAppMode(rawAppMode: String?, rawLegacyTab: String?): AppMode {
+    if (!rawAppMode.isNullOrBlank()) {
+        runCatching { AppMode.valueOf(rawAppMode) }.getOrNull()?.let { return it }
+    }
+    return inferAppModeFromLegacyTab(parseMediaTab(rawLegacyTab))
+}
+
+fun updateSearchHistoryList(existing: List<String>, newQuery: String, maxItems: Int = 10): List<String> {
+    val clean = newQuery.trim().replace("\n", " ")
+    if (clean.isBlank()) return existing
+    val filtered = existing.filterNot { it.equals(clean, ignoreCase = true) }
+    return (listOf(clean) + filtered).take(maxItems.coerceAtLeast(1))
+}
+
+fun decodeSearchHistory(raw: String?): List<String> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return raw.split("\n")
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinctBy { it.lowercase() }
+        .take(10)
+}
+
+fun encodeSearchHistory(list: List<String>): String =
+    list.map { it.trim().replace("\n", " ") }
+        .filter { it.isNotEmpty() }
+        .distinctBy { it.lowercase() }
+        .take(10)
+        .joinToString("\n")
 
 fun decodeScrollPositions(raw: String?): Map<String, TabScrollPosition> {
     if (raw.isNullOrBlank()) return emptyMap()

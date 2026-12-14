@@ -342,6 +342,24 @@ sealed class VideoCollectionDetail {
     data class Series(val seriesKey: String) : VideoCollectionDetail()
     data class Movie(val mediaUri: String) : VideoCollectionDetail()
     data class Folder(val folderPath: String) : VideoCollectionDetail()
+    data class AllVideos(val title: String = "All videos", val onlyUnsure: Boolean = false) : VideoCollectionDetail()
+    data object ContinueWatching : VideoCollectionDetail()
+}
+
+fun videosChipForNavTab(tab: VideoNavTab): VideosChip = when (tab) {
+    VideoNavTab.HOME -> VideosChip.HOME
+    VideoNavTab.MOVIES -> VideosChip.MOVIES
+    VideoNavTab.SERIES -> VideosChip.SERIES
+    VideoNavTab.FOLDERS -> VideosChip.FOLDERS
+    VideoNavTab.MY_LIST -> VideosChip.ALL_VIDEOS
+}
+
+fun videoNavTabForChip(chip: VideosChip): VideoNavTab = when (chip) {
+    VideosChip.HOME -> VideoNavTab.HOME
+    VideosChip.MOVIES -> VideoNavTab.MOVIES
+    VideosChip.SERIES -> VideoNavTab.SERIES
+    VideosChip.FOLDERS -> VideoNavTab.FOLDERS
+    VideosChip.ALL_VIDEOS, VideosChip.CONTINUE_WATCHING -> VideoNavTab.HOME
 }
 
 @Immutable

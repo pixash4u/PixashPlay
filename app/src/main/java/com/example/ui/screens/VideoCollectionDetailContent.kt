@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GridView
@@ -90,6 +91,7 @@ import com.example.ui.components.VideoClassificationBadge
 import com.example.ui.components.VideoLargeCard
 import com.example.ui.components.VideoOttListRowCard
 import com.example.ui.components.VideoPosterCard
+import com.example.ui.components.blockParentModeSwipe
 import com.example.ui.theme.LocalPixashColors
 import com.example.ui.theme.PixashMagenta
 import com.example.util.ChapterParser
@@ -101,14 +103,17 @@ fun VideoCollectionDetailContent(
     detail: VideoCollectionDetail,
     collections: VideosCollectionsData,
     favoriteUris: Set<String>,
+    watchLaterUris: Set<String> = emptySet(),
     thumbOption: VideoThumbnailPositionOption,
     folderViewMode: VideoViewMode,
     folderCardShape: VideoCardShape = VideoCardShape.LANDSCAPE_16_9,
     folderCardsPerRow: Int = 0,
     bottomPadding: Dp,
+    handleBackPress: Boolean = true,
     onBack: () -> Unit,
     onPlayVideoQueue: (MediaItemModel, List<MediaItemModel>) -> Unit,
     onToggleFavorite: (MediaItemModel) -> Unit,
+    onToggleWatchLater: (MediaItemModel) -> Unit = {},
     onMoreClick: (MediaItemModel) -> Unit,
     onToggleUseFrameOverride: (MediaItemModel) -> Unit,
     onChangeFolderViewMode: (VideoViewMode) -> Unit,
@@ -116,7 +121,7 @@ fun VideoCollectionDetailContent(
     onChangeFolderCardsPerRow: (Int) -> Unit = {},
     onRequestAutoThumb: (MediaItemModel) -> Unit
 ) {
-    BackHandler { onBack() }
+    BackHandler(enabled = handleBackPress) { onBack() }
 
     when (detail) {
         is VideoCollectionDetail.Series -> {
@@ -150,6 +155,7 @@ fun VideoCollectionDetailContent(
                 movie = movie,
                 allMovies = collections.movies,
                 isFavorite = movie.mediaItem.uri in favoriteUris,
+                isWatchLater = movie.mediaItem.uri in watchLaterUris,
                 thumbOption = thumbOption,
                 bottomPadding = bottomPadding,
                 onBack = onBack,
@@ -158,6 +164,7 @@ fun VideoCollectionDetailContent(
                     onPlayVideoQueue(movie.mediaItem, queue)
                 },
                 onToggleFavorite = { onToggleFavorite(movie.mediaItem) },
+                onToggleWatchLater = { onToggleWatchLater(movie.mediaItem) },
                 onMoreClick = { onMoreClick(movie.mediaItem) },
                 onToggleUseFrameOverride = { onToggleUseFrameOverride(movie.mediaItem) },
                 onRequestAutoThumb = onRequestAutoThumb
@@ -171,7 +178,9 @@ fun VideoCollectionDetailContent(
                 return
             }
             FolderVideosDetailScreen(
-                folder = folder,
+                title = folder.name,
+                subtitle = "${folder.itemCount} videos • ${formatDuration(folder.totalDurationMs)}",
+                videos = folder.videos,
                 favoriteUris = favoriteUris,
                 thumbOption = thumbOption,
                 viewMode = folderViewMode,
@@ -190,6 +199,58 @@ fun VideoCollectionDetailContent(
                 onRequestAutoThumb = onRequestAutoThumb
             )
         }
+
+        is VideoCollectionDetail.AllVideos -> {
+            val list = if (detail.onlyUnsure) collections.unsureItems else collections.allEnriched
+            val totalDur = list.sumOf { it.mediaItem.durationMs }
+            FolderVideosDetailScreen(
+                title = detail.title,
+                subtitle = "${list.size} videos • ${formatDuration(totalDur)}",
+                videos = list,
+                favoriteUris = favoriteUris,
+                thumbOption = thumbOption,
+                viewMode = folderViewMode,
+                cardShape = folderCardShape,
+                cardsPerRow = folderCardsPerRow,
+                bottomPadding = bottomPadding,
+                onBack = onBack,
+                onPlayVideo = { item ->
+                    onPlayVideoQueue(item.mediaItem, list.map { it.mediaItem })
+                },
+                onToggleFavorite = onToggleFavorite,
+                onMoreClick = onMoreClick,
+                onChangeViewMode = onChangeFolderViewMode,
+                onChangeCardShape = onChangeFolderCardShape,
+                onChangeCardsPerRow = onChangeFolderCardsPerRow,
+                onRequestAutoThumb = onRequestAutoThumb
+            )
+        }
+
+        VideoCollectionDetail.ContinueWatching -> {
+            val list = collections.continueWatching
+            val totalDur = list.sumOf { it.mediaItem.durationMs }
+            FolderVideosDetailScreen(
+                title = "Continue watching",
+                subtitle = "${list.size} videos • ${formatDuration(totalDur)}",
+                videos = list,
+                favoriteUris = favoriteUris,
+                thumbOption = thumbOption,
+                viewMode = folderViewMode,
+                cardShape = folderCardShape,
+                cardsPerRow = folderCardsPerRow,
+                bottomPadding = bottomPadding,
+                onBack = onBack,
+                onPlayVideo = { item ->
+                    onPlayVideoQueue(item.mediaItem, list.map { it.mediaItem })
+                },
+                onToggleFavorite = onToggleFavorite,
+                onMoreClick = onMoreClick,
+                onChangeViewMode = onChangeFolderViewMode,
+                onChangeCardShape = onChangeFolderCardShape,
+                onChangeCardsPerRow = onChangeFolderCardsPerRow,
+                onRequestAutoThumb = onRequestAutoThumb
+            )
+        }
     }
 }
 
@@ -198,11 +259,13 @@ private fun MovieDetailScreen(
     movie: VideoEnrichedItem,
     allMovies: List<VideoEnrichedItem>,
     isFavorite: Boolean,
+    isWatchLater: Boolean,
     thumbOption: VideoThumbnailPositionOption,
     bottomPadding: Dp,
     onBack: () -> Unit,
     onPlay: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onToggleWatchLater: () -> Unit,
     onMoreClick: () -> Unit,
     onToggleUseFrameOverride: () -> Unit,
     onRequestAutoThumb: (MediaItemModel) -> Unit
@@ -364,6 +427,19 @@ private fun MovieDetailScreen(
                                 color = glass.onSelectedContainer
                             )
                         }
+                    }
+
+                    LiquidGlassIconButton(
+                        onClick = onToggleWatchLater,
+                        size = 48.dp,
+                        highlighted = isWatchLater,
+                        modifier = Modifier.testTag("movie_detail_watch_later")
+                    ) {
+                        Icon(
+                            imageVector = if (isWatchLater) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                            contentDescription = "Watch Later",
+                            tint = if (isWatchLater) glass.onSelectedContainer else glass.textPrimary
+                        )
                     }
 
                     LiquidGlassIconButton(
@@ -737,6 +813,7 @@ private fun SeriesDetailScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .blockParentModeSwipe()
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -834,7 +911,9 @@ private fun SeriesDetailScreen(
 
 @Composable
 private fun FolderVideosDetailScreen(
-    folder: VideoFolderCollection,
+    title: String,
+    subtitle: String,
+    videos: List<VideoEnrichedItem>,
     favoriteUris: Set<String>,
     thumbOption: VideoThumbnailPositionOption,
     viewMode: VideoViewMode,
@@ -878,23 +957,23 @@ private fun FolderVideosDetailScreen(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = folder.name,
+                    text = title,
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = glass.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${folder.itemCount} videos • ${formatDuration(folder.totalDurationMs)}",
+                    text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = glass.textSecondary
                 )
             }
 
-            if (folder.videos.isNotEmpty()) {
+            if (videos.isNotEmpty()) {
                 LiquidGlassPill(
                     selected = true,
-                    onClick = { onPlayVideo(folder.videos.first()) },
+                    onClick = { onPlayVideo(videos.first()) },
                     modifier = Modifier.height(40.dp)
                 ) {
                     Row(
@@ -928,6 +1007,7 @@ private fun FolderVideosDetailScreen(
             Row(
                 modifier = Modifier
                     .weight(1f)
+                    .blockParentModeSwipe()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -1079,7 +1159,7 @@ private fun FolderVideosDetailScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(
-                    items = folder.videos,
+                    items = videos,
                     key = { it.mediaItem.uri }
                 ) { item ->
                     when (viewMode) {

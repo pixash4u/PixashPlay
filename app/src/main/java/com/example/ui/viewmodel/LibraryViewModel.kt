@@ -17,6 +17,9 @@ import com.example.data.local.PlaylistSummary
 import com.example.data.local.TmdbCacheEntity
 import com.example.data.local.TrackMetadataEntity
 import com.example.data.local.VideoMetadataEntity
+import com.example.data.model.AppMode
+import com.example.data.model.AudioLibraryChip
+import com.example.data.model.AudioNavTab
 import com.example.data.model.CastDeviceInfo
 import com.example.data.model.DamagedVideoAction
 import com.example.data.model.FolderGroup
@@ -41,6 +44,7 @@ import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoEnrichedItem
 import com.example.data.model.VideoFilterOption
 import com.example.data.model.VideoItemTitleOverride
+import com.example.data.model.VideoNavTab
 import com.example.data.model.VideoThumbnailPositionOption
 import com.example.data.model.VideoTitleDisplayMode
 import com.example.data.model.VideoViewMode
@@ -52,6 +56,7 @@ import com.example.data.model.defaultVideoCardsPerRowMap
 import com.example.data.model.defaultVideoViewModesMap
 import com.example.data.model.extractFileNameWithoutExtension
 import com.example.data.model.normalizeSongsHomeRowOrder
+import com.example.data.model.videosChipForNavTab
 import com.example.data.network.DiscoveredLanHost
 import com.example.data.network.LanDiscoveryHelper
 import com.example.data.network.LocalStreamProxyServer
@@ -241,7 +246,20 @@ data class LibraryUiState(
     val tmdbWifiOnly: Boolean = true,
     val tmdbApiKey: String = "",
     val isSyncingTmdb: Boolean = false,
-    val videosCollections: VideosCollectionsData = VideosCollectionsData()
+    val videosCollections: VideosCollectionsData = VideosCollectionsData(),
+    val appMode: AppMode = AppMode.AUDIO,
+    val audioNavTab: AudioNavTab = AudioNavTab.HOME,
+    val audioLibraryChip: AudioLibraryChip = AudioLibraryChip.ALBUMS,
+    val videoNavTab: VideoNavTab = VideoNavTab.HOME,
+    val audioSearchQuery: String = "",
+    val isAudioSearchActive: Boolean = false,
+    val videoSearchQuery: String = "",
+    val isVideoSearchActive: Boolean = false,
+    val audioSearchHistory: List<String> = emptyList(),
+    val videoSearchHistory: List<String> = emptyList(),
+    val audioFavorites: List<MediaItemModel> = emptyList(),
+    val watchLaterUris: Set<String> = emptySet(),
+    val watchLaterVideos: List<VideoEnrichedItem> = emptyList()
 )
 
 @OptIn(FlowPreview::class)
@@ -259,8 +277,14 @@ class LibraryViewModel(
     private val rawSongs = MutableStateFlow<List<MediaItemModel>>(emptyList())
     private val rawVideos = MutableStateFlow<List<MediaItemModel>>(emptyList())
     private val currentTab = MutableStateFlow(MediaTab.SONGS)
-    private val searchQuery = MutableStateFlow("")
-    private val isSearchActive = MutableStateFlow(false)
+    private val appMode = MutableStateFlow(AppMode.AUDIO)
+    private val audioNavTab = MutableStateFlow(AudioNavTab.HOME)
+    private val audioLibraryChip = MutableStateFlow(AudioLibraryChip.ALBUMS)
+    private val videoNavTab = MutableStateFlow(VideoNavTab.HOME)
+    private val audioSearchQuery = MutableStateFlow("")
+    private val isAudioSearchActive = MutableStateFlow(false)
+    private val videoSearchQuery = MutableStateFlow("")
+    private val isVideoSearchActive = MutableStateFlow(false)
     private val selectedFolderPath = MutableStateFlow<String?>(null)
     private val videoFilter = MutableStateFlow(VideoFilterOption.ALL)
     private val permissionAccess = MutableStateFlow(PermissionAccess())
@@ -309,27 +333,80 @@ class LibraryViewModel(
     @Volatile
     private var hasUserChangedTab: Boolean = false
 
+    @Volatile
+    private var hasUserChangedMode: Boolean = false
+
+    @Volatile
+    private var hasUserChangedAudioTab: Boolean = false
+
+    @Volatile
+    private var hasUserChangedAudioChip: Boolean = false
+
+    @Volatile
+    private var hasUserChangedVideoTab: Boolean = false
+
+    private data class ModeSearchState(
+        val mode: AppMode,
+        val audioNav: AudioNavTab,
+        val audioChip: AudioLibraryChip,
+        val videoNav: VideoNavTab,
+        val audioQuery: String,
+        val audioSearchActive: Boolean,
+        val videoQuery: String,
+        val videoSearchActive: Boolean
+    )
+
+    private val modeNavFlow = combine(
+        appMode,
+        audioNavTab,
+        audioLibraryChip,
+        videoNavTab
+    ) { mode, aNav, aChip, vNav ->
+        listOf(mode, aNav, aChip, vNav)
+    }
+
+    private val modeSearchTextFlow = combine(
+        audioSearchQuery,
+        isAudioSearchActive,
+        videoSearchQuery,
+        isVideoSearchActive
+    ) { aQ, aOn, vQ, vOn ->
+        listOf(aQ, aOn, vQ, vOn)
+    }
+
+    private val modeSearchFlow = combine(
+        modeNavFlow,
+        modeSearchTextFlow
+    ) { navVals, searchVals ->
+        ModeSearchState(
+            mode = navVals[0] as AppMode,
+            audioNav = navVals[1] as AudioNavTab,
+            audioChip = navVals[2] as AudioLibraryChip,
+            videoNav = navVals[3] as VideoNavTab,
+            audioQuery = searchVals[0] as String,
+            audioSearchActive = searchVals[1] as Boolean,
+            videoQuery = searchVals[2] as String,
+            videoSearchActive = searchVals[3] as Boolean
+        )
+    }
+
     private val filterAndSortFlow = combine(
         currentTab,
-        searchQuery,
-        isSearchActive,
+        modeSearchFlow,
         selectedFolderPath,
         videoFilter,
         preferencesRepository.preferencesFlow
-    ) { values ->
-        val tab = values[0] as MediaTab
-        val prefs = values[5] as UserPreferences
+    ) { tab, modeSearch, selectedFolder, vFilter, prefs ->
         FilterParams(
             tab = tab,
-            query = values[1] as String,
-            searchActive = values[2] as Boolean,
+            modeSearch = modeSearch,
             folderView = resolveFolderViewForTab(
                 tab = tab,
                 folderViewSongs = prefs.folderViewSongs,
                 folderViewVideos = prefs.folderViewVideos
             ),
-            selectedFolder = values[3] as String?,
-            videoFilter = values[4] as VideoFilterOption,
+            selectedFolder = selectedFolder,
+            videoFilter = vFilter,
             prefs = prefs
         )
     }
@@ -657,16 +734,20 @@ class LibraryViewModel(
         val visibleHistory = extras.allHistory.filterNot { it.mediaUri in data.hiddenUris }
         val historyMap = extras.allHistory.associateBy { it.mediaUri }
         val prefs = params.prefs
+        val ms = params.modeSearch
+        val activeQuery = if (ms.mode == AppMode.AUDIO) ms.audioQuery else ms.videoQuery
+        val activeSearchOn = if (ms.mode == AppMode.AUDIO) ms.audioSearchActive else ms.videoSearchActive
+
         val filteredSongs = applyFilterAndSort(
             items = data.songs,
-            query = params.query,
+            query = ms.audioQuery,
             folderPath = if (params.folderView) params.selectedFolder else null,
             sortOption = prefs.sortOption,
             sortOrder = prefs.sortOrder
         )
         val filteredVideos = applyVideoFilterAndSort(
             items = data.videos,
-            query = params.query,
+            query = ms.videoQuery,
             folderPath = if (params.folderView) params.selectedFolder else null,
             videoFilter = params.videoFilter,
             historyMap = historyMap,
@@ -674,18 +755,39 @@ class LibraryViewModel(
             sortOption = prefs.sortOption,
             sortOrder = prefs.sortOrder
         )
-        val filteredFavorites = applyFilterAndSort(
-            items = data.favorites,
-            query = params.query,
+        val filteredAudioFavorites = applyFilterAndSort(
+            items = data.favorites.filter { !it.isVideo },
+            query = ms.audioQuery,
             folderPath = null,
             sortOption = prefs.sortOption,
             sortOrder = prefs.sortOrder,
             historyMap = historyMap
         )
-        val filteredPlaylists = if (params.query.isBlank()) {
+        val filteredFavorites = applyFilterAndSort(
+            items = data.favorites,
+            query = activeQuery,
+            folderPath = null,
+            sortOption = prefs.sortOption,
+            sortOrder = prefs.sortOrder,
+            historyMap = historyMap
+        )
+        val filteredPlaylists = if (ms.audioQuery.isBlank()) {
             data.playlists
         } else {
-            data.playlists.filter { it.name.contains(params.query, ignoreCase = true) }
+            data.playlists.filter { it.name.contains(ms.audioQuery, ignoreCase = true) }
+        }
+        val watchLaterSet = prefs.videoWatchLaterUris
+        val filteredWatchLaterVideos = videosCollections.allEnriched.filter { enriched ->
+            val inWatchLater = enriched.mediaItem.uri in watchLaterSet
+            if (!inWatchLater) return@filter false
+            val q = ms.videoQuery.trim()
+            q.isBlank() ||
+                enriched.rawFileNameNoExt.contains(q, ignoreCase = true) ||
+                enriched.mediaItem.displayName.contains(q, ignoreCase = true) ||
+                enriched.displayTitle.contains(q, ignoreCase = true) ||
+                enriched.cleanedTitle.contains(q, ignoreCase = true) ||
+                enriched.mediaItem.title.contains(q, ignoreCase = true) ||
+                enriched.seriesName.contains(q, ignoreCase = true)
         }
 
         val continueWatchingWithOverrides = extras.continueWatching
@@ -701,8 +803,8 @@ class LibraryViewModel(
 
         LibraryUiState(
             currentTab = params.tab,
-            searchQuery = params.query,
-            isSearchActive = params.searchActive,
+            searchQuery = activeQuery,
+            isSearchActive = activeSearchOn,
             sortOption = prefs.sortOption,
             sortOrder = prefs.sortOrder,
             folderViewEnabled = params.folderView,
@@ -789,7 +891,20 @@ class LibraryViewModel(
             tmdbWifiOnly = prefs.tmdbWifiOnly,
             tmdbApiKey = prefs.tmdbApiKey,
             isSyncingTmdb = bundle.syncingTmdb,
-            videosCollections = videosCollections
+            videosCollections = videosCollections,
+            appMode = ms.mode,
+            audioNavTab = ms.audioNav,
+            audioLibraryChip = ms.audioChip,
+            videoNavTab = ms.videoNav,
+            audioSearchQuery = ms.audioQuery,
+            isAudioSearchActive = ms.audioSearchActive,
+            videoSearchQuery = ms.videoQuery,
+            isVideoSearchActive = ms.videoSearchActive,
+            audioSearchHistory = prefs.audioSearchHistory,
+            videoSearchHistory = prefs.videoSearchHistory,
+            audioFavorites = filteredAudioFavorites,
+            watchLaterUris = watchLaterSet,
+            watchLaterVideos = filteredWatchLaterVideos
         )
     }
         .flowOn(defaultDispatcher)
@@ -811,8 +926,20 @@ class LibraryViewModel(
                     val prefs = prefsDeferred.await()
                     val cachedSongs = cachedSongsDeferred.await()
                     val cachedVideos = cachedVideosDeferred.await()
+                    if (!hasUserChangedMode) {
+                        appMode.value = prefs.lastAppMode
+                    }
+                    if (!hasUserChangedAudioTab) {
+                        audioNavTab.value = prefs.lastAudioNavTab
+                    }
+                    if (!hasUserChangedAudioChip) {
+                        audioLibraryChip.value = prefs.lastAudioLibraryChip
+                    }
+                    if (!hasUserChangedVideoTab) {
+                        videoNavTab.value = prefs.lastVideoNavTab
+                    }
                     if (!hasUserChangedTab) {
-                        currentTab.value = prefs.lastSelectedTab
+                        currentTab.value = if (appMode.value == AppMode.VIDEO) MediaTab.VIDEOS else MediaTab.SONGS
                     }
                     if (!hasCompletedInitialScan) {
                         if (rawSongs.value.isEmpty() && cachedSongs.isNotEmpty()) {
@@ -826,7 +953,7 @@ class LibraryViewModel(
                     com.example.util.CrashLogManager.logEvent(
                         appContext,
                         "Timing",
-                        "Cached lists shown in ${elapsedMs}ms (tab=${currentTab.value.name}, songs=${cachedSongs.size}, videos=${cachedVideos.size})"
+                        "Cached lists shown in ${elapsedMs}ms (mode=${appMode.value.name}, songs=${cachedSongs.size}, videos=${cachedVideos.size})"
                     )
                 }
             }
@@ -1000,9 +1127,73 @@ class LibraryViewModel(
             )
         }
         currentTab.value = tab
+        when (tab) {
+            MediaTab.SONGS -> {
+                hasUserChangedMode = true
+                appMode.value = AppMode.AUDIO
+            }
+            MediaTab.PLAYLISTS -> {
+                hasUserChangedMode = true
+                hasUserChangedAudioTab = true
+                appMode.value = AppMode.AUDIO
+                audioNavTab.value = AudioNavTab.PLAYLISTS
+            }
+            MediaTab.VIDEOS -> {
+                hasUserChangedMode = true
+                appMode.value = AppMode.VIDEO
+            }
+            MediaTab.SETTINGS -> Unit
+        }
         selectedFolderPath.value = null
         viewModelScope.launch {
             preferencesRepository.setLastSelectedTab(tab)
+            preferencesRepository.setLastAppMode(appMode.value)
+        }
+    }
+
+    fun selectAppMode(mode: AppMode) {
+        hasUserChangedMode = true
+        hasUserChangedTab = true
+        if (appMode.value != mode) {
+            appMode.value = mode
+            currentTab.value = if (mode == AppMode.VIDEO) MediaTab.VIDEOS else MediaTab.SONGS
+            viewModelScope.launch {
+                preferencesRepository.setLastAppMode(mode)
+                preferencesRepository.setLastSelectedTab(currentTab.value)
+            }
+        }
+    }
+
+    fun selectAudioNavTab(tab: AudioNavTab) {
+        hasUserChangedAudioTab = true
+        audioNavTab.value = tab
+        selectedFolderPath.value = null
+        viewModelScope.launch {
+            preferencesRepository.setLastAudioNavTab(tab)
+        }
+    }
+
+    fun selectAudioLibraryChip(chip: AudioLibraryChip) {
+        hasUserChangedAudioChip = true
+        audioLibraryChip.value = chip
+        selectedFolderPath.value = null
+        viewModelScope.launch {
+            preferencesRepository.setLastAudioLibraryChip(chip)
+            preferencesRepository.setFolderViewSongs(chip == AudioLibraryChip.FOLDERS)
+        }
+    }
+
+    fun selectVideoNavTab(tab: VideoNavTab) {
+        hasUserChangedVideoTab = true
+        videoNavTab.value = tab
+        if (tab != VideoNavTab.FOLDERS) {
+            selectedFolderPath.value = null
+        }
+        val mappedChip = videosChipForNavTab(tab)
+        viewModelScope.launch {
+            preferencesRepository.setLastVideoNavTab(tab)
+            preferencesRepository.setLastVideosChip(mappedChip)
+            preferencesRepository.setFolderViewVideos(tab == VideoNavTab.FOLDERS)
         }
     }
 
@@ -1013,12 +1204,70 @@ class LibraryViewModel(
     }
 
     fun setSearchActive(active: Boolean) {
-        isSearchActive.value = active
-        if (!active) searchQuery.value = ""
+        setSearchActiveForMode(appMode.value, active)
     }
 
     fun setSearchQuery(query: String) {
-        searchQuery.value = query
+        setSearchQueryForMode(appMode.value, query)
+    }
+
+    fun setSearchActiveForMode(mode: AppMode, active: Boolean) {
+        if (mode == AppMode.AUDIO) {
+            isAudioSearchActive.value = active
+            if (!active) audioSearchQuery.value = ""
+        } else {
+            isVideoSearchActive.value = active
+            if (!active) videoSearchQuery.value = ""
+        }
+    }
+
+    fun setSearchQueryForMode(mode: AppMode, query: String) {
+        if (mode == AppMode.AUDIO) {
+            audioSearchQuery.value = query
+        } else {
+            videoSearchQuery.value = query
+        }
+    }
+
+    fun submitSearchQuery(mode: AppMode = appMode.value, query: String = if (mode == AppMode.AUDIO) audioSearchQuery.value else videoSearchQuery.value) {
+        val clean = query.trim()
+        if (clean.isBlank()) return
+        setSearchQueryForMode(mode, clean)
+        viewModelScope.launch {
+            preferencesRepository.addSearchHistory(mode, clean)
+        }
+    }
+
+    fun selectSearchHistoryItem(mode: AppMode, query: String) {
+        setSearchActiveForMode(mode, true)
+        setSearchQueryForMode(mode, query)
+        viewModelScope.launch {
+            preferencesRepository.addSearchHistory(mode, query)
+        }
+    }
+
+    fun removeSearchHistoryItem(mode: AppMode, query: String) {
+        viewModelScope.launch {
+            preferencesRepository.removeSearchHistory(mode, query)
+        }
+    }
+
+    fun clearSearchHistoryForMode(mode: AppMode) {
+        viewModelScope.launch {
+            preferencesRepository.clearSearchHistory(mode)
+        }
+    }
+
+    fun toggleWatchLater(item: MediaItemModel) {
+        if (!item.isVideo) return
+        viewModelScope.launch {
+            val added = preferencesRepository.toggleVideoWatchLater(item.uri)
+            statusMessage.value = if (added) {
+                "Added \"${item.title}\" to Watch Later"
+            } else {
+                "Removed \"${item.title}\" from Watch Later"
+            }
+        }
     }
 
     fun selectSongsChip(chip: SongsChip) {
@@ -1030,24 +1279,38 @@ class LibraryViewModel(
     }
 
     fun toggleFolderView() {
-        val tab = currentTab.value
+        val activeMode = appMode.value
         viewModelScope.launch {
-            when (tab) {
-                MediaTab.SONGS -> {
-                    val currentIsFolders = uiState.value.songsChip == SongsChip.FOLDERS || uiState.value.folderViewSongs
-                    val nextChip = if (currentIsFolders) SongsChip.SONGS else SongsChip.FOLDERS
-                    preferencesRepository.setLastSongsChip(nextChip)
-                    preferencesRepository.setFolderViewSongs(nextChip == SongsChip.FOLDERS)
-                    if (nextChip != SongsChip.FOLDERS) selectedFolderPath.value = null
+            when (activeMode) {
+                AppMode.AUDIO -> {
+                    val currentIsFolders = audioNavTab.value == AudioNavTab.LIBRARY &&
+                        audioLibraryChip.value == AudioLibraryChip.FOLDERS
+                    if (currentIsFolders) {
+                        hasUserChangedAudioChip = true
+                        audioLibraryChip.value = AudioLibraryChip.ALBUMS
+                        preferencesRepository.setLastAudioLibraryChip(AudioLibraryChip.ALBUMS)
+                        preferencesRepository.setFolderViewSongs(false)
+                        selectedFolderPath.value = null
+                    } else {
+                        hasUserChangedAudioTab = true
+                        hasUserChangedAudioChip = true
+                        audioNavTab.value = AudioNavTab.LIBRARY
+                        audioLibraryChip.value = AudioLibraryChip.FOLDERS
+                        preferencesRepository.setLastAudioNavTab(AudioNavTab.LIBRARY)
+                        preferencesRepository.setLastAudioLibraryChip(AudioLibraryChip.FOLDERS)
+                        preferencesRepository.setFolderViewSongs(true)
+                    }
                 }
-                MediaTab.VIDEOS -> {
-                    val currentIsFolders = uiState.value.videosChip == VideosChip.FOLDERS
-                    val nextChip = if (currentIsFolders) VideosChip.HOME else VideosChip.FOLDERS
-                    preferencesRepository.setLastVideosChip(nextChip)
-                    preferencesRepository.setFolderViewVideos(nextChip == VideosChip.FOLDERS)
-                    if (nextChip != VideosChip.FOLDERS) selectedFolderPath.value = null
+                AppMode.VIDEO -> {
+                    val currentIsFolders = videoNavTab.value == VideoNavTab.FOLDERS
+                    val nextTab = if (currentIsFolders) VideoNavTab.HOME else VideoNavTab.FOLDERS
+                    hasUserChangedVideoTab = true
+                    videoNavTab.value = nextTab
+                    preferencesRepository.setLastVideoNavTab(nextTab)
+                    preferencesRepository.setLastVideosChip(videosChipForNavTab(nextTab))
+                    preferencesRepository.setFolderViewVideos(nextTab == VideoNavTab.FOLDERS)
+                    if (nextTab != VideoNavTab.FOLDERS) selectedFolderPath.value = null
                 }
-                else -> Unit
             }
         }
     }
@@ -1297,8 +1560,19 @@ class LibraryViewModel(
         viewModelScope.launch {
             preferencesRepository.setFolderViewSongs(enabled)
             preferencesRepository.setLastSongsChip(if (enabled) SongsChip.FOLDERS else SongsChip.SONGS)
-            if (!enabled && currentTab.value == MediaTab.SONGS) {
-                selectedFolderPath.value = null
+            if (enabled) {
+                hasUserChangedAudioChip = true
+                audioLibraryChip.value = AudioLibraryChip.FOLDERS
+                preferencesRepository.setLastAudioLibraryChip(AudioLibraryChip.FOLDERS)
+            } else {
+                if (audioLibraryChip.value == AudioLibraryChip.FOLDERS) {
+                    hasUserChangedAudioChip = true
+                    audioLibraryChip.value = AudioLibraryChip.ALBUMS
+                    preferencesRepository.setLastAudioLibraryChip(AudioLibraryChip.ALBUMS)
+                }
+                if (appMode.value == AppMode.AUDIO) {
+                    selectedFolderPath.value = null
+                }
             }
         }
     }
@@ -1351,9 +1625,13 @@ class LibraryViewModel(
 
     fun setFolderViewVideos(enabled: Boolean) {
         viewModelScope.launch {
+            val nextTab = if (enabled) VideoNavTab.FOLDERS else VideoNavTab.HOME
+            hasUserChangedVideoTab = true
+            videoNavTab.value = nextTab
             preferencesRepository.setFolderViewVideos(enabled)
-            preferencesRepository.setLastVideosChip(if (enabled) VideosChip.FOLDERS else VideosChip.HOME)
-            if (!enabled && currentTab.value == MediaTab.VIDEOS) {
+            preferencesRepository.setLastVideoNavTab(nextTab)
+            preferencesRepository.setLastVideosChip(videosChipForNavTab(nextTab))
+            if (!enabled && appMode.value == AppMode.VIDEO) {
                 selectedFolderPath.value = null
             }
         }
@@ -2222,8 +2500,7 @@ class LibraryViewModel(
 
     private data class FilterParams(
         val tab: MediaTab,
-        val query: String,
-        val searchActive: Boolean,
+        val modeSearch: ModeSearchState,
         val folderView: Boolean,
         val selectedFolder: String?,
         val videoFilter: VideoFilterOption,

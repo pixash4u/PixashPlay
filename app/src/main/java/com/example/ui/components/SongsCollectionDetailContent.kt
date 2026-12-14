@@ -83,9 +83,10 @@ fun SongsCollectionDetailContent(
     onToggleFavorite: (MediaItemModel) -> Unit,
     onMoreClick: (MediaItemModel) -> Unit,
     onOpenAlbum: (AlbumCollection) -> Unit,
+    handleBackPress: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    BackHandler(enabled = !isMultiSelectMode, onBack = onBack)
+    BackHandler(enabled = handleBackPress && !isMultiSelectMode, onBack = onBack)
 
     val glass = LocalPixashColors.current
     var showCollectionMenu by remember { mutableStateOf(false) }
@@ -411,7 +412,10 @@ fun SongsCollectionDetailContent(
                         )
                     }
                     item(key = "artist_albums_row", contentType = "artist_albums_row") {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.blockParentModeSwipe()
+                        ) {
                             items(
                                 items = artistCollection.albums,
                                 key = { it.key },

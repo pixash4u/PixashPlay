@@ -11,6 +11,54 @@ enum class MediaTab {
     SETTINGS
 }
 
+enum class AppMode(val label: String, val pageIndex: Int) {
+    AUDIO("Audio", 0),
+    VIDEO("Video", 1);
+
+    companion object {
+        fun fromPageIndex(index: Int): AppMode = if (index == 1) VIDEO else AUDIO
+    }
+}
+
+enum class AudioNavTab(val label: String) {
+    HOME("Home"),
+    SONGS("Songs"),
+    LIBRARY("Library"),
+    PLAYLISTS("Playlists"),
+    FAVORITES("Favorites")
+}
+
+enum class AudioLibraryChip(val label: String) {
+    ALBUMS("Albums"),
+    ARTISTS("Artists"),
+    GENRES("Genres"),
+    FOLDERS("Folders")
+}
+
+enum class VideoNavTab(val label: String) {
+    HOME("Home"),
+    MOVIES("Movies"),
+    SERIES("Series"),
+    FOLDERS("Folders"),
+    MY_LIST("My List")
+}
+
+enum class MyListFilter(val label: String) {
+    ALL("All"),
+    WATCH_LATER("Watch Later"),
+    FAVORITES("Favorites")
+}
+
+fun inferAppModeFromLegacyTab(tab: MediaTab): AppMode =
+    if (tab == MediaTab.VIDEOS) AppMode.VIDEO else AppMode.AUDIO
+
+fun isWithinHorizontalEdgeExclusion(xPx: Float, widthPx: Int, edgeWidthPx: Float): Boolean {
+    if (widthPx <= 0 || edgeWidthPx <= 0f) return false
+    val w = widthPx.toFloat()
+    val clampedEdge = edgeWidthPx.coerceAtMost(w * 0.45f)
+    return xPx < clampedEdge || xPx > (w - clampedEdge)
+}
+
 @Immutable
 data class TabScrollPosition(
     val index: Int = 0,
@@ -20,12 +68,19 @@ data class TabScrollPosition(
 object ScrollTabKeys {
     const val SONGS = "songs"
     const val SONG_FOLDERS = "song_folders"
+    const val AUDIO_HOME = "audio_home"
+    const val AUDIO_ALBUMS = "audio_albums"
+    const val AUDIO_ARTISTS = "audio_artists"
+    const val AUDIO_GENRES = "audio_genres"
+    const val AUDIO_FOLDERS = "audio_folders"
+    const val AUDIO_FAVORITES = "audio_favorites"
     const val VIDEOS = "videos"
     const val VIDEO_FOLDERS = "video_folders"
     const val VIDEO_HOME = "video_home"
     const val VIDEO_MOVIES = "video_movies"
     const val VIDEO_SERIES = "video_series"
     const val VIDEO_CONTINUE = "video_continue"
+    const val VIDEO_MY_LIST = "video_my_list"
     const val PLAYLISTS = "playlists"
     const val FAVORITES = "favorites"
 }

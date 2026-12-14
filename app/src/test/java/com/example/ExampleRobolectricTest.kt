@@ -39,7 +39,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.room.Room
 import com.example.data.local.FolderPreferencesEntity
 import com.example.data.local.PixashDatabase
@@ -1095,15 +1098,31 @@ class ExampleRobolectricTest {
       enrichedByUri = mapOf(video1.uri to enrichedMovie, ep1.uri to enrichedEp)
     )
 
-    var tabState by androidx.compose.runtime.mutableStateOf(com.example.data.model.MediaTab.SONGS)
-    var videosChipState by androidx.compose.runtime.mutableStateOf(com.example.data.model.VideosChip.HOME)
+    var appModeState by androidx.compose.runtime.mutableStateOf(com.example.data.model.AppMode.AUDIO)
+    var audioNavTabState by androidx.compose.runtime.mutableStateOf(com.example.data.model.AudioNavTab.HOME)
+    var audioLibChipState by androidx.compose.runtime.mutableStateOf(com.example.data.model.AudioLibraryChip.ALBUMS)
+    var videoNavTabState by androidx.compose.runtime.mutableStateOf(com.example.data.model.VideoNavTab.HOME)
+    var audioSearchActive by androidx.compose.runtime.mutableStateOf(false)
+    var videoSearchActive by androidx.compose.runtime.mutableStateOf(false)
+    var audioQuery by androidx.compose.runtime.mutableStateOf("")
+    var videoQuery by androidx.compose.runtime.mutableStateOf("")
+    var settingsClicks = 0
 
     composeTestRule.setContent {
       PixashTheme(themeMode = ThemeMode.DARK, activeMedia = null) {
         com.example.ui.screens.LibraryScreen(
           uiState = com.example.ui.viewmodel.LibraryUiState(
-            currentTab = tabState,
-            videosChip = videosChipState,
+            appMode = appModeState,
+            audioNavTab = audioNavTabState,
+            audioLibraryChip = audioLibChipState,
+            videoNavTab = videoNavTabState,
+            isAudioSearchActive = audioSearchActive,
+            isVideoSearchActive = videoSearchActive,
+            audioSearchQuery = audioQuery,
+            videoSearchQuery = videoQuery,
+            audioSearchHistory = listOf("Mozart", "Synth"),
+            videoSearchHistory = listOf("Dune", "Severance"),
+            watchLaterUris = setOf(video1.uri),
             videos = listOf(video1, ep1),
             videosCollections = videosCollections,
             hasAudioAccess = true,
@@ -1113,14 +1132,27 @@ class ExampleRobolectricTest {
             permissionState = com.example.ui.viewmodel.PermissionState.GRANTED
           ),
           audioState = com.example.playback.AudioPlaybackState(),
-          onSelectTab = { tabState = it },
-          onToggleSearch = {},
-          onSearchQueryChange = {},
+          onSelectAppMode = { appModeState = it },
+          onSelectAudioNavTab = { audioNavTabState = it },
+          onSelectAudioLibraryChip = { audioLibChipState = it },
+          onSelectVideoNavTab = { videoNavTabState = it },
+          onToggleSearchForMode = { mode, active ->
+            if (mode == com.example.data.model.AppMode.AUDIO) audioSearchActive = active
+            else videoSearchActive = active
+          },
+          onSearchQueryChangeForMode = { mode, q ->
+            if (mode == com.example.data.model.AppMode.AUDIO) audioQuery = q
+            else videoQuery = q
+          },
+          onSelectSearchHistory = { mode, q ->
+            if (mode == com.example.data.model.AppMode.AUDIO) audioQuery = q
+            else videoQuery = q
+          },
           onOpenSort = {},
           onToggleFolderView = {},
           onSelectFolder = {},
           onCycleTheme = {},
-          onOpenSettings = { tabState = com.example.data.model.MediaTab.SETTINGS },
+          onOpenSettings = { settingsClicks += 1 },
           onRefresh = {},
           onOpenExternalFile = {},
           onRequestPermissions = {},
@@ -1129,29 +1161,77 @@ class ExampleRobolectricTest {
           onPlayVideo = {},
           onOpenRecent = {},
           onToggleFavorite = {},
+          onToggleWatchLater = {},
           onItemMoreClick = {},
           onCreatePlaylistClick = {},
           onOpenPlaylist = {},
           onPlaylistMoreClick = {},
           onOpenNowPlaying = {},
           onToggleAudioPlayPause = {},
-          onNextAudio = {},
-          onSelectVideosChip = { videosChipState = it }
+          onNextAudio = {}
         )
       }
     }
     composeTestRule.waitForIdle()
 
-    tabState = com.example.data.model.MediaTab.VIDEOS
-    com.example.data.model.VideosChip.entries.forEach { chip ->
-      videosChipState = chip
+    // Audio mode: verify 5 Audio bottom bar tabs and top-bar Settings button
+    composeTestRule.onNodeWithTag("audio_video_mode_switch").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("library_settings_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("nav_tab_audio_home").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("nav_tab_audio_songs").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("nav_tab_audio_library").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("nav_tab_audio_playlists").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("nav_tab_audio_favorites").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("library_settings_button").performClick()
+    assertEquals(1, settingsClicks)
+
+    // Traverse all Audio tabs + Audio Library sub-chips
+    composeTestRule.onNodeWithTag("nav_tab_audio_library").performClick()
+    composeTestRule.waitForIdle()
+    com.example.data.model.AudioLibraryChip.entries.forEach { chip ->
+      composeTestRule.onNodeWithTag("audio_library_chip_${chip.name.lowercase()}").assertIsDisplayed()
+      audioLibChipState = chip
+      composeTestRule.waitForIdle()
+    }
+    com.example.data.model.AudioNavTab.entries.forEach { tab ->
+      audioNavTabState = tab
       composeTestRule.waitForIdle()
     }
 
-    tabState = com.example.data.model.MediaTab.PLAYLISTS
+    // Audio mode-scoped search history
+    composeTestRule.onNodeWithTag("search_toggle_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("search_input").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("search_history_chip_0").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("search_history_clear").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("search_toggle_button").performClick()
     composeTestRule.waitForIdle()
 
-    tabState = com.example.data.model.MediaTab.SETTINGS
+    // Switch to Video mode via top switch -> 5 Video bottom bar tabs
+    composeTestRule.onNodeWithTag("mode_switch_video").performClick()
     composeTestRule.waitForIdle()
+    assertEquals(com.example.data.model.AppMode.VIDEO, appModeState)
+    composeTestRule.onNodeWithTag("nav_tab_video_home").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("nav_tab_video_movies").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("nav_tab_video_series").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("nav_tab_video_folders").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("nav_tab_video_my_list").assertIsDisplayed()
+
+    // Top-bar Settings remains accessible in Video mode
+    composeTestRule.onNodeWithTag("library_settings_button").performClick()
+    assertEquals(2, settingsClicks)
+
+    // Visit My List & verify All / Watch Later / Favorites filter pills
+    composeTestRule.onNodeWithTag("nav_tab_video_my_list").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("my_list_filter_all").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("my_list_filter_watch_later").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("my_list_filter_favorites").assertIsDisplayed()
+
+    com.example.data.model.VideoNavTab.entries.forEach { vTab ->
+      videoNavTabState = vTab
+      composeTestRule.waitForIdle()
+    }
   }
 }

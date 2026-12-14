@@ -1918,5 +1918,70 @@ class PixashUnitTests {
         assertEquals(4, com.example.data.model.resolveEffectiveVideoColumns(4, isLandscapeContainer = false))
         assertEquals(5, com.example.data.model.resolveEffectiveVideoColumns(5, isLandscapeContainer = true))
     }
+
+    @Test
+    fun dualModeNavigationModelsAndHelpers_behaveCorrectly() {
+        assertEquals(listOf(com.example.data.model.AppMode.AUDIO, com.example.data.model.AppMode.VIDEO), com.example.data.model.AppMode.entries)
+        assertEquals(0, com.example.data.model.AppMode.AUDIO.pageIndex)
+        assertEquals(1, com.example.data.model.AppMode.VIDEO.pageIndex)
+        assertEquals(com.example.data.model.AppMode.AUDIO, com.example.data.model.AppMode.fromPageIndex(0))
+        assertEquals(com.example.data.model.AppMode.VIDEO, com.example.data.model.AppMode.fromPageIndex(1))
+        assertEquals(com.example.data.model.AppMode.AUDIO, com.example.data.model.AppMode.fromPageIndex(99))
+
+        // Five bottom tabs per mode
+        assertEquals(5, com.example.data.model.AudioNavTab.entries.size)
+        assertEquals(5, com.example.data.model.VideoNavTab.entries.size)
+        assertEquals(4, com.example.data.model.AudioLibraryChip.entries.size)
+        assertEquals(3, com.example.data.model.MyListFilter.entries.size)
+
+        // Legacy tab migration fallback for app mode
+        assertEquals(com.example.data.model.AppMode.VIDEO, com.example.data.repository.parseAppMode(null, MediaTab.VIDEOS.name))
+        assertEquals(com.example.data.model.AppMode.AUDIO, com.example.data.repository.parseAppMode(null, MediaTab.SONGS.name))
+        assertEquals(com.example.data.model.AppMode.AUDIO, com.example.data.repository.parseAppMode("AUDIO", MediaTab.VIDEOS.name))
+        assertEquals(com.example.data.model.AppMode.VIDEO, com.example.data.repository.parseAppMode("VIDEO", MediaTab.SONGS.name))
+
+        // 24dp edge exclusion guard for system back gesture
+        assertTrue(com.example.data.model.isWithinHorizontalEdgeExclusion(10f, 1080, 72f))
+        assertTrue(com.example.data.model.isWithinHorizontalEdgeExclusion(1050f, 1080, 72f))
+        assertFalse(com.example.data.model.isWithinHorizontalEdgeExclusion(540f, 1080, 72f))
+        assertFalse(com.example.data.model.isWithinHorizontalEdgeExclusion(73f, 1080, 72f))
+        assertFalse(com.example.data.model.isWithinHorizontalEdgeExclusion(50f, 0, 72f))
+
+        // VideoNavTab <-> VideosChip bidirectional mapping
+        assertEquals(
+            com.example.data.model.VideosChip.HOME,
+            com.example.data.model.videosChipForNavTab(com.example.data.model.VideoNavTab.HOME)
+        )
+        assertEquals(
+            com.example.data.model.VideosChip.MOVIES,
+            com.example.data.model.videosChipForNavTab(com.example.data.model.VideoNavTab.MOVIES)
+        )
+        assertEquals(
+            com.example.data.model.VideosChip.SERIES,
+            com.example.data.model.videosChipForNavTab(com.example.data.model.VideoNavTab.SERIES)
+        )
+        assertEquals(
+            com.example.data.model.VideosChip.FOLDERS,
+            com.example.data.model.videosChipForNavTab(com.example.data.model.VideoNavTab.FOLDERS)
+        )
+        assertEquals(
+            com.example.data.model.VideosChip.ALL_VIDEOS,
+            com.example.data.model.videosChipForNavTab(com.example.data.model.VideoNavTab.MY_LIST)
+        )
+        assertEquals(
+            com.example.data.model.VideoNavTab.FOLDERS,
+            com.example.data.model.videoNavTabForChip(com.example.data.model.VideosChip.FOLDERS)
+        )
+
+        // Search history deduplication, trimming, ordering & cap
+        val h1 = com.example.data.repository.updateSearchHistoryList(emptyList(), "  Beethoven  ")
+        val h2 = com.example.data.repository.updateSearchHistoryList(h1, "Jazz")
+        val h3 = com.example.data.repository.updateSearchHistoryList(h2, "beethoven")
+        assertEquals(listOf("beethoven", "Jazz"), h3)
+        assertEquals(h3, com.example.data.repository.updateSearchHistoryList(h3, "   "))
+        val encoded = com.example.data.repository.encodeSearchHistory(h3)
+        assertEquals(h3, com.example.data.repository.decodeSearchHistory(encoded))
+    }
 }
+
 

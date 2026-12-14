@@ -66,12 +66,13 @@ import com.example.R
 import com.example.data.local.PlaylistSummary
 import com.example.data.model.AlbumCollection
 import com.example.data.model.ArtistCollection
+import com.example.data.model.AudioLibraryChip
+import com.example.data.model.AudioNavTab
 import com.example.data.model.AutoMixCollection
 import com.example.data.model.FolderGroup
 import com.example.data.model.GenreOrDecadeTile
 import com.example.data.model.MediaItemModel
 import com.example.data.model.SongCollectionKind
-import com.example.data.model.SongsChip
 import com.example.data.model.SongsCollectionDetail
 import com.example.data.model.SongsFolderCollection
 import com.example.data.model.SongsHomeCardItem
@@ -92,6 +93,7 @@ import com.example.ui.components.PlaylistGlassCard
 import com.example.ui.components.RoundArtistAvatar
 import com.example.ui.components.SongsCollectionDetailContent
 import com.example.ui.components.SongsFastScroller
+import com.example.ui.components.blockParentModeSwipe
 import com.example.ui.components.resolveGenreTileBrush
 import com.example.ui.theme.LocalPixashColors
 import com.example.ui.theme.PixashMagenta
@@ -107,12 +109,14 @@ import java.util.Locale
 fun SongsTabHub(
     uiState: LibraryUiState,
     songs: List<MediaItemModel>,
+    audioFavorites: List<MediaItemModel>,
     songsFavoritesOnly: Boolean,
     onToggleSongsFavoritesOnly: (Boolean) -> Unit,
     activeDetail: SongsCollectionDetail?,
     onPushDetail: (SongsCollectionDetail) -> Unit,
     onPopDetail: () -> Unit,
-    onSelectChip: (SongsChip) -> Unit,
+    onSelectNavTab: (AudioNavTab) -> Unit,
+    onSelectLibraryChip: (AudioLibraryChip) -> Unit,
     audioState: AudioPlaybackState,
     bottomPadding: Dp,
     isMultiSelectMode: Boolean,
@@ -140,7 +144,7 @@ fun SongsTabHub(
 ) {
     val glass = LocalPixashColors.current
     val audioDenied = !uiState.hasAudioAccess && uiState.permissionState != PermissionState.UNKNOWN
-    val query = uiState.searchQuery.trim()
+    val query = uiState.audioSearchQuery.trim()
     val playCountMap = uiState.songsCollections.playCountMap
 
     // Live-inject active audio session into "Continue listening" when visible so it updates immediately on Play
@@ -220,38 +224,6 @@ fun SongsTabHub(
         modifier = Modifier.fillMaxSize()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Persistent Top Chip Row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SongsChip.entries.forEach { chip ->
-                    val selected = uiState.songsChip == chip && activeDetail == null
-                    LiquidGlassPill(
-                        selected = selected,
-                        onClick = { onSelectChip(chip) },
-                        modifier = Modifier
-                            .height(36.dp)
-                            .testTag("songs_chip_${chip.name.lowercase()}")
-                    ) {
-                        Text(
-                            text = chip.label,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            color = if (selected) glass.onSelectedContainer else glass.textPrimary,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 14.dp)
-                        )
-                    }
-                }
-            }
-
             if (activeDetail != null) {
                 SongsCollectionDetailContent(
                     detail = activeDetail,
@@ -271,7 +243,8 @@ fun SongsTabHub(
                     onToggleSelect = onToggleSelect,
                     onToggleFavorite = onToggleFavorite,
                     onMoreClick = onMoreClick,
-                    onOpenAlbum = { album -> onPushDetail(album.toCollectionDetail()) }
+                    onOpenAlbum = { album -> onPushDetail(album.toCollectionDetail()) },
+                    handleBackPress = false
                 )
                 return@Column
             }
@@ -289,11 +262,15 @@ fun SongsTabHub(
                 return@Column
             }
 
-            when (uiState.songsChip) {
-                SongsChip.HOME -> {
+            when (uiState.audioNavTab) {
+                AudioNavTab.HOME -> {
                     SongsHomeContent(
                         rows = liveHomeRows,
+                        searchQuery = query,
+                        searchMatchingSongs = if (query.isNotBlank()) songs else emptyList(),
                         uiState = uiState,
+                        audioState = audioState,
+                        playCountMap = playCountMap,
                         homeListState = homeListState,
                         bottomPadding = bottomPadding,
                         isMultiSelectMode = isMultiSelectMode,
@@ -330,12 +307,15 @@ fun SongsTabHub(
                         onCardLongClick = { card ->
                             card.song?.let { onToggleSelect(it.uri) }
                         },
-                        onBrowseAllSongs = { onSelectChip(SongsChip.SONGS) },
+                        onPlaySong = onPlaySong,
+                        onToggleFavorite = onToggleFavorite,
+                        onMoreClick = onMoreClick,
+                        onBrowseAllSongs = { onSelectNavTab(AudioNavTab.SONGS) },
                         onOpenExternalFile = onOpenExternalFile
                     )
                 }
 
-                SongsChip.SONGS -> {
+                AudioNavTab.SONGS -> {
                     SongsFlatListContent(
                         uiState = uiState,
                         songs = songs,
@@ -356,73 +336,109 @@ fun SongsTabHub(
                     )
                 }
 
-                SongsChip.ALBUMS -> {
-                    val filteredAlbums = remember(uiState.songsCollections.albums, query) {
-                        if (query.isBlank()) uiState.songsCollections.albums
-                        else uiState.songsCollections.albums.filter {
-                            it.name.contains(query, ignoreCase = true) ||
-                                it.artist.contains(query, ignoreCase = true)
+                AudioNavTab.LIBRARY -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .blockParentModeSwipe()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AudioLibraryChip.entries.forEach { chip ->
+                            val selected = uiState.audioLibraryChip == chip
+                            LiquidGlassPill(
+                                selected = selected,
+                                onClick = { onSelectLibraryChip(chip) },
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .testTag("audio_library_chip_${chip.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = chip.label,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (selected) glass.onSelectedContainer else glass.textPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                )
+                            }
                         }
                     }
-                    AlbumsGridContent(
-                        albums = filteredAlbums,
-                        bottomPadding = bottomPadding,
-                        onAlbumClick = { album -> onPushDetail(album.toCollectionDetail()) },
-                        onOpenExternalFile = onOpenExternalFile
-                    )
-                }
 
-                SongsChip.ARTISTS -> {
-                    val filteredArtists = remember(uiState.songsCollections.artists, query) {
-                        if (query.isBlank()) uiState.songsCollections.artists
-                        else uiState.songsCollections.artists.filter {
-                            it.name.contains(query, ignoreCase = true)
+                    when (uiState.audioLibraryChip) {
+                        AudioLibraryChip.ALBUMS -> {
+                            val filteredAlbums = remember(uiState.songsCollections.albums, query) {
+                                if (query.isBlank()) uiState.songsCollections.albums
+                                else uiState.songsCollections.albums.filter {
+                                    it.name.contains(query, ignoreCase = true) ||
+                                        it.artist.contains(query, ignoreCase = true)
+                                }
+                            }
+                            AlbumsGridContent(
+                                albums = filteredAlbums,
+                                bottomPadding = bottomPadding,
+                                onAlbumClick = { album -> onPushDetail(album.toCollectionDetail()) },
+                                onOpenExternalFile = onOpenExternalFile
+                            )
+                        }
+
+                        AudioLibraryChip.ARTISTS -> {
+                            val filteredArtists = remember(uiState.songsCollections.artists, query) {
+                                if (query.isBlank()) uiState.songsCollections.artists
+                                else uiState.songsCollections.artists.filter {
+                                    it.name.contains(query, ignoreCase = true)
+                                }
+                            }
+                            ArtistsGridContent(
+                                artists = filteredArtists,
+                                bottomPadding = bottomPadding,
+                                onArtistClick = { artist -> onPushDetail(artist.toCollectionDetail()) },
+                                onOpenExternalFile = onOpenExternalFile
+                            )
+                        }
+
+                        AudioLibraryChip.GENRES -> {
+                            val filteredGenres = remember(uiState.songsCollections.genres, query) {
+                                if (query.isBlank()) uiState.songsCollections.genres
+                                else uiState.songsCollections.genres.filter { it.title.contains(query, ignoreCase = true) }
+                            }
+                            val filteredDecades = remember(uiState.songsCollections.decades, query) {
+                                if (query.isBlank()) uiState.songsCollections.decades
+                                else uiState.songsCollections.decades.filter { it.title.contains(query, ignoreCase = true) }
+                            }
+                            GenresAndDecadesGridContent(
+                                genres = filteredGenres,
+                                decades = filteredDecades,
+                                bottomPadding = bottomPadding,
+                                onTileClick = { tile -> onPushDetail(tile.toCollectionDetail()) },
+                                onOpenExternalFile = onOpenExternalFile
+                            )
+                        }
+
+                        AudioLibraryChip.FOLDERS -> {
+                            val filteredFolders = remember(uiState.songsCollections.folderCollections, query) {
+                                if (query.isBlank()) uiState.songsCollections.folderCollections
+                                else uiState.songsCollections.folderCollections.filter {
+                                    it.name.contains(query, ignoreCase = true)
+                                }
+                            }
+                            SongsFoldersContent(
+                                folders = filteredFolders,
+                                folderListState = folderListState,
+                                bottomPadding = bottomPadding,
+                                onFolderClick = { folder -> onPushDetail(folder.toCollectionDetail()) },
+                                onFolderMoreClick = { folder -> onFolderMoreClick(folder.toFolderGroup()) },
+                                onOpenExternalFile = onOpenExternalFile
+                            )
                         }
                     }
-                    ArtistsGridContent(
-                        artists = filteredArtists,
-                        bottomPadding = bottomPadding,
-                        onArtistClick = { artist -> onPushDetail(artist.toCollectionDetail()) },
-                        onOpenExternalFile = onOpenExternalFile
-                    )
                 }
 
-                SongsChip.GENRES -> {
-                    val filteredGenres = remember(uiState.songsCollections.genres, query) {
-                        if (query.isBlank()) uiState.songsCollections.genres
-                        else uiState.songsCollections.genres.filter { it.title.contains(query, ignoreCase = true) }
-                    }
-                    val filteredDecades = remember(uiState.songsCollections.decades, query) {
-                        if (query.isBlank()) uiState.songsCollections.decades
-                        else uiState.songsCollections.decades.filter { it.title.contains(query, ignoreCase = true) }
-                    }
-                    GenresAndDecadesGridContent(
-                        genres = filteredGenres,
-                        decades = filteredDecades,
-                        bottomPadding = bottomPadding,
-                        onTileClick = { tile -> onPushDetail(tile.toCollectionDetail()) },
-                        onOpenExternalFile = onOpenExternalFile
-                    )
-                }
-
-                SongsChip.FOLDERS -> {
-                    val filteredFolders = remember(uiState.songsCollections.folderCollections, query) {
-                        if (query.isBlank()) uiState.songsCollections.folderCollections
-                        else uiState.songsCollections.folderCollections.filter {
-                            it.name.contains(query, ignoreCase = true)
-                        }
-                    }
-                    SongsFoldersContent(
-                        folders = filteredFolders,
-                        folderListState = folderListState,
-                        bottomPadding = bottomPadding,
-                        onFolderClick = { folder -> onPushDetail(folder.toCollectionDetail()) },
-                        onFolderMoreClick = { folder -> onFolderMoreClick(folder.toFolderGroup()) },
-                        onOpenExternalFile = onOpenExternalFile
-                    )
-                }
-
-                SongsChip.PLAYLISTS_MIXES -> {
+                AudioNavTab.PLAYLISTS -> {
                     val filteredMixes = remember(uiState.songsCollections.autoMixes, query) {
                         if (query.isBlank()) uiState.songsCollections.autoMixes
                         else uiState.songsCollections.autoMixes.filter {
@@ -430,10 +446,9 @@ fun SongsTabHub(
                                 it.subtitle.contains(query, ignoreCase = true)
                         }
                     }
-                    val audioFavorites = remember(uiState.favorites, query) {
-                        val audioOnly = uiState.favorites.filter { !it.isVideo }
-                        if (query.isBlank()) audioOnly
-                        else audioOnly.filter {
+                    val filteredAudioFavs = remember(audioFavorites, query) {
+                        if (query.isBlank()) audioFavorites
+                        else audioFavorites.filter {
                             it.title.contains(query, ignoreCase = true) ||
                                 it.artist.contains(query, ignoreCase = true)
                         }
@@ -444,26 +459,31 @@ fun SongsTabHub(
                     }
                     PlaylistsAndMixesContent(
                         autoMixes = filteredMixes,
-                        audioFavorites = audioFavorites,
+                        audioFavorites = filteredAudioFavs,
                         playlists = filteredPlaylists,
                         bottomPadding = bottomPadding,
                         onMixClick = { mix -> onPushDetail(mix.toCollectionDetail()) },
-                        onOpenFavorites = {
-                            onPushDetail(
-                                SongsCollectionDetail(
-                                    id = "fav_audio_collection",
-                                    kind = SongCollectionKind.AUTO_MIX,
-                                    title = "Favorite Songs",
-                                    subtitle = "Songs you hearted",
-                                    coverArtUris = audioFavorites.mapNotNull { it.albumArtUri }.distinct().take(4),
-                                    songs = audioFavorites,
-                                    totalDurationMs = audioFavorites.sumOf { it.durationMs.coerceAtLeast(0L) }
-                                )
-                            )
-                        },
+                        onOpenFavorites = { onSelectNavTab(AudioNavTab.FAVORITES) },
                         onCreatePlaylist = onCreatePlaylist,
                         onOpenPlaylist = onOpenPlaylist,
                         onPlaylistMoreClick = onPlaylistMoreClick
+                    )
+                }
+
+                AudioNavTab.FAVORITES -> {
+                    AudioFavoritesContent(
+                        favorites = audioFavorites,
+                        audioState = audioState,
+                        favoriteUris = uiState.favoriteUris,
+                        playCountMap = playCountMap,
+                        bottomPadding = bottomPadding,
+                        isMultiSelectMode = isMultiSelectMode,
+                        selectedUris = selectedUris,
+                        onToggleSelect = onToggleSelect,
+                        onPlaySong = onPlaySong,
+                        onShufflePlay = onShufflePlay,
+                        onToggleFavorite = onToggleFavorite,
+                        onMoreClick = onMoreClick
                     )
                 }
             }
@@ -474,7 +494,11 @@ fun SongsTabHub(
 @Composable
 private fun SongsHomeContent(
     rows: List<SongsHomeRow>,
+    searchQuery: String,
+    searchMatchingSongs: List<MediaItemModel>,
     uiState: LibraryUiState,
+    audioState: AudioPlaybackState,
+    playCountMap: Map<String, Int>,
     homeListState: LazyListState,
     bottomPadding: Dp,
     isMultiSelectMode: Boolean,
@@ -483,6 +507,9 @@ private fun SongsHomeContent(
     onOpenSeeAll: (SongsHomeRow) -> Unit,
     onCardClick: (SongsHomeRow, SongsHomeCardItem, Int) -> Unit,
     onCardLongClick: (SongsHomeCardItem) -> Unit,
+    onPlaySong: (List<MediaItemModel>, Int, String) -> Unit,
+    onToggleFavorite: (MediaItemModel) -> Unit,
+    onMoreClick: (MediaItemModel) -> Unit,
     onBrowseAllSongs: () -> Unit,
     onOpenExternalFile: () -> Unit
 ) {
@@ -497,7 +524,19 @@ private fun SongsHomeContent(
                 .fillMaxSize()
                 .testTag("songs_home_list")
         ) {
-            if (rows.isEmpty()) {
+            if (searchQuery.isNotBlank() && searchMatchingSongs.isEmpty() && rows.isEmpty()) {
+                item(key = "home_search_empty", contentType = "empty_card") {
+                    Box(modifier = Modifier.padding(horizontal = 14.dp)) {
+                        EmptyLibraryGlassCard(
+                            icon = Icons.Rounded.MusicNote,
+                            title = "No matching audio",
+                            subtitle = "Try another song, artist, or album search.",
+                            actionLabel = "Browse all songs",
+                            onAction = onBrowseAllSongs
+                        )
+                    }
+                }
+            } else if (rows.isEmpty() && searchQuery.isBlank()) {
                 item(key = "home_empty_card", contentType = "empty_card") {
                     Box(modifier = Modifier.padding(horizontal = 14.dp)) {
                         if (uiState.totalSongsCount == 0 && uiState.hasCompletedInitialScan) {
@@ -566,7 +605,8 @@ private fun SongsHomeContent(
 
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.blockParentModeSwipe()
                         ) {
                             itemsIndexed(
                                 items = row.cards,
@@ -584,6 +624,42 @@ private fun SongsHomeContent(
                                     }
                                 )
                             }
+                        }
+                    }
+                }
+
+                if (searchQuery.isNotBlank() && searchMatchingSongs.isNotEmpty()) {
+                    item(key = "home_search_tracks_hdr", contentType = "section_header") {
+                        Text(
+                            text = "Matching songs (${searchMatchingSongs.size})",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = glass.textPrimary,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                    }
+                    itemsIndexed(
+                        items = searchMatchingSongs.take(40),
+                        key = { _, song -> "home_search_${song.uri}" },
+                        contentType = { _, _ -> "audio_row" }
+                    ) { index, song ->
+                        val plays = playCountMap[song.uri] ?: 0
+                        Box(modifier = Modifier.padding(horizontal = 14.dp)) {
+                            MediaItemRowCard(
+                                item = song,
+                                isCurrentlyPlaying = audioState.currentItem?.uri == song.uri,
+                                isPlayingNow = audioState.isPlaying && audioState.currentItem?.uri == song.uri,
+                                isFavorite = song.uri in uiState.favoriteUris,
+                                isMultiSelectMode = isMultiSelectMode,
+                                isSelected = song.uri in selectedUris,
+                                extraBadge = if (plays > 0) "${plays}x" else null,
+                                onClick = {
+                                    if (isMultiSelectMode) onToggleSelect(song.uri)
+                                    else onPlaySong(searchMatchingSongs, index, "Search")
+                                },
+                                onLongClick = { onToggleSelect(song.uri) },
+                                onToggleFavorite = { onToggleFavorite(song) },
+                                onMoreClick = { onMoreClick(song) }
+                            )
                         }
                     }
                 }
@@ -696,6 +772,7 @@ private fun SongsFlatListContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .blockParentModeSwipe()
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 14.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1484,6 +1561,131 @@ private fun PlaylistsAndMixesContent(
                     onClick = { onOpenPlaylist(playlist.id) },
                     onMoreClick = { onPlaylistMoreClick(playlist) }
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioFavoritesContent(
+    favorites: List<MediaItemModel>,
+    audioState: AudioPlaybackState,
+    favoriteUris: Set<String>,
+    playCountMap: Map<String, Int>,
+    bottomPadding: Dp,
+    isMultiSelectMode: Boolean,
+    selectedUris: Set<String>,
+    onToggleSelect: (String) -> Unit,
+    onPlaySong: (List<MediaItemModel>, Int, String) -> Unit,
+    onShufflePlay: (List<MediaItemModel>, String) -> Unit,
+    onToggleFavorite: (MediaItemModel) -> Unit,
+    onMoreClick: (MediaItemModel) -> Unit
+) {
+    val glass = LocalPixashColors.current
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (favorites.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .blockParentModeSwipe()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LiquidGlassPill(
+                    selected = true,
+                    onClick = { onPlaySong(favorites, 0, "Favorites") },
+                    modifier = Modifier
+                        .height(36.dp)
+                        .testTag("audio_favorites_play_all")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 14.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Play all",
+                            tint = glass.onSelectedContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Play (${favorites.size})",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = glass.onSelectedContainer
+                        )
+                    }
+                }
+                LiquidGlassPill(
+                    selected = false,
+                    onClick = { onShufflePlay(favorites, "Favorites") },
+                    modifier = Modifier
+                        .height(36.dp)
+                        .testTag("audio_favorites_shuffle")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 14.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shuffle,
+                            contentDescription = "Shuffle",
+                            tint = glass.folderTintIcon,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Shuffle",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = glass.textPrimary
+                        )
+                    }
+                }
+            }
+        }
+
+        LazyColumn(
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = bottomPadding),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("audio_favorites_list")
+        ) {
+            if (favorites.isEmpty()) {
+                item(key = "audio_favorites_empty", contentType = "empty_card") {
+                    EmptyLibraryGlassCard(
+                        icon = Icons.Rounded.Favorite,
+                        title = stringResource(R.string.empty_favorites_title),
+                        subtitle = stringResource(R.string.empty_favorites_subtitle)
+                    )
+                }
+            } else {
+                itemsIndexed(
+                    items = favorites,
+                    key = { _, item -> "audio_fav_${item.uri}" },
+                    contentType = { _, _ -> "audio_row" }
+                ) { index, song ->
+                    val plays = playCountMap[song.uri] ?: 0
+                    MediaItemRowCard(
+                        item = song,
+                        isCurrentlyPlaying = audioState.currentItem?.uri == song.uri,
+                        isPlayingNow = audioState.isPlaying && audioState.currentItem?.uri == song.uri,
+                        isFavorite = song.uri in favoriteUris,
+                        isMultiSelectMode = isMultiSelectMode,
+                        isSelected = song.uri in selectedUris,
+                        extraBadge = if (plays > 0) "${plays}x" else null,
+                        onClick = {
+                            if (isMultiSelectMode) onToggleSelect(song.uri)
+                            else onPlaySong(favorites, index, "Favorites")
+                        },
+                        onLongClick = { onToggleSelect(song.uri) },
+                        onToggleFavorite = { onToggleFavorite(song) },
+                        onMoreClick = { onMoreClick(song) }
+                    )
+                }
             }
         }
     }

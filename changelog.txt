@@ -1,1 +1,2 @@
+Dual-mode Audio and Video navigation with full-screen swipe pager, dynamic 5-tab floating bottom bar, top-bar Settings button, Watch Later & My List in Video mode, mode-scoped search history, and edge-safe Back navigation.
 Streamlined local audio and video library, faster startup, and database maintenance.

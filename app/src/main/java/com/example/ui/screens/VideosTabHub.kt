@@ -45,6 +45,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.FolderGroup
 import com.example.data.model.MediaItemModel
+import com.example.data.model.MyListFilter
 import com.example.data.model.SeriesCollection
 import com.example.data.model.VideoCardShape
 import com.example.data.model.VideoClassification
@@ -66,12 +69,14 @@ import com.example.data.model.VideoCollectionDetail
 import com.example.data.model.VideoEnrichedItem
 import com.example.data.model.VideoFilterOption
 import com.example.data.model.VideoFolderCollection
+import com.example.data.model.VideoNavTab
 import com.example.data.model.VideoViewMode
 import com.example.data.model.VideosChip
 import com.example.data.model.VideosHomeRow
 import com.example.data.model.VideosHomeRowType
 import com.example.data.model.defaultVideoViewModeForChip
 import com.example.data.model.resolveEffectiveVideoColumns
+import com.example.data.model.videosChipForNavTab
 import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.LiquidGlassPill
 import com.example.ui.components.LocalIsListScrolling
@@ -81,25 +86,28 @@ import com.example.ui.components.VideoHeroBannerCard
 import com.example.ui.components.VideoLargeCard
 import com.example.ui.components.VideoOttListRowCard
 import com.example.ui.components.VideoPosterCard
+import com.example.ui.components.blockParentModeSwipe
 import com.example.ui.theme.LocalPixashColors
 import com.example.ui.theme.PixashMagenta
 import com.example.ui.viewmodel.LibraryUiState
 import com.example.ui.viewmodel.PermissionState
 import com.example.ui.viewmodel.shouldShowEmptyLibraryState
+import androidx.compose.material.icons.rounded.Bookmark
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideosTabHub(
     uiState: LibraryUiState,
-    videosFavoritesOnly: Boolean,
-    onToggleVideosFavoritesOnly: (Boolean) -> Unit,
+    myListFilter: MyListFilter,
+    onSelectMyListFilter: (MyListFilter) -> Unit,
     activeDetail: VideoCollectionDetail?,
     onPushDetail: (VideoCollectionDetail) -> Unit,
     onPopDetail: () -> Unit,
-    onSelectChip: (VideosChip) -> Unit,
+    onSelectNavTab: (VideoNavTab) -> Unit,
     onChangeViewMode: (VideosChip, VideoViewMode) -> Unit,
     onChangeCardShape: (VideosChip, VideoCardShape) -> Unit = { _, _ -> },
     onChangeCardsPerRow: (VideosChip, Int) -> Unit = { _, _ -> },
+    onLayoutMenuExpandedChange: (Boolean) -> Unit = {},
     isWide: Boolean,
     bottomPadding: Dp,
     isMultiSelectMode: Boolean,
@@ -116,31 +124,43 @@ fun VideosTabHub(
     onSelectVideoFilter: (VideoFilterOption) -> Unit,
     onPlayVideoQueue: (MediaItemModel, List<MediaItemModel>) -> Unit,
     onToggleFavorite: (MediaItemModel) -> Unit,
+    onToggleWatchLater: (MediaItemModel) -> Unit = {},
     onMoreClick: (MediaItemModel) -> Unit,
     onToggleUseFrameOverride: (MediaItemModel) -> Unit,
     onRequestAutoThumb: (MediaItemModel) -> Unit
 ) {
     val glass = LocalPixashColors.current
     val collections = uiState.videosCollections
-    val activeChip = uiState.videosChip
+    val activeNavTab = uiState.videoNavTab
+    val activeChip = videosChipForNavTab(activeNavTab)
     val currentViewMode = uiState.videoViewModes[activeChip] ?: defaultVideoViewModeForChip(activeChip)
     val currentCardShape = uiState.videoCardShapes[activeChip] ?: VideoCardShape.LANDSCAPE_16_9
     val currentCardsPerRow = uiState.videoCardsPerRow[activeChip] ?: 0
     var showLayoutMenu by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showLayoutMenu) {
+        onLayoutMenuExpandedChange(showLayoutMenu)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onLayoutMenuExpandedChange(false) }
+    }
 
     if (activeDetail != null) {
         VideoCollectionDetailContent(
             detail = activeDetail,
             collections = collections,
             favoriteUris = uiState.favoriteUris,
+            watchLaterUris = uiState.watchLaterUris,
             thumbOption = uiState.videoThumbnailPosition,
             folderViewMode = uiState.videoViewModes[VideosChip.FOLDERS] ?: VideoViewMode.POSTER_GRID,
             folderCardShape = uiState.videoCardShapes[VideosChip.FOLDERS] ?: VideoCardShape.LANDSCAPE_16_9,
             folderCardsPerRow = uiState.videoCardsPerRow[VideosChip.FOLDERS] ?: 0,
             bottomPadding = bottomPadding,
+            handleBackPress = false,
             onBack = onPopDetail,
             onPlayVideoQueue = onPlayVideoQueue,
             onToggleFavorite = onToggleFavorite,
+            onToggleWatchLater = onToggleWatchLater,
             onMoreClick = onMoreClick,
             onToggleUseFrameOverride = onToggleUseFrameOverride,
             onChangeFolderViewMode = { mode -> onChangeViewMode(VideosChip.FOLDERS, mode) },
@@ -155,14 +175,12 @@ fun VideosTabHub(
         uiState.permissionState != PermissionState.UNKNOWN
     val showPartialCard = uiState.isPartialVideoAccess && !uiState.hasVideoAccess
 
-    val searchQuery = uiState.searchQuery.trim()
+    val searchQuery = uiState.videoSearchQuery.trim()
     val filteredAllEnriched = remember(
         collections.allEnriched,
         searchQuery,
-        videosFavoritesOnly,
-        uiState.favoriteUris,
         uiState.videoFilter,
-        activeChip
+        activeNavTab
     ) {
         val nowSec = System.currentTimeMillis() / 1000L
         val weekAgo = nowSec - (7L * 24L * 3600L)
@@ -175,8 +193,7 @@ fun VideosTabHub(
                 item.mediaItem.title.contains(searchQuery, ignoreCase = true) ||
                 item.seriesName.contains(searchQuery, ignoreCase = true) ||
                 item.mediaItem.folderName.contains(searchQuery, ignoreCase = true)
-            val matchesFav = !videosFavoritesOnly || item.mediaItem.uri in uiState.favoriteUris
-            val matchesFilter = if (activeChip == VideosChip.ALL_VIDEOS || activeChip == VideosChip.MOVIES) {
+            val matchesFilter = if (activeNavTab == VideoNavTab.MOVIES) {
                 when (uiState.videoFilter) {
                     VideoFilterOption.ALL -> true
                     VideoFilterOption.NEW -> item.lastPositionMs <= 2000L && item.mediaItem.dateAddedSec >= weekAgo
@@ -188,7 +205,7 @@ fun VideosTabHub(
             } else {
                 true
             }
-            matchesQuery && matchesFav && matchesFilter
+            matchesQuery && matchesFilter
         }
     }
 
@@ -198,7 +215,7 @@ fun VideosTabHub(
         modifier = Modifier.fillMaxSize()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top chip row + view mode toggle
+            // Contextual utility bar (Home shortcuts OR filter/my-list pills + layout toggle)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -209,62 +226,161 @@ fun VideosTabHub(
                 Row(
                     modifier = Modifier
                         .weight(1f)
+                        .blockParentModeSwipe()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    VideosChip.entries.forEach { chip ->
-                        val selected = chip == activeChip
-                        LiquidGlassPill(
-                            selected = selected,
-                            onClick = { onSelectChip(chip) },
-                            modifier = Modifier
-                                .height(34.dp)
-                                .testTag("videos_chip_${chip.name.lowercase()}")
-                        ) {
-                            Text(
-                                text = chip.label,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                                ),
-                                color = if (selected) glass.onSelectedContainer else glass.textPrimary,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 12.dp)
-                            )
+                    when (activeNavTab) {
+                        VideoNavTab.HOME -> {
+                            LiquidGlassPill(
+                                selected = false,
+                                onClick = {
+                                    onPushDetail(VideoCollectionDetail.AllVideos("All videos", onlyUnsure = false))
+                                },
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .testTag("video_home_all_videos_pill")
+                            ) {
+                                Text(
+                                    text = "All videos (${collections.allEnriched.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = glass.textPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                )
+                            }
+                            if (collections.continueWatching.isNotEmpty()) {
+                                LiquidGlassPill(
+                                    selected = false,
+                                    onClick = { onPushDetail(VideoCollectionDetail.ContinueWatching) },
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .testTag("video_home_continue_pill")
+                                ) {
+                                    Text(
+                                        text = "Continue watching (${collections.continueWatching.size})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = glass.textPrimary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    )
+                                }
+                            }
+                            if (collections.unsureItems.isNotEmpty()) {
+                                LiquidGlassPill(
+                                    selected = false,
+                                    onClick = {
+                                        onPushDetail(VideoCollectionDetail.AllVideos("Needs review", onlyUnsure = true))
+                                    },
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .testTag("video_home_unsure_pill")
+                                ) {
+                                    Text(
+                                        text = "Needs review (${collections.unsureItems.size})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = glass.textPrimary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    )
+                                }
+                            }
                         }
-                    }
 
-                    LiquidGlassPill(
-                        selected = videosFavoritesOnly,
-                        onClick = { onToggleVideosFavoritesOnly(!videosFavoritesOnly) },
-                        modifier = Modifier
-                            .height(34.dp)
-                            .testTag("video_filter_favorites")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Favorite,
-                                contentDescription = null,
-                                tint = if (videosFavoritesOnly) glass.onSelectedContainer else PixashMagenta,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "Favorites",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (videosFavoritesOnly) glass.onSelectedContainer else glass.textPrimary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                        VideoNavTab.MOVIES -> {
+                            VideoFilterOption.entries.forEach { option ->
+                                val selected = uiState.videoFilter == option
+                                LiquidGlassPill(
+                                    selected = selected,
+                                    onClick = { onSelectVideoFilter(option) },
+                                    modifier = Modifier
+                                        .height(32.dp)
+                                        .testTag("video_filter_${option.name.lowercase()}")
+                                ) {
+                                    Text(
+                                        text = option.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) glass.onSelectedContainer else glass.textPrimary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        VideoNavTab.SERIES, VideoNavTab.FOLDERS -> {
+                            VideoViewMode.entries.forEach { mode ->
+                                val selected = mode == currentViewMode
+                                LiquidGlassPill(
+                                    selected = selected,
+                                    onClick = { onChangeViewMode(activeChip, mode) },
+                                    modifier = Modifier
+                                        .height(32.dp)
+                                        .testTag("video_quick_mode_${mode.name.lowercase()}")
+                                ) {
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) glass.onSelectedContainer else glass.textPrimary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        VideoNavTab.MY_LIST -> {
+                            MyListFilter.entries.forEach { filter ->
+                                val selected = myListFilter == filter
+                                LiquidGlassPill(
+                                    selected = selected,
+                                    onClick = { onSelectMyListFilter(filter) },
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .testTag("my_list_filter_${filter.name.lowercase()}")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    ) {
+                                        if (filter == MyListFilter.FAVORITES) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Favorite,
+                                                contentDescription = null,
+                                                tint = if (selected) glass.onSelectedContainer else PixashMagenta,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                        } else if (filter == MyListFilter.WATCH_LATER) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Bookmark,
+                                                contentDescription = null,
+                                                tint = if (selected) glass.onSelectedContainer else glass.accentGlow,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                        }
+                                        Text(
+                                            text = filter.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (selected) glass.onSelectedContainer else glass.textPrimary,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
 
-                if (activeChip != VideosChip.HOME) {
+                if (activeNavTab != VideoNavTab.HOME) {
                     Box {
                         LiquidGlassIconButton(
                             onClick = { showLayoutMenu = true },
@@ -416,45 +532,14 @@ fun VideosTabHub(
                 }
             }
 
-            // Secondary filter strip on Movies / All Videos
-            if (activeChip == VideosChip.ALL_VIDEOS || activeChip == VideosChip.MOVIES) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    VideoFilterOption.entries.forEach { option ->
-                        val selected = uiState.videoFilter == option
-                        LiquidGlassPill(
-                            selected = selected,
-                            onClick = { onSelectVideoFilter(option) },
-                            modifier = Modifier
-                                .height(30.dp)
-                                .testTag("video_filter_${option.name.lowercase()}")
-                        ) {
-                            Text(
-                                text = option.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (selected) glass.onSelectedContainer else glass.textPrimary,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 10.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Body switched by active chip
-            when (activeChip) {
-                VideosChip.HOME -> VideosHomeContent(
+            // Body switched by active VideoNavTab
+            when (activeNavTab) {
+                VideoNavTab.HOME -> VideosHomeContent(
                     uiState = uiState,
                     heroItem = collections.heroItem,
                     homeRows = collections.homeRows,
-                    searchMatches = if (searchQuery.isNotBlank() || videosFavoritesOnly) filteredAllEnriched else emptyList(),
-                    isSearchOrFavActive = searchQuery.isNotBlank() || videosFavoritesOnly,
+                    searchMatches = if (searchQuery.isNotBlank()) filteredAllEnriched else emptyList(),
+                    isSearchActive = searchQuery.isNotBlank(),
                     videoDenied = videoDenied,
                     showPartialCard = showPartialCard,
                     homeListState = homeListState,
@@ -465,7 +550,7 @@ fun VideosTabHub(
                     onRequestPermissions = onRequestPermissions,
                     onOpenSettings = onOpenSettings,
                     onOpenExternalFile = onOpenExternalFile,
-                    onSelectChip = onSelectChip,
+                    onSelectNavTab = onSelectNavTab,
                     onPushDetail = onPushDetail,
                     onPlayVideoQueue = onPlayVideoQueue,
                     onToggleFavorite = onToggleFavorite,
@@ -473,7 +558,7 @@ fun VideosTabHub(
                     onRequestAutoThumb = onRequestAutoThumb
                 )
 
-                VideosChip.MOVIES -> {
+                VideoNavTab.MOVIES -> {
                     val movieList = filteredAllEnriched.filter { it.classification == VideoClassification.MOVIE }
                     VideoItemsCollectionGrid(
                         items = movieList,
@@ -483,6 +568,7 @@ fun VideosTabHub(
                         isWide = isWide,
                         gridState = videoGridState,
                         uiState = uiState,
+                        searchQuery = searchQuery,
                         videoDenied = videoDenied,
                         showPartialCard = showPartialCard,
                         bottomPadding = bottomPadding,
@@ -500,23 +586,21 @@ fun VideosTabHub(
                         },
                         onToggleFavorite = onToggleFavorite,
                         onMoreClick = onMoreClick,
-                        onRequestAutoThumb = onRequestAutoThumb
+                        onRequestAutoThumb = onRequestAutoThumb,
+                        modifier = Modifier.testTag("videos_movies_grid")
                     )
                 }
 
-                VideosChip.SERIES -> {
-                    val filteredSeries = remember(collections.series, searchQuery, videosFavoritesOnly, uiState.favoriteUris) {
+                VideoNavTab.SERIES -> {
+                    val filteredSeries = remember(collections.series, searchQuery) {
                         collections.series.filter { s ->
-                            val matchesQ = searchQuery.isBlank() ||
+                            searchQuery.isBlank() ||
                                 s.title.contains(searchQuery, ignoreCase = true) ||
                                 s.allEpisodesOrdered.any {
                                     it.rawFileNameNoExt.contains(searchQuery, ignoreCase = true) ||
                                         it.displayTitle.contains(searchQuery, ignoreCase = true) ||
                                         it.cleanedTitle.contains(searchQuery, ignoreCase = true)
                                 }
-                            val matchesF = !videosFavoritesOnly ||
-                                s.allEpisodesOrdered.any { it.mediaItem.uri in uiState.favoriteUris }
-                            matchesQ && matchesF
                         }
                     }
                     SeriesCollectionGrid(
@@ -540,7 +624,7 @@ fun VideosTabHub(
                     )
                 }
 
-                VideosChip.FOLDERS -> {
+                VideoNavTab.FOLDERS -> {
                     val filteredFolders = remember(collections.folders, searchQuery) {
                         if (searchQuery.isBlank()) collections.folders
                         else collections.folders.filter { it.name.contains(searchQuery, ignoreCase = true) }
@@ -579,73 +663,64 @@ fun VideosTabHub(
                     )
                 }
 
-                VideosChip.ALL_VIDEOS -> VideoItemsCollectionGrid(
-                    items = filteredAllEnriched,
-                    viewMode = currentViewMode,
-                    cardShape = currentCardShape,
-                    configuredCols = currentCardsPerRow,
-                    isWide = isWide,
-                    gridState = videoGridState,
-                    uiState = uiState,
-                    videoDenied = videoDenied,
-                    showPartialCard = showPartialCard,
-                    bottomPadding = bottomPadding,
-                    isMultiSelectMode = isMultiSelectMode,
-                    selectedUris = selectedUris,
-                    onToggleSelect = onToggleSelect,
-                    emptyIcon = Icons.Rounded.Movie,
-                    emptyTitle = stringResource(R.string.empty_videos_title),
-                    emptySubtitle = stringResource(R.string.empty_videos_subtitle),
-                    onRequestPermissions = onRequestPermissions,
-                    onOpenSettings = onOpenSettings,
-                    onOpenExternalFile = onOpenExternalFile,
-                    onClickItem = { item ->
-                        onPlayVideoQueue(item.mediaItem, filteredAllEnriched.map { it.mediaItem })
-                    },
-                    onToggleFavorite = onToggleFavorite,
-                    onMoreClick = onMoreClick,
-                    onRequestAutoThumb = onRequestAutoThumb
-                )
-
-                VideosChip.CONTINUE_WATCHING -> {
-                    val cwList = remember(collections.continueWatching, searchQuery, videosFavoritesOnly, uiState.favoriteUris) {
-                        collections.continueWatching.filter { item ->
+                VideoNavTab.MY_LIST -> {
+                    val myListItems = remember(
+                        collections.allEnriched,
+                        myListFilter,
+                        uiState.favoriteUris,
+                        uiState.watchLaterUris,
+                        searchQuery
+                    ) {
+                        collections.allEnriched.filter { item ->
+                            val uri = item.mediaItem.uri
+                            val inFav = uri in uiState.favoriteUris
+                            val inWatchLater = uri in uiState.watchLaterUris
+                            val matchesBucket = when (myListFilter) {
+                                MyListFilter.ALL -> inFav || inWatchLater
+                                MyListFilter.WATCH_LATER -> inWatchLater
+                                MyListFilter.FAVORITES -> inFav
+                            }
                             val matchesQ = searchQuery.isBlank() ||
                                 item.rawFileNameNoExt.contains(searchQuery, ignoreCase = true) ||
-                                item.mediaItem.displayName.contains(searchQuery, ignoreCase = true) ||
                                 item.displayTitle.contains(searchQuery, ignoreCase = true) ||
                                 item.cleanedTitle.contains(searchQuery, ignoreCase = true) ||
-                                item.mediaItem.title.contains(searchQuery, ignoreCase = true)
-                            val matchesF = !videosFavoritesOnly || item.mediaItem.uri in uiState.favoriteUris
-                            matchesQ && matchesF
+                                item.seriesName.contains(searchQuery, ignoreCase = true) ||
+                                item.mediaItem.folderName.contains(searchQuery, ignoreCase = true)
+                            matchesBucket && matchesQ
                         }
                     }
                     VideoItemsCollectionGrid(
-                        items = cwList,
+                        items = myListItems,
                         viewMode = currentViewMode,
                         cardShape = currentCardShape,
                         configuredCols = currentCardsPerRow,
                         isWide = isWide,
                         gridState = videoGridState,
                         uiState = uiState,
+                        searchQuery = searchQuery,
                         videoDenied = videoDenied,
                         showPartialCard = showPartialCard,
                         bottomPadding = bottomPadding,
                         isMultiSelectMode = isMultiSelectMode,
                         selectedUris = selectedUris,
                         onToggleSelect = onToggleSelect,
-                        emptyIcon = Icons.Rounded.Movie,
-                        emptyTitle = "Nothing in progress",
-                        emptySubtitle = "Videos you pause partway through appear here to resume.",
+                        emptyIcon = Icons.Rounded.Bookmark,
+                        emptyTitle = when (myListFilter) {
+                            MyListFilter.ALL -> "Your My List is empty"
+                            MyListFilter.WATCH_LATER -> "Nothing saved to Watch Later"
+                            MyListFilter.FAVORITES -> stringResource(R.string.empty_favorites_title)
+                        },
+                        emptySubtitle = "Save videos to Watch Later or mark them as favorites to keep them here.",
                         onRequestPermissions = onRequestPermissions,
                         onOpenSettings = onOpenSettings,
                         onOpenExternalFile = onOpenExternalFile,
                         onClickItem = { item ->
-                            onPlayVideoQueue(item.mediaItem, cwList.map { it.mediaItem })
+                            onPlayVideoQueue(item.mediaItem, myListItems.map { it.mediaItem })
                         },
                         onToggleFavorite = onToggleFavorite,
                         onMoreClick = onMoreClick,
-                        onRequestAutoThumb = onRequestAutoThumb
+                        onRequestAutoThumb = onRequestAutoThumb,
+                        modifier = Modifier.testTag("videos_my_list_grid")
                     )
                 }
             }
@@ -659,7 +734,7 @@ private fun VideosHomeContent(
     heroItem: VideoEnrichedItem?,
     homeRows: List<VideosHomeRow>,
     searchMatches: List<VideoEnrichedItem>,
-    isSearchOrFavActive: Boolean,
+    isSearchActive: Boolean,
     videoDenied: Boolean,
     showPartialCard: Boolean,
     homeListState: LazyListState,
@@ -670,7 +745,7 @@ private fun VideosHomeContent(
     onRequestPermissions: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenExternalFile: () -> Unit,
-    onSelectChip: (VideosChip) -> Unit,
+    onSelectNavTab: (VideoNavTab) -> Unit,
     onPushDetail: (VideoCollectionDetail) -> Unit,
     onPlayVideoQueue: (MediaItemModel, List<MediaItemModel>) -> Unit,
     onToggleFavorite: (MediaItemModel) -> Unit,
@@ -714,7 +789,7 @@ private fun VideosHomeContent(
                 }
             }
 
-            if (isSearchOrFavActive) {
+            if (isSearchActive) {
                 if (searchMatches.isEmpty()) {
                     item(key = "home_search_empty") {
                         Box(modifier = Modifier.padding(horizontal = 14.dp)) {
@@ -778,7 +853,11 @@ private fun VideosHomeContent(
             } else {
                 if (heroItem != null) {
                     item(key = "home_hero_${heroItem.mediaItem.uri}") {
-                        Box(modifier = Modifier.padding(horizontal = 14.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 14.dp)
+                                .blockParentModeSwipe()
+                        ) {
                             VideoHeroBannerCard(
                                 item = heroItem,
                                 thumbOption = uiState.videoThumbnailPosition,
@@ -814,10 +893,14 @@ private fun VideosHomeContent(
                                 .fillMaxWidth()
                                 .clickable {
                                     when (row.type) {
-                                        VideosHomeRowType.CONTINUE_WATCHING -> onSelectChip(VideosChip.CONTINUE_WATCHING)
-                                        VideosHomeRowType.RECENTLY_ADDED, VideosHomeRowType.UNSURE -> onSelectChip(VideosChip.ALL_VIDEOS)
-                                        VideosHomeRowType.MOVIES -> onSelectChip(VideosChip.MOVIES)
-                                        VideosHomeRowType.SERIES -> onSelectChip(VideosChip.SERIES)
+                                        VideosHomeRowType.CONTINUE_WATCHING ->
+                                            onPushDetail(VideoCollectionDetail.ContinueWatching)
+                                        VideosHomeRowType.RECENTLY_ADDED ->
+                                            onPushDetail(VideoCollectionDetail.AllVideos(row.title, onlyUnsure = false))
+                                        VideosHomeRowType.UNSURE ->
+                                            onPushDetail(VideoCollectionDetail.AllVideos(row.title, onlyUnsure = true))
+                                        VideosHomeRowType.MOVIES -> onSelectNavTab(VideoNavTab.MOVIES)
+                                        VideosHomeRowType.SERIES -> onSelectNavTab(VideoNavTab.SERIES)
                                         VideosHomeRowType.FOLDER -> row.folderPath?.let { path ->
                                             onPushDetail(VideoCollectionDetail.Folder(path))
                                         }
@@ -845,7 +928,8 @@ private fun VideosHomeContent(
                         if (row.type == VideosHomeRowType.SERIES) {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 14.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.blockParentModeSwipe()
                             ) {
                                 items(row.seriesItems, key = { it.key }) { series ->
                                     SeriesPosterCard(
@@ -861,7 +945,8 @@ private fun VideosHomeContent(
                         } else {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 14.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.blockParentModeSwipe()
                             ) {
                                 items(row.items, key = { "${row.key}_${it.mediaItem.uri}" }) { item ->
                                     VideoPosterCard(
@@ -918,6 +1003,7 @@ private fun VideoItemsCollectionGrid(
     isWide: Boolean,
     gridState: LazyGridState,
     uiState: LibraryUiState,
+    searchQuery: String,
     videoDenied: Boolean,
     showPartialCard: Boolean,
     bottomPadding: Dp,
@@ -933,9 +1019,10 @@ private fun VideoItemsCollectionGrid(
     onClickItem: (VideoEnrichedItem) -> Unit,
     onToggleFavorite: (MediaItemModel) -> Unit,
     onMoreClick: (MediaItemModel) -> Unit,
-    onRequestAutoThumb: (MediaItemModel) -> Unit
+    onRequestAutoThumb: (MediaItemModel) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isLandscapeContainer = maxWidth > maxHeight
         val effectiveCols = resolveEffectiveVideoColumns(configuredCols, isLandscapeContainer)
         val cols = when (viewMode) {
@@ -980,7 +1067,7 @@ private fun VideoItemsCollectionGrid(
                 isPermissionDenied = videoDenied,
                 isScanning = uiState.isScanning,
                 hasLoadedCache = uiState.hasLoadedCache,
-                hasCompletedInitialScan = uiState.hasCompletedInitialScan || uiState.searchQuery.isNotBlank()
+                hasCompletedInitialScan = uiState.hasCompletedInitialScan || searchQuery.isNotBlank()
             )
 
             if (showEmpty) {
