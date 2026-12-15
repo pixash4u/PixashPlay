@@ -16,11 +16,14 @@ import com.example.data.model.VideoClassificationThresholds
 import com.example.data.model.VideoEnrichedItem
 import com.example.data.model.VideoFolderCollection
 import com.example.data.model.VideoItemTitleOverride
+import com.example.data.model.VideoLanguageFilter
 import com.example.data.model.VideoTitleDisplayMode
 import com.example.data.model.VideosCollectionsData
 import com.example.data.model.VideosHomeRow
 import com.example.data.model.VideosHomeRowType
 import com.example.data.model.extractFileNameWithoutExtension
+import com.example.data.model.formatSeasonRangeLabel
+import com.example.data.model.resolveVideoQualityBadge
 import java.io.File
 
 object VideoCollectionsBuilder {
@@ -167,6 +170,9 @@ object VideoCollectionsBuilder {
             }
 
             val hist = historyByUri[item.uri]
+            val audioLangs = VideoTrackScanner.parseLanguagesCsv(vMeta?.audioLanguagesCsv)
+            val subLangs = VideoTrackScanner.parseLanguagesCsv(vMeta?.subtitleLanguagesCsv)
+            val tracksScanned = (vMeta?.tracksScannedAt ?: 0L) > 0L
             VideoEnrichedItem(
                 mediaItem = item,
                 classification = resolvedClass,
@@ -183,6 +189,7 @@ object VideoCollectionsBuilder {
                 overview = tmdb?.overview.orEmpty(),
                 genres = tmdb?.genres.orEmpty(),
                 rating = tmdb?.voteAverage ?: 0f,
+                certification = tmdb?.certification.orEmpty(),
                 tmdbId = tmdb?.tmdbId ?: vMeta?.tmdbId ?: 0L,
                 tmdbMediaType = tmdb?.mediaType ?: vMeta?.tmdbMediaType,
                 tmdbNoMatch = vMeta?.tmdbNoMatch == true,
@@ -200,7 +207,11 @@ object VideoCollectionsBuilder {
                 preferredDetailBackdropUri = preferredBackdrop,
                 isShowingPoster = canUseTmdbPoster,
                 lastPositionMs = hist?.lastPositionMs ?: 0L,
-                lastPlayedAt = hist?.lastPlayedAt ?: 0L
+                lastPlayedAt = hist?.lastPlayedAt ?: 0L,
+                qualityBadge = resolveVideoQualityBadge(item.width, item.height),
+                audioLanguages = audioLangs,
+                subtitleLanguages = subLangs,
+                tracksScanned = tracksScanned
             )
         }
 
@@ -241,6 +252,37 @@ object VideoCollectionsBuilder {
         val recentlyAdded = enrichedList
             .sortedByDescending { it.mediaItem.dateAddedSec }
             .take(20)
+
+        val recentlyPlayed = enrichedList
+            .filter { it.lastPlayedAt > 0L }
+            .sortedByDescending { it.lastPlayedAt }
+            .take(20)
+
+        val qualityPriority = listOf("4K", "2K", "FHD", "HD", "SD")
+        val presentQualities = enrichedList
+            .map { it.qualityBadge }
+            .filter { it.isNotBlank() }
+            .toSet()
+        val availableQualities = qualityPriority.filter { it in presentQualities }
+
+        val langCounts = linkedMapOf<String, Int>()
+        enrichedList.forEach { item ->
+            (item.audioLanguages + item.subtitleLanguages)
+                .distinct()
+                .forEach { code ->
+                    langCounts[code] = (langCounts[code] ?: 0) + 1
+                }
+        }
+        val availableLanguageFilters = langCounts.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .take(8)
+            .map { (code, count) ->
+                VideoLanguageFilter(
+                    code = code,
+                    label = VideoTrackScanner.languageDisplayName(code),
+                    count = count
+                )
+            }
 
         val homeRows = buildList {
             if (continueWatching.isNotEmpty()) {
@@ -283,11 +325,21 @@ object VideoCollectionsBuilder {
                     )
                 )
             }
+            if (recentlyPlayed.isNotEmpty()) {
+                add(
+                    VideosHomeRow(
+                        key = "row_recently_played",
+                        title = "Recently played",
+                        type = VideosHomeRowType.RECENTLY_PLAYED,
+                        items = recentlyPlayed
+                    )
+                )
+            }
             if (unsureItems.isNotEmpty()) {
                 add(
                     VideosHomeRow(
                         key = "row_unsure",
-                        title = "Unsure / Unsorted",
+                        title = "Unsorted",
                         type = VideosHomeRowType.UNSURE,
                         items = unsureItems.take(24)
                     )
@@ -314,8 +366,11 @@ object VideoCollectionsBuilder {
             series = seriesCollections,
             folders = folders,
             continueWatching = continueWatching,
+            recentlyPlayed = recentlyPlayed,
             unsureItems = unsureItems,
-            homeRows = homeRows
+            homeRows = homeRows,
+            availableQualities = availableQualities,
+            availableLanguageFilters = availableLanguageFilters
         )
     }
 
@@ -384,13 +439,16 @@ object VideoCollectionsBuilder {
                 overview = groupItems.firstOrNull { it.overview.isNotBlank() }?.overview.orEmpty(),
                 genres = groupItems.firstOrNull { it.genres.isNotBlank() }?.genres.orEmpty(),
                 rating = groupItems.maxOfOrNull { it.rating } ?: 0f,
+                certification = groupItems.firstOrNull { it.certification.isNotBlank() }?.certification.orEmpty(),
                 posterUri = posterUri,
                 backdropUri = backdropUri,
                 episodeCount = groupItems.size,
                 seasonCount = seasons.size,
+                seasonRangeLabel = formatSeasonRangeLabel(seasons),
                 totalDurationMs = groupItems.sumOf { it.mediaItem.durationMs },
                 seasons = seasons,
                 allEpisodesOrdered = orderedEpisodes,
+                audioLanguages = groupItems.flatMap { it.audioLanguages }.distinct(),
                 isCombinedOnly = allCombined
             )
         }
@@ -469,5 +527,33 @@ object VideoCollectionsBuilder {
             return if (f.exists() && f.length() > 64L) uri else null
         }
         return uri
+    }
+
+    fun matchesVideoSearchQuery(item: VideoEnrichedItem, rawQuery: String): Boolean {
+        val q = rawQuery.trim()
+        if (q.isBlank()) return true
+        val terms = q.split(' ').filter { it.isNotBlank() }
+        if (terms.isEmpty()) return true
+        val yearStr = if (item.effectiveYear > 0) item.effectiveYear.toString() else ""
+        val audioKeywords = item.audioLanguages.flatMap { code ->
+            listOf(code, VideoTrackScanner.languageDisplayName(code))
+        }
+        val subKeywords = item.subtitleLanguages.flatMap { code ->
+            listOf(code, VideoTrackScanner.languageDisplayName(code))
+        }
+        return terms.all { term ->
+            item.displayTitle.contains(term, ignoreCase = true) ||
+                item.rawFileNameNoExt.contains(term, ignoreCase = true) ||
+                item.cleanedTitle.contains(term, ignoreCase = true) ||
+                item.seriesName.contains(term, ignoreCase = true) ||
+                item.mediaItem.title.contains(term, ignoreCase = true) ||
+                item.mediaItem.folderName.contains(term, ignoreCase = true) ||
+                item.genres.contains(term, ignoreCase = true) ||
+                item.certification.contains(term, ignoreCase = true) ||
+                item.qualityBadge.equals(term, ignoreCase = true) ||
+                (yearStr.isNotEmpty() && yearStr.contains(term)) ||
+                audioKeywords.any { it.contains(term, ignoreCase = true) } ||
+                subKeywords.any { it.contains(term, ignoreCase = true) }
+        }
     }
 }

@@ -1982,6 +1982,100 @@ class PixashUnitTests {
         val encoded = com.example.data.repository.encodeSearchHistory(h3)
         assertEquals(h3, com.example.data.repository.decodeSearchHistory(encoded))
     }
+
+    @Test
+    fun ottVideoDesign_defaultsTrackScannerAndSearchFiltersWorkCorrectly() {
+        // Default accent is Warm Orange
+        assertEquals(0xFFF97316L, PixashAccentPresets[0])
+        assertEquals(0xFFF97316L, PlayerCustomizeConfig().customAccentArgb)
+
+        // Default card shapes: Home/Movies/Series are Poster 2:3; Folders & Continue watching are 16:9
+        val defaultShapes = com.example.data.model.defaultVideoCardShapesMap()
+        assertEquals(com.example.data.model.VideoCardShape.POSTER_2_3, defaultShapes[com.example.data.model.VideosChip.HOME])
+        assertEquals(com.example.data.model.VideoCardShape.POSTER_2_3, defaultShapes[com.example.data.model.VideosChip.MOVIES])
+        assertEquals(com.example.data.model.VideoCardShape.POSTER_2_3, defaultShapes[com.example.data.model.VideosChip.SERIES])
+        assertEquals(com.example.data.model.VideoCardShape.LANDSCAPE_16_9, defaultShapes[com.example.data.model.VideosChip.FOLDERS])
+        assertEquals(com.example.data.model.VideoCardShape.LANDSCAPE_16_9, defaultShapes[com.example.data.model.VideosChip.CONTINUE_WATCHING])
+
+        // Quality & formatting helpers
+        assertEquals("4K", com.example.data.model.resolveVideoQualityBadge(3840, 2160))
+        assertEquals("FHD", com.example.data.model.resolveVideoQualityBadge(1920, 1080))
+        assertEquals("HD", com.example.data.model.resolveVideoQualityBadge(1280, 720))
+        assertEquals("SD", com.example.data.model.resolveVideoQualityBadge(640, 360))
+        assertEquals("1h 50m left", com.example.data.model.formatRemainingTimeLabel(7_200_000L, 600_000L))
+        assertEquals("2h 37m", com.example.data.model.formatCompactDurationLabel(9_420_000L))
+
+        // Language scanner normalization
+        assertEquals("EN", com.example.data.video.VideoTrackScanner.normalizeLanguageCode("eng"))
+        assertEquals("HI", com.example.data.video.VideoTrackScanner.normalizeLanguageCode("hin"))
+        assertEquals("BN", com.example.data.video.VideoTrackScanner.normalizeLanguageCode("ben"))
+        assertNull(com.example.data.video.VideoTrackScanner.normalizeLanguageCode("und"))
+        assertEquals("Hindi", com.example.data.video.VideoTrackScanner.languageDisplayName("HI"))
+        assertEquals(listOf("EN", "HI"), com.example.data.video.VideoTrackScanner.parseLanguagesCsv("eng, hi, und, en"))
+
+        // Collections quality/language filters + instant search across year, genre, quality, and language name
+        val movie = MediaItemModel(
+            id = 50L,
+            uri = "content://media/external/video/media/50",
+            title = "Kalki 2898 AD",
+            artist = "Sci-Fi",
+            album = "",
+            albumArtUri = null,
+            durationMs = 9_600_000L,
+            sizeBytes = 3_000_000_000L,
+            dateAddedSec = 1_740_000_000L,
+            folderName = "Movies",
+            folderPath = "/storage/emulated/0/Movies",
+            mimeType = "video/x-matroska",
+            isVideo = true,
+            width = 3840,
+            height = 2160,
+            formatLabel = "MKV",
+            displayName = "Kalki.2898.AD.2024.2160p.mkv"
+        )
+        val built = com.example.data.video.VideoCollectionsBuilder.build(
+            videos = listOf(movie),
+            trackMetaMap = emptyMap(),
+            videoMetaMap = mapOf(
+                movie.uri to com.example.data.local.VideoMetadataEntity(
+                    mediaUri = movie.uri,
+                    tmdbCacheKey = "movie|kalki|2024",
+                    tmdbId = 801688L,
+                    tmdbMediaType = "movie",
+                    audioLanguagesCsv = "HI,EN",
+                    subtitleLanguagesCsv = "EN",
+                    tracksScannedAt = 1_740_000_000_000L
+                )
+            ),
+            tmdbCacheMap = mapOf(
+                "movie|kalki|2024" to com.example.data.local.TmdbCacheEntity(
+                    cacheKey = "movie|kalki|2024",
+                    tmdbId = 801688L,
+                    mediaType = "movie",
+                    title = "Kalki 2898 AD",
+                    year = 2024,
+                    overview = "Futuristic epic",
+                    genres = "Sci-Fi • Action",
+                    certification = "UA"
+                )
+            ),
+            historyList = emptyList(),
+            folderPrefsMap = emptyMap(),
+            thresholds = com.example.data.model.VideoClassificationThresholds(),
+            sortOption = com.example.data.model.SortOption.DATE,
+            sortOrder = com.example.data.model.SortOrder.DESC
+        )
+        val enriched = built.enrichedByUri[movie.uri]!!
+        assertEquals("4K", enriched.qualityBadge)
+        assertEquals("UA", enriched.certification)
+        assertEquals(listOf("HI", "EN"), enriched.audioLanguages)
+        assertEquals(listOf("4K"), built.availableQualities)
+        assertTrue(built.availableLanguageFilters.any { it.code == "HI" && it.label == "Hindi" })
+
+        assertTrue(com.example.data.video.VideoCollectionsBuilder.matchesVideoSearchQuery(enriched, "2024"))
+        assertTrue(com.example.data.video.VideoCollectionsBuilder.matchesVideoSearchQuery(enriched, "Sci-Fi"))
+        assertTrue(com.example.data.video.VideoCollectionsBuilder.matchesVideoSearchQuery(enriched, "Hindi"))
+        assertTrue(com.example.data.video.VideoCollectionsBuilder.matchesVideoSearchQuery(enriched, "4K"))
+        assertFalse(com.example.data.video.VideoCollectionsBuilder.matchesVideoSearchQuery(enriched, "French"))
+    }
 }
-
-

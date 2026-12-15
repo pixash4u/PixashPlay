@@ -40,9 +40,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.room.Room
 import com.example.data.local.FolderPreferencesEntity
 import com.example.data.local.PixashDatabase
@@ -121,7 +123,8 @@ class ExampleRobolectricTest {
         PixashDatabase.MIGRATION_13_14,
         PixashDatabase.MIGRATION_14_15,
         PixashDatabase.MIGRATION_15_16,
-        PixashDatabase.MIGRATION_16_17
+        PixashDatabase.MIGRATION_16_17,
+        PixashDatabase.MIGRATION_17_18
       )
       .allowMainThreadQueries()
       .build()
@@ -678,7 +681,8 @@ class ExampleRobolectricTest {
       .addMigrations(
         PixashDatabase.MIGRATION_14_15,
         PixashDatabase.MIGRATION_15_16,
-        PixashDatabase.MIGRATION_16_17
+        PixashDatabase.MIGRATION_16_17,
+        PixashDatabase.MIGRATION_17_18
       )
       .allowMainThreadQueries()
       .build()
@@ -770,7 +774,11 @@ class ExampleRobolectricTest {
     }
 
     val migratedDb = Room.databaseBuilder(context, PixashDatabase::class.java, dbName)
-      .addMigrations(PixashDatabase.MIGRATION_15_16, PixashDatabase.MIGRATION_16_17)
+      .addMigrations(
+        PixashDatabase.MIGRATION_15_16,
+        PixashDatabase.MIGRATION_16_17,
+        PixashDatabase.MIGRATION_17_18
+      )
       .allowMainThreadQueries()
       .build()
     try {
@@ -864,7 +872,7 @@ class ExampleRobolectricTest {
     }
 
     val migratedDb = Room.databaseBuilder(context, PixashDatabase::class.java, dbName)
-      .addMigrations(PixashDatabase.MIGRATION_16_17)
+      .addMigrations(PixashDatabase.MIGRATION_16_17, PixashDatabase.MIGRATION_17_18)
       .allowMainThreadQueries()
       .build()
     try {
@@ -885,6 +893,87 @@ class ExampleRobolectricTest {
         val updated = dao.getVideoMetadata("content://media/external/video/media/99")
         assertEquals("CUSTOM", updated?.titleOverride)
         assertEquals("Custom Movie Name", updated?.customTitle)
+      }
+    } finally {
+      migratedDb.close()
+      dbFile.delete()
+    }
+  }
+
+  @Test
+  fun `room migration v17 to v18 preserves video_metadata and tmdb_cache and adds track columns and certification`() {
+    val context = ApplicationProvider.getApplicationContext<PixashApplication>()
+    val dbName = "migration_test_v17_v18.db"
+    val dbFile = context.getDatabasePath(dbName)
+    dbFile.delete()
+
+    val helper = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+    try {
+      helper.execSQL("CREATE TABLE `playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL)")
+      helper.execSQL("CREATE TABLE `playlist_items` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `playlistId` INTEGER NOT NULL, `mediaId` INTEGER NOT NULL, `mediaUri` TEXT NOT NULL, `isVideo` INTEGER NOT NULL, `title` TEXT NOT NULL, `subtitle` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `albumArtUri` TEXT, `addedAt` INTEGER NOT NULL, FOREIGN KEY(`playlistId`) REFERENCES `playlists`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+      helper.execSQL("CREATE INDEX `index_playlist_items_playlistId` ON `playlist_items` (`playlistId`)")
+      helper.execSQL("CREATE UNIQUE INDEX `index_playlist_items_playlistId_mediaUri` ON `playlist_items` (`playlistId`, `mediaUri`)")
+      helper.execSQL("CREATE TABLE `favorites` (`mediaUri` TEXT NOT NULL, `mediaId` INTEGER NOT NULL, `isVideo` INTEGER NOT NULL, `title` TEXT NOT NULL, `subtitle` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `albumArtUri` TEXT, `addedAt` INTEGER NOT NULL, PRIMARY KEY(`mediaUri`))")
+      helper.execSQL("CREATE UNIQUE INDEX `index_favorites_mediaUri` ON `favorites` (`mediaUri`)")
+      helper.execSQL("CREATE TABLE `playback_history` (`mediaUri` TEXT NOT NULL, `mediaId` INTEGER NOT NULL, `isVideo` INTEGER NOT NULL, `title` TEXT NOT NULL, `subtitle` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `albumArtUri` TEXT, `lastPositionMs` INTEGER NOT NULL, `lastPlayedAt` INTEGER NOT NULL, PRIMARY KEY(`mediaUri`))")
+      helper.execSQL("CREATE TABLE `picked_media` (`mediaUri` TEXT NOT NULL, `mediaId` INTEGER NOT NULL, `isVideo` INTEGER NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `albumArtUri` TEXT, `durationMs` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, `dateAddedSec` INTEGER NOT NULL, `folderName` TEXT NOT NULL, `folderPath` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `width` INTEGER NOT NULL, `height` INTEGER NOT NULL, `formatLabel` TEXT NOT NULL, `addedAt` INTEGER NOT NULL, PRIMARY KEY(`mediaUri`))")
+      helper.execSQL("CREATE TABLE `track_metadata` (`mediaUri` TEXT NOT NULL, `title` TEXT, `artist` TEXT, `album` TEXT, `genre` TEXT, `year` INTEGER, `customArtUri` TEXT, `customDisplayName` TEXT, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`mediaUri`))")
+      helper.execSQL("CREATE TABLE `video_preferences` (`mediaUri` TEXT NOT NULL, `playbackSpeed` REAL NOT NULL, `aspectRatioMode` TEXT NOT NULL, `preferredAudioLanguage` TEXT, `preferredAudioLabel` TEXT, `preferredAudioGroupIndex` INTEGER NOT NULL, `preferredAudioTrackIndex` INTEGER NOT NULL, `preferredSubtitleLanguage` TEXT, `preferredSubtitleLabel` TEXT, `preferredSubtitleGroupIndex` INTEGER NOT NULL, `preferredSubtitleTrackIndex` INTEGER NOT NULL, `subtitlesDisabled` INTEGER NOT NULL, `useCompatibilityEngine` INTEGER NOT NULL DEFAULT 0, `useTolerantExtractor` INTEGER NOT NULL DEFAULT 0, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`mediaUri`))")
+      helper.execSQL("CREATE TABLE `video_bookmarks` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `mediaUri` TEXT NOT NULL, `label` TEXT NOT NULL, `positionMs` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)")
+      helper.execSQL("CREATE INDEX `index_video_bookmarks_mediaUri` ON `video_bookmarks` (`mediaUri`)")
+      helper.execSQL("CREATE TABLE `network_sources` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `protocol` TEXT NOT NULL, `host` TEXT NOT NULL, `port` INTEGER NOT NULL, `basePath` TEXT NOT NULL, `username` TEXT NOT NULL, `password` TEXT NOT NULL, `useTls` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)")
+      helper.execSQL("CREATE TABLE `saved_audio_session` (`id` INTEGER NOT NULL, `currentMediaUri` TEXT NOT NULL, `currentIndex` INTEGER NOT NULL, `positionMs` INTEGER NOT NULL, `shuffleEnabled` INTEGER NOT NULL, `repeatMode` INTEGER NOT NULL, `playbackSpeed` REAL NOT NULL, `sourceLabel` TEXT NOT NULL, `queueJson` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+      helper.execSQL("CREATE TABLE `folder_preferences` (`folderPath` TEXT NOT NULL, `customDisplayName` TEXT, `isHidden` INTEGER NOT NULL DEFAULT 0, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`folderPath`))")
+      helper.execSQL("CREATE TABLE `video_damaged_ranges` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `mediaUri` TEXT NOT NULL, `startMs` INTEGER NOT NULL, `endMs` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)")
+      helper.execSQL("CREATE INDEX `index_video_damaged_ranges_mediaUri` ON `video_damaged_ranges` (`mediaUri`)")
+      helper.execSQL("CREATE TABLE `cached_media` (`uri` TEXT NOT NULL, `id` INTEGER NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `album` TEXT NOT NULL, `albumArtUri` TEXT, `durationMs` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, `dateAddedSec` INTEGER NOT NULL, `folderName` TEXT NOT NULL, `folderPath` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `width` INTEGER NOT NULL, `height` INTEGER NOT NULL, `isVideo` INTEGER NOT NULL, `formatLabel` TEXT NOT NULL, `filePath` TEXT NOT NULL, `displayName` TEXT NOT NULL, `genre` TEXT NOT NULL, `year` INTEGER NOT NULL, `bitrateKbps` INTEGER NOT NULL, `trackNumber` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`uri`))")
+      helper.execSQL("CREATE INDEX `index_cached_media_isVideo` ON `cached_media` (`isVideo`)")
+      helper.execSQL("CREATE TABLE `song_play_stats` (`mediaUri` TEXT NOT NULL, `playCount` INTEGER NOT NULL DEFAULT 0, `lastPlayedAt` INTEGER NOT NULL DEFAULT 0, `totalListeningTimeMs` INTEGER NOT NULL DEFAULT 0, `firstAddedAt` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`mediaUri`))")
+      helper.execSQL("CREATE TABLE `song_play_events` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `mediaUri` TEXT NOT NULL, `playedAt` INTEGER NOT NULL, `durationListenedMs` INTEGER NOT NULL DEFAULT 0)")
+      helper.execSQL("CREATE INDEX `index_song_play_events_mediaUri` ON `song_play_events` (`mediaUri`)")
+      helper.execSQL("CREATE INDEX `index_song_play_events_playedAt` ON `song_play_events` (`playedAt`)")
+      helper.execSQL("CREATE TABLE `video_metadata` (`mediaUri` TEXT NOT NULL, `manualClassification` TEXT, `manualSeriesName` TEXT, `manualSeason` INTEGER, `manualEpisode` INTEGER, `autoClassification` TEXT NOT NULL DEFAULT 'OTHER', `cleanedTitle` TEXT NOT NULL DEFAULT '', `extractedYear` INTEGER NOT NULL DEFAULT 0, `parsedSeriesName` TEXT, `parsedSeason` INTEGER, `parsedEpisode` INTEGER, `tmdbCacheKey` TEXT, `tmdbId` INTEGER NOT NULL DEFAULT 0, `tmdbMediaType` TEXT, `tmdbNoMatch` INTEGER NOT NULL DEFAULT 0, `dontFetchTmdb` INTEGER NOT NULL DEFAULT 0, `useVideoFrameOverride` INTEGER NOT NULL DEFAULT 0, `autoThumbPath` TEXT, `autoThumbFingerprint` TEXT NOT NULL DEFAULT '', `tmdbLastAttemptAt` INTEGER NOT NULL DEFAULT 0, `titleOverride` TEXT, `customTitle` TEXT, `updatedAt` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`mediaUri`))")
+      helper.execSQL("CREATE INDEX `index_video_metadata_tmdbCacheKey` ON `video_metadata` (`tmdbCacheKey`)")
+      helper.execSQL("CREATE INDEX `index_video_metadata_manualSeriesName` ON `video_metadata` (`manualSeriesName`)")
+      helper.execSQL("CREATE TABLE `tmdb_cache` (`cacheKey` TEXT NOT NULL, `tmdbId` INTEGER NOT NULL DEFAULT 0, `mediaType` TEXT NOT NULL DEFAULT 'movie', `title` TEXT NOT NULL DEFAULT '', `year` INTEGER NOT NULL DEFAULT 0, `overview` TEXT NOT NULL DEFAULT '', `genres` TEXT NOT NULL DEFAULT '', `voteAverage` REAL NOT NULL DEFAULT 0.0, `runtimeMinutes` INTEGER NOT NULL DEFAULT 0, `posterRemotePath` TEXT, `backdropRemotePath` TEXT, `posterLocalPath` TEXT, `posterLargeLocalPath` TEXT, `backdropLocalPath` TEXT, `noMatch` INTEGER NOT NULL DEFAULT 0, `fetchedAt` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`cacheKey`))")
+      helper.execSQL("CREATE INDEX `index_tmdb_cache_tmdbId` ON `tmdb_cache` (`tmdbId`)")
+
+      helper.execSQL("INSERT INTO video_metadata (mediaUri, cleanedTitle, extractedYear, tmdbCacheKey, tmdbId, autoThumbPath) VALUES ('content://media/external/video/media/500', 'Interstellar', 2014, 'movie|interstellar|2014', 157336, 'file:///thumb.jpg')")
+      helper.execSQL("INSERT INTO tmdb_cache (cacheKey, tmdbId, mediaType, title, year, genres, voteAverage, runtimeMinutes) VALUES ('movie|interstellar|2014', 157336, 'movie', 'Interstellar', 2014, 'Sci-Fi', 8.6, 169)")
+      helper.version = 17
+    } finally {
+      helper.close()
+    }
+
+    val migratedDb = Room.databaseBuilder(context, PixashDatabase::class.java, dbName)
+      .addMigrations(PixashDatabase.MIGRATION_17_18)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      runBlocking {
+        val dao = migratedDb.pixashDao()
+        dao.updateVideoTracksMetadata(
+          mediaUri = "content://media/external/video/media/500",
+          audioLanguagesCsv = "EN,HI",
+          subtitleLanguagesCsv = "EN",
+          tracksFileFingerprint = "1234:1700000:10140000",
+          tracksScannedAt = 999_000L,
+          cleanedTitle = "Interstellar",
+          extractedYear = 2014,
+          parsedSeriesName = null,
+          parsedSeason = null,
+          parsedEpisode = null
+        )
+        val stored = dao.getVideoMetadata("content://media/external/video/media/500")
+        assertNotNull(stored)
+        assertEquals("file:///thumb.jpg", stored?.autoThumbPath)
+        assertEquals("EN,HI", stored?.audioLanguagesCsv)
+        assertEquals("EN", stored?.subtitleLanguagesCsv)
+        assertEquals(999_000L, stored?.tracksScannedAt)
+
+        val cached = dao.getTmdbCache("movie|interstellar|2014")
+        assertNotNull(cached)
+        assertEquals("", cached?.certification)
       }
     } finally {
       migratedDb.close()
@@ -1208,7 +1297,7 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("search_toggle_button").performClick()
     composeTestRule.waitForIdle()
 
-    // Switch to Video mode via top switch -> 5 Video bottom bar tabs
+    // Switch to Video mode via top switch -> 5 Video bottom bar tabs & OTT Home controls
     composeTestRule.onNodeWithTag("mode_switch_video").performClick()
     composeTestRule.waitForIdle()
     assertEquals(com.example.data.model.AppMode.VIDEO, appModeState)
@@ -1217,6 +1306,15 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("nav_tab_video_series").assertIsDisplayed()
     composeTestRule.onNodeWithTag("nav_tab_video_folders").assertIsDisplayed()
     composeTestRule.onNodeWithTag("nav_tab_video_my_list").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_instant_search_input").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_chip_home").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_chip_latest").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("continue_watching_clear_all").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("videos_home_list")
+      .performScrollToNode(hasTestTag("videos_latest_heading"))
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("videos_latest_heading").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("videos_latest_count").assertIsDisplayed()
 
     // Top-bar Settings remains accessible in Video mode
     composeTestRule.onNodeWithTag("library_settings_button").performClick()

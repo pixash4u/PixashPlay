@@ -342,6 +342,7 @@ class TmdbRepository(
         val runtime = details?.runtimeMinutes ?: 0
         val posterRemote = details?.posterRemotePath ?: result.posterRemotePath
         val backdropRemote = details?.backdropRemotePath ?: result.backdropRemotePath
+        val certification = details?.certification.orEmpty()
 
         val entity = ensureCachedImagesDownloaded(
             TmdbCacheEntity(
@@ -357,6 +358,7 @@ class TmdbRepository(
                 posterRemotePath = posterRemote,
                 backdropRemotePath = backdropRemote,
                 noMatch = false,
+                certification = certification,
                 fetchedAt = System.currentTimeMillis()
             )
         )
@@ -434,8 +436,9 @@ class TmdbRepository(
     ): TmdbDetailsResult? {
         val type = if (mediaType == "tv") "tv" else "movie"
         val useBearer = isBearerToken(apiKey)
-        val authQuery = if (useBearer) "" else "?api_key=${URLEncoder.encode(apiKey, "UTF-8")}"
-        val url = "https://api.themoviedb.org/3/$type/$tmdbId$authQuery"
+        val append = if (type == "tv") "content_ratings" else "release_dates"
+        val authQuery = if (useBearer) "" else "&api_key=${URLEncoder.encode(apiKey, "UTF-8")}"
+        val url = "https://api.themoviedb.org/3/$type/$tmdbId?append_to_response=$append$authQuery"
         val body = performRateLimitedGet(url, if (useBearer) apiKey else null) ?: return null
         return parseDetailsResult(body, type)
     }
@@ -541,6 +544,11 @@ class TmdbRepository(
                     ?: 0
                 val poster = obj.optString("poster_path").takeIf { it.isNotBlank() && it != "null" }
                 val backdrop = obj.optString("backdrop_path").takeIf { it.isNotBlank() && it != "null" }
+                val certification = if (mediaType == "tv") {
+                    extractTvCertification(obj)
+                } else {
+                    extractMovieCertification(obj)
+                }
                 TmdbDetailsResult(
                     tmdbId = id,
                     mediaType = mediaType,
@@ -551,9 +559,60 @@ class TmdbRepository(
                     voteAverage = obj.optDouble("vote_average", 0.0).toFloat(),
                     runtimeMinutes = runtime,
                     posterRemotePath = poster,
-                    backdropRemotePath = backdrop
+                    backdropRemotePath = backdrop,
+                    certification = certification
                 )
             }.getOrNull()
+        }
+
+        fun extractMovieCertification(obj: JSONObject): String {
+            val results = obj.optJSONObject("release_dates")?.optJSONArray("results") ?: return ""
+            val preferredRegions = listOf("US", "IN", "GB")
+            var fallback = ""
+            val byRegion = mutableMapOf<String, String>()
+            for (i in 0 until results.length()) {
+                val entry = results.optJSONObject(i) ?: continue
+                val region = entry.optString("iso_3166_1").uppercase()
+                val dates = entry.optJSONArray("release_dates") ?: continue
+                var found = ""
+                for (j in 0 until dates.length()) {
+                    val cert = dates.optJSONObject(j)?.optString("certification")?.trim().orEmpty()
+                    if (cert.isNotBlank()) {
+                        found = cert
+                        break
+                    }
+                }
+                if (found.isNotBlank()) {
+                    if (region !in byRegion) byRegion[region] = found
+                    if (fallback.isBlank()) fallback = found
+                }
+            }
+            for (region in preferredRegions) {
+                val match = byRegion[region]
+                if (!match.isNullOrBlank()) return match
+            }
+            return fallback
+        }
+
+        fun extractTvCertification(obj: JSONObject): String {
+            val results = obj.optJSONObject("content_ratings")?.optJSONArray("results") ?: return ""
+            val preferredRegions = listOf("US", "IN", "GB")
+            var fallback = ""
+            val byRegion = mutableMapOf<String, String>()
+            for (i in 0 until results.length()) {
+                val entry = results.optJSONObject(i) ?: continue
+                val region = entry.optString("iso_3166_1").uppercase()
+                val rating = entry.optString("rating").trim()
+                if (rating.isNotBlank()) {
+                    if (region !in byRegion) byRegion[region] = rating
+                    if (fallback.isBlank()) fallback = rating
+                }
+            }
+            for (region in preferredRegions) {
+                val match = byRegion[region]
+                if (!match.isNullOrBlank()) return match
+            }
+            return fallback
         }
 
         fun scoreTmdbMatch(

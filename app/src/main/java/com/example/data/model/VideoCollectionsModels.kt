@@ -109,7 +109,12 @@ fun encodeVideoViewModes(map: Map<VideosChip, VideoViewMode>): String {
 }
 
 fun defaultVideoCardShapesMap(): Map<VideosChip, VideoCardShape> =
-    VideosChip.entries.associateWith { VideoCardShape.LANDSCAPE_16_9 }
+    VideosChip.entries.associateWith { chip ->
+        when (chip) {
+            VideosChip.CONTINUE_WATCHING, VideosChip.FOLDERS -> VideoCardShape.LANDSCAPE_16_9
+            else -> VideoCardShape.POSTER_2_3
+        }
+    }
 
 fun decodeVideoCardShapes(raw: String?): Map<VideosChip, VideoCardShape> {
     val base = defaultVideoCardShapesMap().toMutableMap()
@@ -129,7 +134,11 @@ fun decodeVideoCardShapes(raw: String?): Map<VideosChip, VideoCardShape> {
 
 fun encodeVideoCardShapes(map: Map<VideosChip, VideoCardShape>): String {
     return VideosChip.entries.joinToString("|") { chip ->
-        val shape = map[chip] ?: VideoCardShape.LANDSCAPE_16_9
+        val defaultShape = when (chip) {
+            VideosChip.CONTINUE_WATCHING, VideosChip.FOLDERS -> VideoCardShape.LANDSCAPE_16_9
+            else -> VideoCardShape.POSTER_2_3
+        }
+        val shape = map[chip] ?: defaultShape
         "${chip.name}:${shape.name}"
     }
 }
@@ -227,7 +236,76 @@ data class TmdbDetailsResult(
     val voteAverage: Float = 0f,
     val runtimeMinutes: Int = 0,
     val posterRemotePath: String? = null,
-    val backdropRemotePath: String? = null
+    val backdropRemotePath: String? = null,
+    val certification: String = ""
+)
+
+fun resolveVideoQualityBadge(width: Int, height: Int): String {
+    val maxDim = maxOf(width, height)
+    return when {
+        maxDim >= 3840 -> "4K"
+        maxDim >= 2560 -> "2K"
+        maxDim >= 1920 -> "FHD"
+        maxDim >= 1280 -> "HD"
+        maxDim > 0 -> "SD"
+        else -> ""
+    }
+}
+
+fun formatRemainingTimeLabel(durationMs: Long, positionMs: Long): String {
+    if (durationMs <= 0L) return ""
+    val remainingMs = (durationMs - positionMs).coerceAtLeast(0L)
+    if (remainingMs <= 0L) return "Finished"
+    val totalMinutes = (remainingMs / 60_000L).toInt()
+    return when {
+        totalMinutes < 1 -> "<1m left"
+        totalMinutes < 60 -> "${totalMinutes}m left"
+        else -> {
+            val hours = totalMinutes / 60
+            val mins = totalMinutes % 60
+            if (mins > 0) "${hours}h ${mins}m left" else "${hours}h left"
+        }
+    }
+}
+
+fun formatCompactDurationLabel(durationMs: Long): String {
+    if (durationMs <= 0L) return "0:00"
+    val totalMinutes = durationMs / 60_000L
+    val hours = totalMinutes / 60L
+    val mins = totalMinutes % 60L
+    return if (hours > 0L) {
+        if (mins > 0L) "${hours}h ${mins}m" else "${hours}h"
+    } else {
+        formatDuration(durationMs)
+    }
+}
+
+fun formatSeasonEpisodeShort(
+    season: Int?,
+    episode: Int?,
+    classification: VideoClassification
+): String = when {
+    season != null && episode != null -> "S%02dE%02d".format(season, episode)
+    season != null -> "S%02d".format(season)
+    classification == VideoClassification.COMBINED_SERIES -> "Full Season"
+    else -> ""
+}
+
+fun formatSeasonRangeLabel(seasons: List<SeriesSeasonGroup>): String {
+    if (seasons.isEmpty()) return ""
+    val nums = seasons.map { it.seasonNumber }.distinct().sorted()
+    return if (nums.size == 1) {
+        "S%02d".format(nums.first())
+    } else {
+        "S%02d-S%02d".format(nums.first(), nums.last())
+    }
+}
+
+@Immutable
+data class VideoLanguageFilter(
+    val code: String,
+    val label: String,
+    val count: Int
 )
 
 @Immutable
@@ -247,6 +325,7 @@ data class VideoEnrichedItem(
     val overview: String = "",
     val genres: String = "",
     val rating: Float = 0f,
+    val certification: String = "",
     val tmdbId: Long = 0L,
     val tmdbMediaType: String? = null,
     val tmdbNoMatch: Boolean = false,
@@ -264,10 +343,23 @@ data class VideoEnrichedItem(
     val preferredDetailBackdropUri: String? = null,
     val isShowingPoster: Boolean = false,
     val lastPositionMs: Long = 0L,
-    val lastPlayedAt: Long = 0L
+    val lastPlayedAt: Long = 0L,
+    val qualityBadge: String = resolveVideoQualityBadge(mediaItem.width, mediaItem.height),
+    val audioLanguages: List<String> = emptyList(),
+    val subtitleLanguages: List<String> = emptyList(),
+    val tracksScanned: Boolean = false
 ) {
     val watchedFraction: Float
         get() = computeWatchedFraction(lastPositionMs, mediaItem.durationMs)
+
+    val seasonEpisodeLabel: String
+        get() = formatSeasonEpisodeShort(seasonNumber, episodeNumber, classification)
+
+    val shortDurationLabel: String
+        get() = formatCompactDurationLabel(mediaItem.durationMs)
+
+    val remainingTimeLabel: String
+        get() = formatRemainingTimeLabel(mediaItem.durationMs, lastPositionMs)
 
     fun cardArtForShape(shape: VideoCardShape): String? = when (shape) {
         VideoCardShape.LANDSCAPE_16_9 -> landscapeThumbUri ?: preferredCardArtUri
@@ -298,13 +390,16 @@ data class SeriesCollection(
     val overview: String = "",
     val genres: String = "",
     val rating: Float = 0f,
+    val certification: String = "",
     val posterUri: String? = null,
     val backdropUri: String? = null,
     val episodeCount: Int = 0,
     val seasonCount: Int = 0,
+    val seasonRangeLabel: String = "",
     val totalDurationMs: Long = 0L,
     val seasons: List<SeriesSeasonGroup> = emptyList(),
     val allEpisodesOrdered: List<VideoEnrichedItem> = emptyList(),
+    val audioLanguages: List<String> = emptyList(),
     val isCombinedOnly: Boolean = false
 )
 
@@ -321,6 +416,7 @@ data class VideoFolderCollection(
 
 enum class VideosHomeRowType {
     CONTINUE_WATCHING,
+    RECENTLY_PLAYED,
     RECENTLY_ADDED,
     MOVIES,
     SERIES,
@@ -371,6 +467,9 @@ data class VideosCollectionsData(
     val series: List<SeriesCollection> = emptyList(),
     val folders: List<VideoFolderCollection> = emptyList(),
     val continueWatching: List<VideoEnrichedItem> = emptyList(),
+    val recentlyPlayed: List<VideoEnrichedItem> = emptyList(),
     val unsureItems: List<VideoEnrichedItem> = emptyList(),
-    val homeRows: List<VideosHomeRow> = emptyList()
+    val homeRows: List<VideosHomeRow> = emptyList(),
+    val availableQualities: List<String> = emptyList(),
+    val availableLanguageFilters: List<VideoLanguageFilter> = emptyList()
 )

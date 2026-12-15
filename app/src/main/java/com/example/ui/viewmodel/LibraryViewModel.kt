@@ -72,6 +72,7 @@ import com.example.data.repository.decodeAudioQueueJson
 import com.example.data.video.TmdbRepository
 import com.example.data.video.VideoCollectionsBuilder
 import com.example.data.video.VideoTimelineThumbnailer
+import com.example.data.video.VideoTrackScanner
 import com.example.playback.CastHelper
 import com.example.playback.PlaybackContentionGuard
 import com.example.playback.VideoQueueManager
@@ -271,7 +272,8 @@ class LibraryViewModel(
     private val localStreamProxyServer: LocalStreamProxyServer,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val videoTimelineThumbnailer: VideoTimelineThumbnailer? = null,
-    private val tmdbRepository: TmdbRepository? = null
+    private val tmdbRepository: TmdbRepository? = null,
+    private val videoTrackScanner: VideoTrackScanner? = null
 ) : ViewModel() {
 
     private val rawSongs = MutableStateFlow<List<MediaItemModel>>(emptyList())
@@ -1440,6 +1442,30 @@ class LibraryViewModel(
         }
     }
 
+    fun requestVisibleVideoTracks(item: MediaItemModel) {
+        val scanner = videoTrackScanner ?: return
+        if (!item.isVideo || PlaybackContentionGuard.isVideoPlaybackActive) return
+        val enriched = uiState.value.videosCollections.enrichedByUri[item.uri]
+        if (enriched?.tracksScanned == true) return
+        viewModelScope.launch(Dispatchers.IO) {
+            scanner.requestScan(item)
+        }
+    }
+
+    fun removeFromContinueWatching(mediaUri: String) {
+        viewModelScope.launch {
+            mediaRepository.clearContinueWatchingItem(mediaUri)
+            statusMessage.value = "Removed from Continue watching"
+        }
+    }
+
+    fun clearContinueWatching() {
+        viewModelScope.launch {
+            mediaRepository.clearAllContinueWatchingVideos()
+            statusMessage.value = "Cleared Continue watching"
+        }
+    }
+
     fun setVideoClassification(item: MediaItemModel, classification: VideoClassification?) {
         viewModelScope.launch {
             mediaRepository.setVideoClassification(item, classification)
@@ -2406,14 +2432,16 @@ class LibraryViewModel(
                 VideoFilterOption.HD_PLUS -> maxOf(item.width, item.height) >= 1280
             }
             val enriched = enrichedByUri[item.uri]
-            val matchesQuery = query.isBlank() ||
+            val matchesQuery = if (query.isBlank()) {
+                true
+            } else if (enriched != null) {
+                VideoCollectionsBuilder.matchesVideoSearchQuery(enriched, query)
+            } else {
                 item.title.contains(query, ignoreCase = true) ||
-                item.displayName.contains(query, ignoreCase = true) ||
-                extractFileNameWithoutExtension(item).contains(query, ignoreCase = true) ||
-                item.folderName.contains(query, ignoreCase = true) ||
-                (enriched?.displayTitle?.contains(query, ignoreCase = true) == true) ||
-                (enriched?.cleanedTitle?.contains(query, ignoreCase = true) == true) ||
-                (enriched?.seriesName?.contains(query, ignoreCase = true) == true)
+                    item.displayName.contains(query, ignoreCase = true) ||
+                    extractFileNameWithoutExtension(item).contains(query, ignoreCase = true) ||
+                    item.folderName.contains(query, ignoreCase = true)
+            }
             matchesFolder && matchesFilter && matchesQuery
         }
 
@@ -2533,7 +2561,8 @@ class LibraryViewModel(
         private val videoQueueManager: VideoQueueManager,
         private val localStreamProxyServer: LocalStreamProxyServer,
         private val videoTimelineThumbnailer: VideoTimelineThumbnailer? = null,
-        private val tmdbRepository: TmdbRepository? = null
+        private val tmdbRepository: TmdbRepository? = null,
+        private val videoTrackScanner: VideoTrackScanner? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -2544,7 +2573,8 @@ class LibraryViewModel(
                 videoQueueManager = videoQueueManager,
                 localStreamProxyServer = localStreamProxyServer,
                 videoTimelineThumbnailer = videoTimelineThumbnailer,
-                tmdbRepository = tmdbRepository
+                tmdbRepository = tmdbRepository,
+                videoTrackScanner = videoTrackScanner
             ) as T
         }
     }

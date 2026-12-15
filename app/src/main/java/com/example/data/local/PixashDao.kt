@@ -145,6 +145,12 @@ interface PixashDao {
     )
     fun observeContinueWatchingVideos(): Flow<List<PlaybackHistoryEntity>>
 
+    @Query("UPDATE playback_history SET lastPositionMs = 0 WHERE mediaUri = :mediaUri AND isVideo = 1")
+    suspend fun clearContinueWatchingItem(mediaUri: String)
+
+    @Query("UPDATE playback_history SET lastPositionMs = 0 WHERE isVideo = 1 AND lastPositionMs > 0")
+    suspend fun clearAllContinueWatchingVideos()
+
     // Saved Audio Session (single-row persistent audio queue & position)
     @Query("SELECT * FROM saved_audio_session WHERE id = 0 LIMIT 1")
     fun observeSavedAudioSession(): Flow<SavedAudioSessionEntity?>
@@ -378,6 +384,39 @@ interface PixashDao {
 
     @Query("UPDATE video_metadata SET autoThumbPath = NULL, autoThumbFingerprint = ''")
     suspend fun clearAllAutoThumbnails()
+
+    @Transaction
+    suspend fun updateVideoTracksMetadata(
+        mediaUri: String,
+        audioLanguagesCsv: String,
+        subtitleLanguagesCsv: String,
+        tracksFileFingerprint: String,
+        tracksScannedAt: Long,
+        cleanedTitle: String,
+        extractedYear: Int,
+        parsedSeriesName: String?,
+        parsedSeason: Int?,
+        parsedEpisode: Int?
+    ) {
+        val existing = getVideoMetadata(mediaUri)
+        val base = existing ?: VideoMetadataEntity(
+            mediaUri = mediaUri,
+            cleanedTitle = cleanedTitle,
+            extractedYear = extractedYear,
+            parsedSeriesName = parsedSeriesName,
+            parsedSeason = parsedSeason,
+            parsedEpisode = parsedEpisode
+        )
+        upsertVideoMetadata(
+            base.copy(
+                audioLanguagesCsv = audioLanguagesCsv,
+                subtitleLanguagesCsv = subtitleLanguagesCsv,
+                tracksFileFingerprint = tracksFileFingerprint,
+                tracksScannedAt = tracksScannedAt,
+                updatedAt = tracksScannedAt
+            )
+        )
+    }
 
     // TMDB Cache
     @Query("SELECT * FROM tmdb_cache")

@@ -267,6 +267,10 @@ data class VideoMetadataEntity(
     val tmdbLastAttemptAt: Long = 0L,
     val titleOverride: String? = null,
     val customTitle: String? = null,
+    val audioLanguagesCsv: String = "",
+    val subtitleLanguagesCsv: String = "",
+    val tracksFileFingerprint: String = "",
+    val tracksScannedAt: Long = 0L,
     val updatedAt: Long = System.currentTimeMillis()
 )
 
@@ -291,6 +295,7 @@ data class TmdbCacheEntity(
     val posterLargeLocalPath: String? = null,
     val backdropLocalPath: String? = null,
     val noMatch: Boolean = false,
+    val certification: String = "",
     val fetchedAt: Long = System.currentTimeMillis()
 )
 

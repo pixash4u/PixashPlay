@@ -23,7 +23,7 @@
     <!-- Actions & Top Bar -->
     <string name="search_hint">Search songs, artists, videos, folders…</string>
     <string name="search_audio_hint">Search songs, albums, artists, playlists…</string>
-    <string name="search_video_hint">Search movies, series, folders…</string>
+    <string name="search_video_hint">Search title, year, genre, language…</string>
     <string name="search_history_clear">Clear</string>
     <string name="action_search">Search</string>
     <string name="action_close_search">Close search</string>

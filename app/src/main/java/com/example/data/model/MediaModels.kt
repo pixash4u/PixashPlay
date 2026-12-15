@@ -481,14 +481,14 @@ enum class AccentColorMode(val label: String) {
 }
 
 val PixashAccentPresets: List<Long> = listOf(
+    0xFFF97316, // Warm Orange (Default)
     0xFF2563EB, // Cobalt Blue
     0xFF7C3AED, // Royal Violet
     0xFFEC4899, // Rose Pink
     0xFF10B981, // Emerald Green
-    0xFFF97316, // Warm Orange
     0xFF06B6D4, // Crisp Cyan
     0xFFEF4444, // Crimson Red
-    0xFF111113  // Monochrome Ink
+    0xFF3B82F6  // Electric Sky
 )
 
 @Immutable
@@ -497,7 +497,7 @@ data class PlayerCustomizeConfig(
     val backgroundStyle: PlayerBackgroundStyle = PlayerBackgroundStyle.SOFT_GRADIENT,
     val accentColorMode: AccentColorMode = AccentColorMode.PRESET,
     val presetIndex: Int = 0,
-    val customAccentArgb: Long = 0xFF2563EB,
+    val customAccentArgb: Long = 0xFFF97316,
     val playButtonStyle: PlayButtonStyle = PlayButtonStyle.CIRCLE,
     val cornerRoundnessDp: Int = 20,
     val showSeekBarTimeLabels: Boolean = true,

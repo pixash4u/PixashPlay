@@ -258,6 +258,14 @@ class MediaRepository(
 
     suspend fun clearAllHistory() = dao.clearAllHistory()
 
+    suspend fun clearContinueWatchingItem(mediaUri: String) = withContext(Dispatchers.IO) {
+        dao.clearContinueWatchingItem(mediaUri)
+    }
+
+    suspend fun clearAllContinueWatchingVideos() = withContext(Dispatchers.IO) {
+        dao.clearAllContinueWatchingVideos()
+    }
+
     suspend fun getLastPosition(mediaUri: String): Long = dao.getLastPosition(mediaUri) ?: 0L
 
     suspend fun savePlaybackProgress(item: MediaItemModel, positionMs: Long) {

@@ -170,7 +170,8 @@ class MainActivity : ComponentActivity() {
                     videoQueueManager = app.videoQueueManager,
                     localStreamProxyServer = app.localStreamProxyServer,
                     videoTimelineThumbnailer = app.videoTimelineThumbnailer,
-                    tmdbRepository = app.tmdbRepository
+                    tmdbRepository = app.tmdbRepository,
+                    videoTrackScanner = app.videoTrackScanner
                 )
             )
             val audioViewModel: AudioPlayerViewModel = viewModel(
@@ -250,7 +251,8 @@ class MainActivity : ComponentActivity() {
 
             PixashTheme(
                 themeMode = libraryState.themeMode,
-                activeMedia = if (isVideoRouteActive) null else audioState.currentItem
+                activeMedia = if (isVideoRouteActive) null else audioState.currentItem,
+                customizeConfig = libraryState.playerCustomize
             ) {
                 if (isStartupReady) {
                     PixashRoot(
@@ -924,6 +926,18 @@ private fun PixashRoot(
                         onSelectVideoCardShapeAll = libraryViewModel::setVideoCardShapeForAllChips,
                         onSelectVideoCardsPerRowAll = libraryViewModel::setVideoCardsPerRowForAllChips,
                         onSelectVideoTitleDisplayMode = libraryViewModel::setVideoTitleDisplayMode,
+                        onSelectSortOption = libraryViewModel::setSort,
+                        onRemoveContinueWatching = libraryViewModel::removeFromContinueWatching,
+                        onClearContinueWatching = libraryViewModel::clearContinueWatching,
+                        onShareMedia = { item ->
+                            val shareIntent = libraryViewModel.buildShareIntent(item)
+                            if (shareIntent != null) {
+                                context.startActivity(shareIntent)
+                            } else {
+                                libraryViewModel.showError("Unable to share this file.")
+                            }
+                        },
+                        onRequestVisibleVideoTracks = libraryViewModel::requestVisibleVideoTracks,
                         onPlayVideoQueue = { item, queue -> playVideoItem(item, queue) },
                         onToggleUseVideoFrameOverride = libraryViewModel::toggleUseVideoFrameOverride,
                         onRequestVisibleVideoThumb = libraryViewModel::requestVisibleVideoThumbnail,

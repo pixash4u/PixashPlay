@@ -465,7 +465,7 @@ fun SettingsContent(
                                 color = glass.textPrimary
                             )
                             Text(
-                                text = "Now Playing layout, accent colors & buttons",
+                                text = "Theme accent colors, Now Playing & Mini Player",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = glass.textSecondary,
                                 maxLines = 2,
@@ -818,7 +818,7 @@ fun SettingsContent(
 
                     HorizontalDivider(color = glass.dividerColor)
 
-                    val activeAllShape = uiState.videoCardShapes[VideosChip.ALL_VIDEOS] ?: VideoCardShape.LANDSCAPE_16_9
+                    val activeAllShape = uiState.videoCardShapes[VideosChip.ALL_VIDEOS] ?: VideoCardShape.POSTER_2_3
                     Text(
                         text = "Card shape",
                         style = MaterialTheme.typography.labelLarge,
@@ -885,7 +885,7 @@ fun SettingsContent(
                         }
                     }
                     Text(
-                        text = "Auto uses 3 cards per row in portrait and 4 in landscape. You can also set per-tab options from the Videos grid icon.",
+                        text = "Poster 2:3 is default for Home, Movies, and Series; Landscape 16:9 uses timeline frames. Auto shows 3 per row in portrait and 4 in landscape.",
                         style = MaterialTheme.typography.bodySmall,
                         color = glass.textSecondary
                     )

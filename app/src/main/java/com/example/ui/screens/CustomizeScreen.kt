@@ -130,7 +130,7 @@ fun CustomizeScreen(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Now Playing & Mini Player appearance",
+                    text = "Theme accent color, Now Playing & Mini Player",
                     style = MaterialTheme.typography.labelMedium,
                     color = glass.textSecondary,
                     maxLines = 1,

@@ -3,12 +3,15 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,7 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -39,14 +41,13 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -74,19 +75,18 @@ import com.example.data.model.VideoChapter
 import com.example.data.model.VideoClassification
 import com.example.data.model.VideoCollectionDetail
 import com.example.data.model.VideoEnrichedItem
-import com.example.data.model.VideoFolderCollection
 import com.example.data.model.VideoThumbnailPositionOption
 import com.example.data.model.VideoViewMode
-import com.example.data.model.VideosChip
 import com.example.data.model.VideosCollectionsData
 import com.example.data.model.formatDuration
-import com.example.data.model.formatFileSize
 import com.example.data.model.resolveEffectiveVideoColumns
+import com.example.data.video.VideoTrackScanner
 import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.LiquidGlassPill
 import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.MediaArtworkThumb
 import com.example.ui.components.ObserveVisibleVideoThumb
+import com.example.ui.components.ObserveVisibleVideoTracks
 import com.example.ui.components.VideoClassificationBadge
 import com.example.ui.components.VideoLargeCard
 import com.example.ui.components.VideoOttListRowCard
@@ -114,12 +114,14 @@ fun VideoCollectionDetailContent(
     onPlayVideoQueue: (MediaItemModel, List<MediaItemModel>) -> Unit,
     onToggleFavorite: (MediaItemModel) -> Unit,
     onToggleWatchLater: (MediaItemModel) -> Unit = {},
+    onShareVideo: (MediaItemModel) -> Unit = {},
     onMoreClick: (MediaItemModel) -> Unit,
     onToggleUseFrameOverride: (MediaItemModel) -> Unit,
     onChangeFolderViewMode: (VideoViewMode) -> Unit,
     onChangeFolderCardShape: (VideoCardShape) -> Unit = {},
     onChangeFolderCardsPerRow: (Int) -> Unit = {},
-    onRequestAutoThumb: (MediaItemModel) -> Unit
+    onRequestAutoThumb: (MediaItemModel) -> Unit,
+    onRequestAutoTracks: (MediaItemModel) -> Unit = {}
 ) {
     BackHandler(enabled = handleBackPress) { onBack() }
 
@@ -133,6 +135,7 @@ fun VideoCollectionDetailContent(
             SeriesDetailScreen(
                 series = series,
                 favoriteUris = favoriteUris,
+                watchLaterUris = watchLaterUris,
                 thumbOption = thumbOption,
                 bottomPadding = bottomPadding,
                 onBack = onBack,
@@ -140,8 +143,11 @@ fun VideoCollectionDetailContent(
                     onPlayVideoQueue(episode.mediaItem, series.allEpisodesOrdered.map { it.mediaItem })
                 },
                 onToggleFavorite = onToggleFavorite,
+                onToggleWatchLater = onToggleWatchLater,
+                onShareVideo = onShareVideo,
                 onMoreClick = onMoreClick,
-                onRequestAutoThumb = onRequestAutoThumb
+                onRequestAutoThumb = onRequestAutoThumb,
+                onRequestAutoTracks = onRequestAutoTracks
             )
         }
 
@@ -153,7 +159,6 @@ fun VideoCollectionDetailContent(
             }
             MovieDetailScreen(
                 movie = movie,
-                allMovies = collections.movies,
                 isFavorite = movie.mediaItem.uri in favoriteUris,
                 isWatchLater = movie.mediaItem.uri in watchLaterUris,
                 thumbOption = thumbOption,
@@ -165,9 +170,11 @@ fun VideoCollectionDetailContent(
                 },
                 onToggleFavorite = { onToggleFavorite(movie.mediaItem) },
                 onToggleWatchLater = { onToggleWatchLater(movie.mediaItem) },
+                onShare = { onShareVideo(movie.mediaItem) },
                 onMoreClick = { onMoreClick(movie.mediaItem) },
                 onToggleUseFrameOverride = { onToggleUseFrameOverride(movie.mediaItem) },
-                onRequestAutoThumb = onRequestAutoThumb
+                onRequestAutoThumb = onRequestAutoThumb,
+                onRequestAutoTracks = onRequestAutoTracks
             )
         }
 
@@ -179,7 +186,7 @@ fun VideoCollectionDetailContent(
             }
             FolderVideosDetailScreen(
                 title = folder.name,
-                subtitle = "${folder.itemCount} videos • ${formatDuration(folder.totalDurationMs)}",
+                subtitle = "${folder.itemCount} videos · ${formatDuration(folder.totalDurationMs)}",
                 videos = folder.videos,
                 favoriteUris = favoriteUris,
                 thumbOption = thumbOption,
@@ -196,7 +203,8 @@ fun VideoCollectionDetailContent(
                 onChangeViewMode = onChangeFolderViewMode,
                 onChangeCardShape = onChangeFolderCardShape,
                 onChangeCardsPerRow = onChangeFolderCardsPerRow,
-                onRequestAutoThumb = onRequestAutoThumb
+                onRequestAutoThumb = onRequestAutoThumb,
+                onRequestAutoTracks = onRequestAutoTracks
             )
         }
 
@@ -205,7 +213,7 @@ fun VideoCollectionDetailContent(
             val totalDur = list.sumOf { it.mediaItem.durationMs }
             FolderVideosDetailScreen(
                 title = detail.title,
-                subtitle = "${list.size} videos • ${formatDuration(totalDur)}",
+                subtitle = "${list.size} videos · ${formatDuration(totalDur)}",
                 videos = list,
                 favoriteUris = favoriteUris,
                 thumbOption = thumbOption,
@@ -222,7 +230,8 @@ fun VideoCollectionDetailContent(
                 onChangeViewMode = onChangeFolderViewMode,
                 onChangeCardShape = onChangeFolderCardShape,
                 onChangeCardsPerRow = onChangeFolderCardsPerRow,
-                onRequestAutoThumb = onRequestAutoThumb
+                onRequestAutoThumb = onRequestAutoThumb,
+                onRequestAutoTracks = onRequestAutoTracks
             )
         }
 
@@ -231,7 +240,7 @@ fun VideoCollectionDetailContent(
             val totalDur = list.sumOf { it.mediaItem.durationMs }
             FolderVideosDetailScreen(
                 title = "Continue watching",
-                subtitle = "${list.size} videos • ${formatDuration(totalDur)}",
+                subtitle = "${list.size} videos · ${formatDuration(totalDur)}",
                 videos = list,
                 favoriteUris = favoriteUris,
                 thumbOption = thumbOption,
@@ -248,16 +257,44 @@ fun VideoCollectionDetailContent(
                 onChangeViewMode = onChangeFolderViewMode,
                 onChangeCardShape = onChangeFolderCardShape,
                 onChangeCardsPerRow = onChangeFolderCardsPerRow,
-                onRequestAutoThumb = onRequestAutoThumb
+                onRequestAutoThumb = onRequestAutoThumb,
+                onRequestAutoTracks = onRequestAutoTracks
             )
         }
     }
 }
 
 @Composable
+private fun DetailMetaChip(
+    text: String,
+    highlighted: Boolean = false
+) {
+    val glass = LocalPixashColors.current
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (highlighted) glass.accentGlow.copy(alpha = 0.16f) else glass.cardElevated)
+            .border(
+                width = 0.8.dp,
+                color = if (highlighted) glass.accentGlow.copy(alpha = 0.45f) else glass.dividerColor,
+                shape = RoundedCornerShape(8.dp)
+            )
+            .padding(horizontal = 9.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = if (highlighted) glass.accentGlow else glass.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun MovieDetailScreen(
     movie: VideoEnrichedItem,
-    allMovies: List<VideoEnrichedItem>,
     isFavorite: Boolean,
     isWatchLater: Boolean,
     thumbOption: VideoThumbnailPositionOption,
@@ -266,9 +303,11 @@ private fun MovieDetailScreen(
     onPlay: () -> Unit,
     onToggleFavorite: () -> Unit,
     onToggleWatchLater: () -> Unit,
+    onShare: () -> Unit,
     onMoreClick: () -> Unit,
     onToggleUseFrameOverride: () -> Unit,
-    onRequestAutoThumb: (MediaItemModel) -> Unit
+    onRequestAutoThumb: (MediaItemModel) -> Unit,
+    onRequestAutoTracks: (MediaItemModel) -> Unit
 ) {
     val glass = LocalPixashColors.current
     val context = LocalContext.current
@@ -278,6 +317,7 @@ private fun MovieDetailScreen(
         cardShape = VideoCardShape.LANDSCAPE_16_9,
         onRequestAutoThumb = onRequestAutoThumb
     )
+    ObserveVisibleVideoTracks(movie, onRequestAutoTracks)
 
     var chapters by remember(movie.mediaItem.uri) { mutableStateOf<List<VideoChapter>>(emptyList()) }
     LaunchedEffect(movie.mediaItem.uri) {
@@ -297,7 +337,7 @@ private fun MovieDetailScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(250.dp)
+                    .height(260.dp)
             ) {
                 MediaArtworkThumb(
                     uri = movie.preferredDetailBackdropUri ?: movie.preferredCardArtUri,
@@ -313,9 +353,9 @@ private fun MovieDetailScreen(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.Black.copy(alpha = 0.35f),
+                                    Color.Black.copy(alpha = 0.38f),
                                     Color.Black.copy(alpha = 0.25f),
-                                    glass.backgroundTop.copy(alpha = 0.96f)
+                                    glass.backgroundTop.copy(alpha = 0.98f)
                                 )
                             )
                         )
@@ -347,6 +387,7 @@ private fun MovieDetailScreen(
                             .width(96.dp)
                             .aspectRatio(2f / 3f)
                             .clip(RoundedCornerShape(14.dp))
+                            .border(1.dp, glass.dividerColor, RoundedCornerShape(14.dp))
                     ) {
                         MediaArtworkThumb(
                             uri = movie.preferredDetailPosterUri ?: movie.preferredCardArtUri,
@@ -372,12 +413,12 @@ private fun MovieDetailScreen(
                         )
                         val meta = buildList {
                             if (movie.effectiveYear > 0) add(movie.effectiveYear.toString())
-                            if (movie.mediaItem.durationMs > 0L) add(movie.mediaItem.formattedDuration)
+                            if (movie.mediaItem.durationMs > 0L) add(movie.shortDurationLabel)
                             if (movie.rating > 0f) add("★ %.1f".format(movie.rating))
                         }
                         if (meta.isNotEmpty()) {
                             Text(
-                                text = meta.joinToString(" • "),
+                                text = meta.joinToString(" · "),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = glass.textSecondary
                             )
@@ -394,9 +435,41 @@ private fun MovieDetailScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    DetailMetaChip(text = movie.classification.label, highlighted = true)
+                    if (movie.effectiveYear > 0) {
+                        DetailMetaChip(text = movie.effectiveYear.toString())
+                    }
+                    if (movie.qualityBadge.isNotBlank()) {
+                        DetailMetaChip(text = movie.qualityBadge)
+                    }
+                    if (movie.certification.isNotBlank()) {
+                        DetailMetaChip(text = movie.certification)
+                    }
+                    if (movie.mediaItem.durationMs > 0L) {
+                        DetailMetaChip(text = movie.shortDurationLabel)
+                    }
+                    if (movie.audioLanguages.isNotEmpty()) {
+                        val audioNames = movie.audioLanguages.joinToString(", ") {
+                            VideoTrackScanner.languageDisplayName(it)
+                        }
+                        DetailMetaChip(text = "Audio: $audioNames")
+                    }
+                    if (movie.subtitleLanguages.isNotEmpty()) {
+                        val subNames = movie.subtitleLanguages.joinToString(", ") {
+                            VideoTrackScanner.languageDisplayName(it)
+                        }
+                        DetailMetaChip(text = "Sub: $subNames")
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     LiquidGlassPill(
@@ -437,7 +510,7 @@ private fun MovieDetailScreen(
                     ) {
                         Icon(
                             imageVector = if (isWatchLater) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                            contentDescription = "Watch Later",
+                            contentDescription = "My List / Watch Later",
                             tint = if (isWatchLater) glass.onSelectedContainer else glass.textPrimary
                         )
                     }
@@ -451,6 +524,18 @@ private fun MovieDetailScreen(
                             imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
                             contentDescription = "Favorite",
                             tint = if (isFavorite) PixashMagenta else glass.textPrimary
+                        )
+                    }
+
+                    LiquidGlassIconButton(
+                        onClick = onShare,
+                        size = 48.dp,
+                        modifier = Modifier.testTag("movie_detail_share")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Share",
+                            tint = glass.textPrimary
                         )
                     }
 
@@ -532,7 +617,7 @@ private fun MovieDetailScreen(
                 }
 
                 if (movie.overview.isNotBlank()) {
-                    LiquidGlassSurface(shape = RoundedCornerShape(16.dp)) {
+                    LiquidGlassSurface(shape = RoundedCornerShape(14.dp)) {
                         Text(
                             text = movie.overview,
                             style = MaterialTheme.typography.bodyMedium,
@@ -542,7 +627,7 @@ private fun MovieDetailScreen(
                     }
                 }
 
-                LiquidGlassSurface(shape = RoundedCornerShape(16.dp)) {
+                LiquidGlassSurface(shape = RoundedCornerShape(14.dp)) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -555,10 +640,11 @@ private fun MovieDetailScreen(
                             color = glass.textPrimary
                         )
                         val fileMeta = listOfNotNull(
+                            movie.qualityBadge.takeIf { it.isNotBlank() },
                             movie.mediaItem.formatLabel.takeIf { it.isNotBlank() },
                             movie.mediaItem.formattedSize.takeIf { movie.mediaItem.sizeBytes > 0L },
                             movie.mediaItem.folderName.takeIf { it.isNotBlank() }
-                        ).joinToString(" • ")
+                        ).joinToString(" · ")
                         if (fileMeta.isNotBlank()) {
                             Text(
                                 text = fileMeta,
@@ -630,20 +716,30 @@ private fun MovieDetailScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SeriesDetailScreen(
     series: SeriesCollection,
     favoriteUris: Set<String>,
+    watchLaterUris: Set<String>,
     thumbOption: VideoThumbnailPositionOption,
     bottomPadding: Dp,
     onBack: () -> Unit,
     onPlayEpisode: (VideoEnrichedItem) -> Unit,
     onToggleFavorite: (MediaItemModel) -> Unit,
+    onToggleWatchLater: (MediaItemModel) -> Unit,
+    onShareVideo: (MediaItemModel) -> Unit,
     onMoreClick: (MediaItemModel) -> Unit,
-    onRequestAutoThumb: (MediaItemModel) -> Unit
+    onRequestAutoThumb: (MediaItemModel) -> Unit,
+    onRequestAutoTracks: (MediaItemModel) -> Unit
 ) {
     val glass = LocalPixashColors.current
     val context = LocalContext.current
+    series.allEpisodesOrdered.firstOrNull()?.let { rep ->
+        ObserveVisibleVideoThumb(rep, thumbOption, VideoCardShape.LANDSCAPE_16_9, onRequestAutoThumb)
+        ObserveVisibleVideoTracks(rep, onRequestAutoTracks)
+    }
+
     var selectedSeasonNumber by remember(series.key) {
         mutableIntStateOf(series.seasons.firstOrNull()?.seasonNumber ?: 1)
     }
@@ -680,7 +776,7 @@ private fun SeriesDetailScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(235.dp)
+                    .height(245.dp)
             ) {
                 MediaArtworkThumb(
                     uri = series.backdropUri ?: series.posterUri,
@@ -696,9 +792,9 @@ private fun SeriesDetailScreen(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.Black.copy(alpha = 0.35f),
-                                    Color.Black.copy(alpha = 0.30f),
-                                    glass.backgroundTop.copy(alpha = 0.96f)
+                                    Color.Black.copy(alpha = 0.38f),
+                                    Color.Black.copy(alpha = 0.28f),
+                                    glass.backgroundTop.copy(alpha = 0.98f)
                                 )
                             )
                         )
@@ -747,7 +843,7 @@ private fun SeriesDetailScreen(
                         if (series.rating > 0f) add("★ %.1f".format(series.rating))
                     }
                     Text(
-                        text = meta.joinToString(" • "),
+                        text = meta.joinToString(" · "),
                         style = MaterialTheme.typography.bodyMedium,
                         color = glass.textSecondary
                     )
@@ -762,40 +858,126 @@ private fun SeriesDetailScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    DetailMetaChip(
+                        text = if (series.isCombinedOnly) "Combined Series" else "Series",
+                        highlighted = true
+                    )
+                    if (series.year > 0) DetailMetaChip(text = series.year.toString())
+                    if (series.seasonRangeLabel.isNotBlank()) DetailMetaChip(text = series.seasonRangeLabel)
+                    if (series.certification.isNotBlank()) DetailMetaChip(text = series.certification)
+                    if (series.totalDurationMs > 0L) DetailMetaChip(text = formatDuration(series.totalDurationMs))
+                    if (series.audioLanguages.isNotEmpty()) {
+                        val audioNames = series.audioLanguages.joinToString(", ") {
+                            VideoTrackScanner.languageDisplayName(it)
+                        }
+                        DetailMetaChip(text = "Audio: $audioNames")
+                    }
+                }
+
                 if (nextResumeEpisode != null) {
-                    LiquidGlassPill(
-                        selected = true,
-                        onClick = { onPlayEpisode(nextResumeEpisode) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("series_play_next_button")
+                    val epFav = nextResumeEpisode.mediaItem.uri in favoriteUris
+                    val epWatchLater = nextResumeEpisode.mediaItem.uri in watchLaterUris
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
+                        LiquidGlassPill(
+                            selected = true,
+                            onClick = { onPlayEpisode(nextResumeEpisode) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("series_play_next_button")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    tint = glass.onSelectedContainer
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                val label = if (nextResumeEpisode.lastPositionMs > 1_000L) {
+                                    "Resume ${nextResumeEpisode.seasonEpisodeLabel.ifBlank { nextResumeEpisode.displayTitle }}"
+                                } else {
+                                    "Next episode ${nextResumeEpisode.seasonEpisodeLabel.ifBlank { "(${nextResumeEpisode.displayTitle})" }}"
+                                }
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = glass.onSelectedContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(end = 6.dp)
+                                )
+                            }
+                        }
+
+                        LiquidGlassIconButton(
+                            onClick = { onToggleWatchLater(nextResumeEpisode.mediaItem) },
+                            size = 48.dp,
+                            highlighted = epWatchLater,
+                            modifier = Modifier.testTag("series_detail_watch_later")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = glass.onSelectedContainer
+                                imageVector = if (epWatchLater) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                contentDescription = "My List / Watch Later",
+                                tint = if (epWatchLater) glass.onSelectedContainer else glass.textPrimary
                             )
-                            Spacer(Modifier.width(6.dp))
-                            val label = if (nextResumeEpisode.lastPositionMs > 1_000L) {
-                                "Resume ${nextResumeEpisode.displayTitle}"
-                            } else {
-                                "Play next episode (${nextResumeEpisode.displayTitle})"
-                            }
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = glass.onSelectedContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 8.dp)
+                        }
+
+                        LiquidGlassIconButton(
+                            onClick = { onToggleFavorite(nextResumeEpisode.mediaItem) },
+                            size = 48.dp,
+                            modifier = Modifier.testTag("series_detail_fav")
+                        ) {
+                            Icon(
+                                imageVector = if (epFav) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = "Favorite",
+                                tint = if (epFav) PixashMagenta else glass.textPrimary
+                            )
+                        }
+
+                        LiquidGlassIconButton(
+                            onClick = { onShareVideo(nextResumeEpisode.mediaItem) },
+                            size = 48.dp,
+                            modifier = Modifier.testTag("series_detail_share")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = "Share episode",
+                                tint = glass.textPrimary
+                            )
+                        }
+
+                        LiquidGlassIconButton(
+                            onClick = { onMoreClick(nextResumeEpisode.mediaItem) },
+                            size = 48.dp,
+                            modifier = Modifier.testTag("series_detail_more")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "Options",
+                                tint = glass.textPrimary
                             )
                         }
                     }
+                }
+
+                if (series.genres.isNotBlank()) {
+                    Text(
+                        text = series.genres,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = glass.accentGlow
+                    )
                 }
 
                 if (series.overview.isNotBlank()) {
@@ -804,7 +986,7 @@ private fun SeriesDetailScreen(
                             text = series.overview,
                             style = MaterialTheme.typography.bodyMedium,
                             color = glass.textPrimary,
-                            modifier = Modifier.padding(12.dp)
+                            modifier = Modifier.padding(14.dp)
                         )
                     }
                 }
@@ -854,7 +1036,8 @@ private fun SeriesDetailScreen(
                     onLongClick = {},
                     onToggleFavorite = { onToggleFavorite(ep.item.mediaItem) },
                     onMoreClick = { onMoreClick(ep.item.mediaItem) },
-                    onRequestAutoThumb = onRequestAutoThumb
+                    onRequestAutoThumb = onRequestAutoThumb,
+                    onRequestAutoTracks = onRequestAutoTracks
                 )
             }
         }
@@ -927,7 +1110,8 @@ private fun FolderVideosDetailScreen(
     onChangeViewMode: (VideoViewMode) -> Unit,
     onChangeCardShape: (VideoCardShape) -> Unit,
     onChangeCardsPerRow: (Int) -> Unit,
-    onRequestAutoThumb: (MediaItemModel) -> Unit
+    onRequestAutoThumb: (MediaItemModel) -> Unit,
+    onRequestAutoTracks: (MediaItemModel) -> Unit
 ) {
     val glass = LocalPixashColors.current
     var showFolderLayoutMenu by remember { mutableStateOf(false) }
@@ -1154,7 +1338,7 @@ private fun FolderVideosDetailScreen(
                     top = 6.dp,
                     bottom = bottomPadding
                 ),
-                verticalArrangement = Arrangement.spacedBy(if (viewMode == VideoViewMode.LIST) 6.dp else 8.dp),
+                verticalArrangement = Arrangement.spacedBy(if (viewMode == VideoViewMode.LIST) 6.dp else 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -1174,6 +1358,7 @@ private fun FolderVideosDetailScreen(
                             onToggleFavorite = { onToggleFavorite(item.mediaItem) },
                             onMoreClick = { onMoreClick(item.mediaItem) },
                             onRequestAutoThumb = onRequestAutoThumb,
+                            onRequestAutoTracks = onRequestAutoTracks,
                             cardShape = cardShape
                         )
                         VideoViewMode.LARGE_CARDS -> VideoLargeCard(
@@ -1186,7 +1371,8 @@ private fun FolderVideosDetailScreen(
                             onLongClick = {},
                             onToggleFavorite = { onToggleFavorite(item.mediaItem) },
                             onMoreClick = { onMoreClick(item.mediaItem) },
-                            onRequestAutoThumb = onRequestAutoThumb
+                            onRequestAutoThumb = onRequestAutoThumb,
+                            onRequestAutoTracks = onRequestAutoTracks
                         )
                         VideoViewMode.LIST -> VideoOttListRowCard(
                             item = item,
@@ -1198,7 +1384,8 @@ private fun FolderVideosDetailScreen(
                             onLongClick = {},
                             onToggleFavorite = { onToggleFavorite(item.mediaItem) },
                             onMoreClick = { onMoreClick(item.mediaItem) },
-                            onRequestAutoThumb = onRequestAutoThumb
+                            onRequestAutoThumb = onRequestAutoThumb,
+                            onRequestAutoTracks = onRequestAutoTracks
                         )
                     }
                 }

@@ -64,6 +64,8 @@ import com.example.data.model.ScrollTabKeys
 import com.example.data.model.SongsChip
 import com.example.data.model.SongsCollectionDetail
 import com.example.data.model.SongsHomeRowType
+import com.example.data.model.SortOption
+import com.example.data.model.SortOrder
 import com.example.data.model.SubtitleSizeOption
 import com.example.data.model.TabScrollPosition
 import com.example.data.model.ThemeMode
@@ -183,6 +185,11 @@ fun LibraryScreen(
     onSelectVideoCardShapeAll: (VideoCardShape) -> Unit = {},
     onSelectVideoCardsPerRowAll: (Int) -> Unit = {},
     onSelectVideoTitleDisplayMode: (VideoTitleDisplayMode) -> Unit = {},
+    onSelectSortOption: (SortOption, SortOrder) -> Unit = { _, _ -> },
+    onRemoveContinueWatching: (String) -> Unit = {},
+    onClearContinueWatching: () -> Unit = {},
+    onShareMedia: (MediaItemModel) -> Unit = {},
+    onRequestVisibleVideoTracks: (MediaItemModel) -> Unit = {},
     onPlayVideoQueue: (MediaItemModel, List<MediaItemModel>) -> Unit = { item, _ -> onPlayVideo(item) },
     onToggleUseVideoFrameOverride: (MediaItemModel) -> Unit = {},
     onRequestVisibleVideoThumb: (MediaItemModel) -> Unit = {},
@@ -352,7 +359,7 @@ fun LibraryScreen(
         initialFirstVisibleItemIndex = initialVideosScroll.index,
         initialFirstVisibleItemScrollOffset = initialVideosScroll.offset
     )
-    val videosHomeListState = rememberLazyListState(
+    val videosHomeGridState = rememberLazyGridState(
         initialFirstVisibleItemIndex = initialVideosHomeScroll.index,
         initialFirstVisibleItemScrollOffset = initialVideosHomeScroll.offset
     )
@@ -389,9 +396,9 @@ fun LibraryScreen(
             .debounce(300L)
             .collect { (idx, off) -> onSaveScrollPosition(ScrollTabKeys.VIDEOS, idx, off) }
     }
-    LaunchedEffect(videosHomeListState, uiState.hasLoadedCache) {
+    LaunchedEffect(videosHomeGridState, uiState.hasLoadedCache) {
         if (!uiState.hasLoadedCache) return@LaunchedEffect
-        snapshotFlow { videosHomeListState.firstVisibleItemIndex to videosHomeListState.firstVisibleItemScrollOffset }
+        snapshotFlow { videosHomeGridState.firstVisibleItemIndex to videosHomeGridState.firstVisibleItemScrollOffset }
             .distinctUntilChanged()
             .debounce(300L)
             .collect { (idx, off) -> onSaveScrollPosition(ScrollTabKeys.VIDEO_HOME, idx, off) }
@@ -852,7 +859,7 @@ fun LibraryScreen(
                                         selectedUris = selectedMediaUris,
                                         onToggleSelect = ::toggleSelection,
                                         videoGridState = videoGridState,
-                                        homeListState = videosHomeListState,
+                                        homeGridState = videosHomeGridState,
                                         folderGridState = videoFoldersGridState,
                                         onRefresh = onRefresh,
                                         onRequestPermissions = onRequestPermissions,
@@ -860,12 +867,18 @@ fun LibraryScreen(
                                         onOpenExternalFile = onOpenExternalFile,
                                         onFolderMoreClick = onFolderMoreClick,
                                         onSelectVideoFilter = onSelectVideoFilter,
+                                        onSearchQueryChange = { q -> onSearchQueryChangeForMode(AppMode.VIDEO, q) },
+                                        onSelectSortOption = onSelectSortOption,
+                                        onRemoveContinueWatching = onRemoveContinueWatching,
+                                        onClearContinueWatching = onClearContinueWatching,
                                         onPlayVideoQueue = onPlayVideoQueue,
                                         onToggleFavorite = onToggleFavorite,
                                         onToggleWatchLater = onToggleWatchLater,
+                                        onShareVideo = onShareMedia,
                                         onMoreClick = onItemMoreClick,
                                         onToggleUseFrameOverride = onToggleUseVideoFrameOverride,
-                                        onRequestAutoThumb = onRequestVisibleVideoThumb
+                                        onRequestAutoThumb = onRequestVisibleVideoThumb,
+                                        onRequestAutoTracks = onRequestVisibleVideoTracks
                                     )
                                 }
                             }
