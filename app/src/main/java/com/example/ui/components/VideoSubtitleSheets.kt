@@ -24,13 +24,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -645,3 +648,265 @@ fun OnlineSubtitleSearchDialog(
         }
     }
 }
+
+@Composable
+fun VideoTracksSheet(
+    audioTracks: List<TrackOption>,
+    embeddedSubtitleTracks: List<TrackOption>,
+    externalSubtitlesEnabled: Boolean,
+    externalSubtitleName: String?,
+    subtitleDelayMs: Long,
+    audioDelayMs: Long,
+    onSelectAudioTrack: (TrackOption) -> Unit,
+    onSelectEmbeddedSubtitle: (TrackOption?) -> Unit,
+    onOpenAudioEqSync: () -> Unit,
+    onOpenSubtitleDelayStyle: () -> Unit,
+    onLoadExternalSubtitle: () -> Unit,
+    onOpenOnlineSubtitleSearch: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val glass = LocalPixashColors.current
+
+    VideoPlayerOverlayPanel(
+        title = "Audio & Subtitles",
+        headerIcon = Icons.Rounded.Subtitles,
+        onDismiss = onDismiss,
+        testTag = "video_tracks_sheet"
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Audio Tracks Section
+            LiquidGlassSurface(shape = RoundedCornerShape(18.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Rounded.Audiotrack,
+                            contentDescription = null,
+                            tint = glass.accentGlow,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.audio_tracks),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = glass.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                onDismiss()
+                                onOpenAudioEqSync()
+                            },
+                            modifier = Modifier.testTag("tracks_open_audio_eq_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                tint = glass.accentGlow,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (audioDelayMs != 0L) "EQ & Sync (${audioDelayMs}ms)" else "EQ & Sync",
+                                color = glass.accentGlow
+                            )
+                        }
+                    }
+
+                    if (audioTracks.isEmpty()) {
+                        Text(
+                            text = "No selectable audio tracks detected",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = glass.textSecondary,
+                            modifier = Modifier.padding(vertical = 6.dp)
+                        )
+                    } else {
+                        audioTracks.forEachIndexed { idx, track ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSelectAudioTrack(track) }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp)
+                                    .testTag("tracks_audio_item_$idx"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = track.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (track.isSelected) glass.accentGlow else glass.textPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (track.isSelected) {
+                                    Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = glass.accentGlow)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Subtitles Section
+            LiquidGlassSurface(shape = RoundedCornerShape(18.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Rounded.Subtitles,
+                            contentDescription = null,
+                            tint = glass.secondaryAccentGlow,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.subtitles),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = glass.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                onDismiss()
+                                onOpenSubtitleDelayStyle()
+                            },
+                            modifier = Modifier.testTag("tracks_open_sub_style_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.Tune,
+                                contentDescription = null,
+                                tint = glass.accentGlow,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (subtitleDelayMs != 0L) "Delay (${subtitleDelayMs}ms) & Style" else "Delay & Style",
+                                color = glass.accentGlow
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LiquidGlassPill(
+                            selected = externalSubtitlesEnabled,
+                            onClick = onLoadExternalSubtitle,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .testTag("tracks_load_external_sub_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Rounded.FileOpen,
+                                    contentDescription = null,
+                                    tint = if (externalSubtitlesEnabled) glass.onSelectedContainer else glass.textPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (externalSubtitlesEnabled && externalSubtitleName != null) externalSubtitleName else "Load File",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (externalSubtitlesEnabled) glass.onSelectedContainer else glass.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        LiquidGlassPill(
+                            selected = true,
+                            onClick = {
+                                onDismiss()
+                                onOpenOnlineSubtitleSearch()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .testTag("tracks_online_sub_search_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = glass.onSelectedContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Search Online",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = glass.onSelectedContainer,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectEmbeddedSubtitle(null) }
+                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                            .testTag("tracks_sub_off"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.disable_subtitles),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = glass.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        val allDisabled = !externalSubtitlesEnabled && embeddedSubtitleTracks.none { it.isSelected }
+                        if (allDisabled) Icon(Icons.Rounded.Check, contentDescription = "Off", tint = glass.accentGlow)
+                    }
+
+                    embeddedSubtitleTracks.forEachIndexed { idx, sub ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectEmbeddedSubtitle(sub) }
+                                .padding(horizontal = 8.dp, vertical = 10.dp)
+                                .testTag("tracks_sub_item_$idx"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = sub.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (!externalSubtitlesEnabled && sub.isSelected) glass.accentGlow else glass.textPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (!externalSubtitlesEnabled && sub.isSelected) {
+                                Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = glass.accentGlow)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+        }
+    }
+}
+

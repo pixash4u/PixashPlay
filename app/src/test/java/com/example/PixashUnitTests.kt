@@ -2078,4 +2078,23 @@ class PixashUnitTests {
         assertTrue(com.example.data.video.VideoCollectionsBuilder.matchesVideoSearchQuery(enriched, "4K"))
         assertFalse(com.example.data.video.VideoCollectionsBuilder.matchesVideoSearchQuery(enriched, "French"))
     }
+
+    @Test
+    fun compactOverlayAndControlsMode_defaultsAndModelsWorkCorrectly() {
+        assertEquals(3, com.example.data.model.VideoPlayerControlsMode.entries.size)
+        assertEquals(
+            com.example.data.model.VideoPlayerControlsMode.MINIMAL,
+            UserPreferences().videoPlayerControlsMode
+        )
+        assertEquals(
+            com.example.data.model.VideoPlayerControlsMode.MINIMAL,
+            com.example.ui.viewmodel.VideoPlayerUiState().playerControlsMode
+        )
+        assertEquals(3_000L, com.example.ui.screens.VIDEO_CONTROLS_AUTO_HIDE_MS)
+
+        val libState = com.example.ui.viewmodel.LibraryUiState()
+        assertEquals(com.example.data.model.VideoFilterOption.ALL, libState.videoFilter)
+        assertNull(libState.videoQualityFilter)
+        assertNull(libState.videoLanguageFilter)
+    }
 }

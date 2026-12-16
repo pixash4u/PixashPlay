@@ -39,11 +39,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.room.Room
 import com.example.data.local.FolderPreferencesEntity
@@ -1195,6 +1197,9 @@ class ExampleRobolectricTest {
     var videoSearchActive by androidx.compose.runtime.mutableStateOf(false)
     var audioQuery by androidx.compose.runtime.mutableStateOf("")
     var videoQuery by androidx.compose.runtime.mutableStateOf("")
+    var videoFilterState by androidx.compose.runtime.mutableStateOf(com.example.data.model.VideoFilterOption.ALL)
+    var videoQualityState by androidx.compose.runtime.mutableStateOf<String?>(null)
+    var videoLangState by androidx.compose.runtime.mutableStateOf<String?>(null)
     var settingsClicks = 0
 
     composeTestRule.setContent {
@@ -1211,6 +1216,9 @@ class ExampleRobolectricTest {
             videoSearchQuery = videoQuery,
             audioSearchHistory = listOf("Mozart", "Synth"),
             videoSearchHistory = listOf("Dune", "Severance"),
+            videoFilter = videoFilterState,
+            videoQualityFilter = videoQualityState,
+            videoLanguageFilter = videoLangState,
             watchLaterUris = setOf(video1.uri),
             videos = listOf(video1, ep1),
             videosCollections = videosCollections,
@@ -1225,6 +1233,14 @@ class ExampleRobolectricTest {
           onSelectAudioNavTab = { audioNavTabState = it },
           onSelectAudioLibraryChip = { audioLibChipState = it },
           onSelectVideoNavTab = { videoNavTabState = it },
+          onSelectVideoFilter = { videoFilterState = it },
+          onSelectVideoQualityFilter = { videoQualityState = it },
+          onSelectVideoLanguageFilter = { videoLangState = it },
+          onClearAllVideoFilters = {
+            videoFilterState = com.example.data.model.VideoFilterOption.ALL
+            videoQualityState = null
+            videoLangState = null
+          },
           onToggleSearchForMode = { mode, active ->
             if (mode == com.example.data.model.AppMode.AUDIO) audioSearchActive = active
             else videoSearchActive = active
@@ -1263,16 +1279,32 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    // Audio mode: verify 5 Audio bottom bar tabs and top-bar Settings button
+    // Compact slim top bar: mode switch icons + Search + More (no extra Settings button)
     composeTestRule.onNodeWithTag("audio_video_mode_switch").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("library_settings_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("search_toggle_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("library_more_menu_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("library_settings_button").assertDoesNotExist()
     composeTestRule.onNodeWithTag("nav_tab_audio_home").assertIsDisplayed()
     composeTestRule.onNodeWithTag("nav_tab_audio_songs").assertIsDisplayed()
     composeTestRule.onNodeWithTag("nav_tab_audio_library").assertIsDisplayed()
     composeTestRule.onNodeWithTag("nav_tab_audio_playlists").assertIsDisplayed()
     composeTestRule.onNodeWithTag("nav_tab_audio_favorites").assertIsDisplayed()
 
-    composeTestRule.onNodeWithTag("library_settings_button").performClick()
+    // Open More menu -> access Stats dialog and Settings
+    composeTestRule.onNodeWithTag("library_more_menu_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("more_menu_view_options").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("more_menu_customize").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("more_menu_diagnostics").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("more_menu_stats").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("library_stats_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("library_stats_close_button").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("library_more_menu_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("more_menu_settings").performScrollTo().performClick()
     assertEquals(1, settingsClicks)
 
     // Traverse all Audio tabs + Audio Library sub-chips
@@ -1297,7 +1329,7 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("search_toggle_button").performClick()
     composeTestRule.waitForIdle()
 
-    // Switch to Video mode via top switch -> 5 Video bottom bar tabs & OTT Home controls
+    // Switch to Video mode via top switch -> clean Video Home (no inline search bar or chip row)
     composeTestRule.onNodeWithTag("mode_switch_video").performClick()
     composeTestRule.waitForIdle()
     assertEquals(com.example.data.model.AppMode.VIDEO, appModeState)
@@ -1306,9 +1338,8 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("nav_tab_video_series").assertIsDisplayed()
     composeTestRule.onNodeWithTag("nav_tab_video_folders").assertIsDisplayed()
     composeTestRule.onNodeWithTag("nav_tab_video_my_list").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("video_instant_search_input").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("video_chip_home").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("video_chip_latest").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_instant_search_input").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("video_chip_home").assertDoesNotExist()
     composeTestRule.onNodeWithTag("continue_watching_clear_all").assertIsDisplayed()
     composeTestRule.onNodeWithTag("videos_home_list")
       .performScrollToNode(hasTestTag("videos_latest_heading"))
@@ -1316,9 +1347,20 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("videos_latest_heading").assertIsDisplayed()
     composeTestRule.onNodeWithTag("videos_latest_count").assertIsDisplayed()
 
-    // Top-bar Settings remains accessible in Video mode
-    composeTestRule.onNodeWithTag("library_settings_button").performClick()
-    assertEquals(2, settingsClicks)
+    // Apply a filter via More menu -> Filters dialog -> active chip & indicator dot appear, then clear
+    composeTestRule.onNodeWithTag("library_more_menu_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("more_menu_filters").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("filters_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("filter_opt_hd_plus").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("filters_apply_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("more_menu_active_dot").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("active_filter_chip_video_filter").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("active_filter_chip_clear_all").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("active_filter_chip_video_filter").assertDoesNotExist()
 
     // Visit My List & verify All / Watch Later / Favorites filter pills
     composeTestRule.onNodeWithTag("nav_tab_video_my_list").performClick()
@@ -1331,5 +1373,172 @@ class ExampleRobolectricTest {
       videoNavTabState = vTab
       composeTestRule.waitForIdle()
     }
+  }
+
+  @Test
+  fun `compact video player overlay switches control modes and opens combined tracks and more panels`() {
+    val sampleVideo = com.example.data.model.MediaItemModel(
+      id = 201L,
+      uri = "content://media/external/video/media/201",
+      title = "Sample Cinema Clip.mkv",
+      artist = "Movies",
+      album = "",
+      albumArtUri = null,
+      durationMs = 600_000L,
+      sizeBytes = 500_000_000L,
+      dateAddedSec = 1_740_000_000L,
+      folderName = "Movies",
+      folderPath = "/storage/emulated/0/Movies",
+      mimeType = "video/x-matroska",
+      isVideo = true,
+      width = 1920,
+      height = 1080,
+      formatLabel = "MKV"
+    )
+    var controlsModeState by androidx.compose.runtime.mutableStateOf(
+      com.example.data.model.VideoPlayerControlsMode.MINIMAL
+    )
+    var showTracks by androidx.compose.runtime.mutableStateOf(false)
+    var showMore by androidx.compose.runtime.mutableStateOf(false)
+    val baseUiState = com.example.ui.viewmodel.VideoPlayerUiState(
+      mediaItem = sampleVideo,
+      durationMs = 600_000L,
+      positionMs = 120_000L,
+      videoWidth = 1920,
+      videoHeight = 1080,
+      audioTracks = listOf(com.example.data.model.TrackOption(0, 0, "English AC3", "en", true)),
+      embeddedSubtitleTracks = listOf(com.example.data.model.TrackOption(2, 0, "English SRT", "en", false))
+    )
+
+    composeTestRule.setContent {
+      PixashTheme(themeMode = ThemeMode.DARK, activeMedia = null) {
+        val activeState = baseUiState.copy(playerControlsMode = controlsModeState)
+        androidx.compose.foundation.layout.Box(
+          modifier = androidx.compose.ui.Modifier.fillMaxSize()
+        ) {
+          com.example.ui.components.VideoCompactControlsOverlay(
+            uiState = activeState,
+            isSeekingFromGesture = false,
+            gestureSeekPreviewMs = 0L,
+            moreMenuOpen = showMore,
+            onOpenMoreMenu = { showMore = true },
+            onScrubbingChanged = {},
+            onBack = {},
+            onTogglePlayPause = {},
+            onSeekBy = {},
+            onSeekTo = {},
+            onSetPositionUpdatesPaused = {},
+            onPreviousVideo = {},
+            onNextVideo = {},
+            onStepFrame = {},
+            onToggleLock = {},
+            onCycleAspectRatio = {},
+            onResetAspectRatio = {},
+            onCycleAbRepeat = {},
+            onCycleOrientation = {},
+            onOpenSpeedSheet = {},
+            onOpenTracksSheet = { showTracks = true },
+            onOpenSleepDialog = {},
+            onOpenAudioSheet = {},
+            onOpenSubtitlesSheet = {},
+            onOpenEffectsSheet = {},
+            onOpenToolsSheet = {},
+            onOpenJumpDialog = {},
+            onEnterPip = {},
+            onShowTooltip = {}
+          )
+
+          if (showTracks) {
+            com.example.ui.components.VideoTracksSheet(
+              audioTracks = activeState.audioTracks,
+              audioDelayMs = 0L,
+              embeddedSubtitleTracks = activeState.embeddedSubtitleTracks,
+              externalSubtitlesEnabled = false,
+              externalSubtitleName = null,
+              subtitleDelayMs = 0L,
+              onSelectAudioTrack = {},
+              onOpenAudioEqSync = {},
+              onSelectEmbeddedSubtitle = {},
+              onLoadExternalSubtitle = {},
+              onOpenOnlineSubtitleSearch = {},
+              onOpenSubtitleDelayStyle = {},
+              onDismiss = { showTracks = false }
+            )
+          }
+
+          if (showMore) {
+            com.example.ui.components.VideoMoreMenuOverlay(
+              uiState = activeState,
+              onTakeScreenshot = {},
+              onCycleOrientation = {},
+              onOpenEffectsSheet = {},
+              onToggleNightMode = {},
+              onToggleBackgroundAudio = {},
+              onOpenCast = {},
+              onToggleCompatibilityEngine = {},
+              onOpenChaptersSheet = {},
+              onOpenQueueSheet = {},
+              onOpenJumpDialog = {},
+              onOpenSleepDialog = {},
+              onCycleRepeat = {},
+              onToggleShuffle = {},
+              onOpenMediaInfoDialog = {},
+              onOpenToolsSheet = {},
+              onDismiss = { showMore = false }
+            )
+          }
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Slim top bar: max 3 action icons (Tracks, PiP, More)
+    composeTestRule.onNodeWithTag("video_back_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_tracks_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_pip_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_more_menu_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_top_audio_button").assertDoesNotExist()
+
+    // Default MINIMAL bottom row (6 icons: Lock, Aspect, Speed, A-B, Rotate, More)
+    composeTestRule.onNodeWithTag("video_bottom_action_row_minimal").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_lock_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_aspect_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_speed_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_ab_quick_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_rotate_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_bottom_more_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_bottom_sleep_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("video_audio_pill").assertDoesNotExist()
+
+    // STANDARD bottom row adds Tracks + Sleep timer (8 icons)
+    controlsModeState = com.example.data.model.VideoPlayerControlsMode.STANDARD
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("video_bottom_action_row_standard").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_bottom_tracks_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_bottom_sleep_button").assertIsDisplayed()
+
+    // FULL bottom row shows all 10 icons (scrolls when viewport is narrow)
+    controlsModeState = com.example.data.model.VideoPlayerControlsMode.FULL
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("video_bottom_action_row_full").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_audio_pill").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_subtitles_pill").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_effects_pill").performScrollTo().assertIsDisplayed()
+
+    // Combined Tracks sheet
+    composeTestRule.onNodeWithTag("video_tracks_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("video_tracks_sheet").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("tracks_open_audio_eq_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("tracks_open_sub_style_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_overlay_close_button").performClick()
+    composeTestRule.waitForIdle()
+
+    // Grouped More menu overlay
+    composeTestRule.onNodeWithTag("video_more_menu_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("video_more_menu_sheet").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_more_sleep_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_more_effects_button").performScrollTo().assertIsDisplayed()
   }
 }

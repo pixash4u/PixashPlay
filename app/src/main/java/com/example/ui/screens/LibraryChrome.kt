@@ -47,12 +47,16 @@ import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lan
@@ -61,6 +65,7 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Refresh
@@ -69,6 +74,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -87,6 +93,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -96,7 +103,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.AppMode
 import com.example.data.model.AudioNavTab
@@ -119,12 +125,15 @@ internal fun AudioVideoModeSwitch(
 ) {
     val glass = LocalPixashColors.current
     val clampedFraction = pagerPositionFraction.coerceIn(0f, 1f)
+    val accentFill = glass.accentGlow
+    val onAccent = if (accentFill.luminance() > 0.56f) Color(0xFF111113) else Color.White
 
     LiquidGlassSurface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(20.dp),
         elevated = true,
         modifier = modifier
-            .height(40.dp)
+            .width(80.dp)
+            .height(38.dp)
             .blockParentModeSwipe()
             .testTag("audio_video_mode_switch")
     ) {
@@ -144,8 +153,8 @@ internal fun AudioVideoModeSwitch(
                     }
                     .width(segmentWidth)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(glass.selectedContainer)
+                    .clip(RoundedCornerShape(17.dp))
+                    .background(accentFill)
             )
 
             Row(
@@ -159,66 +168,34 @@ internal fun AudioVideoModeSwitch(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(17.dp))
                         .clickable { onSelectMode(AppMode.AUDIO) }
                         .testTag("mode_switch_audio"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(horizontal = 6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = stringResource(R.string.mode_audio),
-                            tint = if (isAudioActive) glass.onSelectedContainer else glass.textSecondary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.mode_audio),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (isAudioActive) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            color = if (isAudioActive) glass.onSelectedContainer else glass.textSecondary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.MusicNote,
+                        contentDescription = stringResource(R.string.mode_audio),
+                        tint = if (isAudioActive) onAccent else glass.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
 
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(17.dp))
                         .clickable { onSelectMode(AppMode.VIDEO) }
                         .testTag("mode_switch_video"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(horizontal = 6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Movie,
-                            contentDescription = stringResource(R.string.mode_video),
-                            tint = if (isVideoActive) glass.onSelectedContainer else glass.textSecondary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.mode_video),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (isVideoActive) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            color = if (isVideoActive) glass.onSelectedContainer else glass.textSecondary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Movie,
+                        contentDescription = stringResource(R.string.mode_video),
+                        tint = if (isVideoActive) onAccent else glass.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -233,6 +210,7 @@ internal fun LibraryTopBar(
     isSearchActive: Boolean,
     searchQuery: String,
     searchHistory: List<String>,
+    hasActiveFilterOrSort: Boolean,
     onSelectMode: (AppMode) -> Unit,
     onToggleSearch: (Boolean) -> Unit,
     onSearchQueryChange: (String) -> Unit,
@@ -241,6 +219,11 @@ internal fun LibraryTopBar(
     onRemoveSearchHistory: (String) -> Unit,
     onClearSearchHistory: () -> Unit,
     onOpenSort: () -> Unit,
+    onOpenViewOptions: () -> Unit,
+    onOpenFilters: () -> Unit,
+    onOpenStatistics: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
+    onOpenCustomize: () -> Unit,
     onCycleTheme: () -> Unit,
     onOpenSettings: () -> Unit,
     onRefresh: () -> Unit,
@@ -267,28 +250,35 @@ internal fun LibraryTopBar(
         stringResource(R.string.search_video_hint)
     }
 
+    val libraryCountSummary = if (activeMode == AppMode.AUDIO) {
+        "${uiState.totalSongsCount} ${if (uiState.totalSongsCount == 1) "song" else "songs"}"
+    } else {
+        "${uiState.totalVideosCount} ${if (uiState.totalVideosCount == 1) "video" else "videos"}"
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .padding(horizontal = 14.dp, vertical = 4.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(modifier = Modifier.weight(1f)) {
-                AudioVideoModeSwitch(
-                    pagerPositionFraction = pagerPositionFraction,
-                    currentMode = activeMode,
-                    onSelectMode = onSelectMode,
-                    modifier = Modifier.widthIn(min = 144.dp, max = 196.dp)
-                )
-            }
+            AudioVideoModeSwitch(
+                pagerPositionFraction = pagerPositionFraction,
+                currentMode = activeMode,
+                onSelectMode = onSelectMode
+            )
+
+            Spacer(modifier = Modifier.weight(1f))
 
             LiquidGlassIconButton(
                 onClick = { onToggleSearch(!isSearchActive) },
-                size = 40.dp,
+                size = 38.dp,
                 highlighted = isSearchActive,
                 modifier = Modifier.testTag("search_toggle_button")
             ) {
@@ -296,40 +286,14 @@ internal fun LibraryTopBar(
                     imageVector = if (isSearchActive) Icons.Rounded.Close else Icons.Rounded.Search,
                     contentDescription = stringResource(R.string.action_search),
                     tint = if (isSearchActive) glass.onSelectedContainer else glass.textPrimary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-
-            LiquidGlassIconButton(
-                onClick = onOpenSettings,
-                size = 40.dp,
-                modifier = Modifier.testTag("library_settings_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Settings,
-                    contentDescription = stringResource(R.string.action_settings),
-                    tint = glass.textPrimary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-
-            LiquidGlassIconButton(
-                onClick = onOpenSort,
-                size = 40.dp,
-                modifier = Modifier.testTag("sort_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Sort,
-                    contentDescription = stringResource(R.string.action_sort),
-                    tint = glass.textPrimary,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
 
             Box {
                 LiquidGlassIconButton(
                     onClick = { showMoreMenu = true },
-                    size = 40.dp,
+                    size = 38.dp,
                     highlighted = showMoreMenu,
                     modifier = Modifier.testTag("library_more_menu_button")
                 ) {
@@ -337,7 +301,19 @@ internal fun LibraryTopBar(
                         imageVector = Icons.Rounded.MoreVert,
                         contentDescription = "More actions",
                         tint = if (showMoreMenu) glass.onSelectedContainer else glass.textPrimary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+
+                if (hasActiveFilterOrSort) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 3.dp, end = 3.dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(glass.accentGlow)
+                            .testTag("more_menu_active_dot")
                     )
                 }
 
@@ -347,6 +323,63 @@ internal fun LibraryTopBar(
                     containerColor = glass.cardColor,
                     shape = RoundedCornerShape(18.dp)
                 ) {
+                    DropdownMenuItem(
+                        text = { Text("Sort (${uiState.sortOption.label})", color = glass.textPrimary) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = null, tint = glass.textPrimary) },
+                        onClick = {
+                            showMoreMenu = false
+                            onOpenSort()
+                        },
+                        modifier = Modifier.testTag("more_menu_sort")
+                    )
+                    DropdownMenuItem(
+                        text = { Text("View options", color = glass.textPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.GridView, contentDescription = null, tint = glass.textPrimary) },
+                        onClick = {
+                            showMoreMenu = false
+                            onOpenViewOptions()
+                        },
+                        modifier = Modifier.testTag("more_menu_view_options")
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Filters", color = glass.textPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.FilterList, contentDescription = null, tint = glass.textPrimary) },
+                        onClick = {
+                            showMoreMenu = false
+                            onOpenFilters()
+                        },
+                        modifier = Modifier.testTag("more_menu_filters")
+                    )
+
+                    HorizontalDivider(color = glass.dividerColor, modifier = Modifier.padding(vertical = 4.dp))
+
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.permission_open_file_fallback), color = glass.textPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.FileOpen, contentDescription = null, tint = glass.folderTintIcon) },
+                        onClick = {
+                            showMoreMenu = false
+                            onOpenExternalFile()
+                        },
+                        modifier = Modifier.testTag("open_file_button")
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.rescan_library), color = glass.textPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null, tint = glass.folderTintIcon) },
+                        onClick = {
+                            showMoreMenu = false
+                            onRefresh()
+                        },
+                        modifier = Modifier.testTag("rescan_button")
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Library statistics ($libraryCountSummary)", color = glass.textPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.BarChart, contentDescription = null, tint = glass.folderTintIcon) },
+                        onClick = {
+                            showMoreMenu = false
+                            onOpenStatistics()
+                        },
+                        modifier = Modifier.testTag("more_menu_stats")
+                    )
                     DropdownMenuItem(
                         text = { Text("Playback history", color = glass.textPrimary) },
                         leadingIcon = { Icon(Icons.Rounded.History, contentDescription = null, tint = glass.textPrimary) },
@@ -367,15 +400,6 @@ internal fun LibraryTopBar(
                             onOpenVideoQueue()
                         },
                         modifier = Modifier.testTag("more_menu_video_queue")
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.permission_open_file_fallback), color = glass.textPrimary) },
-                        leadingIcon = { Icon(Icons.Rounded.FileOpen, contentDescription = null, tint = glass.folderTintIcon) },
-                        onClick = {
-                            showMoreMenu = false
-                            onOpenExternalFile()
-                        },
-                        modifier = Modifier.testTag("open_file_button")
                     )
                     DropdownMenuItem(
                         text = { Text("Open network stream", color = glass.textPrimary) },
@@ -402,6 +426,18 @@ internal fun LibraryTopBar(
                         },
                         modifier = Modifier.testTag("library_cast_button")
                     )
+
+                    HorizontalDivider(color = glass.dividerColor, modifier = Modifier.padding(vertical = 4.dp))
+
+                    DropdownMenuItem(
+                        text = { Text("Customize", color = glass.textPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.Palette, contentDescription = null, tint = glass.textPrimary) },
+                        onClick = {
+                            showMoreMenu = false
+                            onOpenCustomize()
+                        },
+                        modifier = Modifier.testTag("more_menu_customize")
+                    )
                     DropdownMenuItem(
                         text = {
                             val modeLabel = when (uiState.themeMode) {
@@ -424,6 +460,24 @@ internal fun LibraryTopBar(
                             onCycleTheme()
                         },
                         modifier = Modifier.testTag("theme_toggle_button")
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_settings), color = glass.textPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null, tint = glass.textPrimary) },
+                        onClick = {
+                            showMoreMenu = false
+                            onOpenSettings()
+                        },
+                        modifier = Modifier.testTag("more_menu_settings")
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Diagnostics", color = glass.textPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.BugReport, contentDescription = null, tint = glass.textPrimary) },
+                        onClick = {
+                            showMoreMenu = false
+                            onOpenDiagnostics()
+                        },
+                        modifier = Modifier.testTag("more_menu_diagnostics")
                     )
                 }
             }
@@ -551,102 +605,6 @@ internal fun LibraryTopBar(
     }
 }
 
-@Composable
-internal fun LibraryStatusRow(
-    uiState: LibraryUiState,
-    activeMode: AppMode,
-    onRefresh: () -> Unit,
-    onPickFile: () -> Unit
-) {
-    val glass = LocalPixashColors.current
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        val countText = if (activeMode == AppMode.AUDIO) {
-            "${uiState.totalSongsCount} ${if (uiState.totalSongsCount == 1) "song" else "songs"}"
-        } else {
-            "${uiState.totalVideosCount} ${if (uiState.totalVideosCount == 1) "video" else "videos"}"
-        }
-        LiquidGlassSurface(
-            shape = RoundedCornerShape(50),
-            modifier = Modifier.weight(1f, fill = false)
-        ) {
-            Text(
-                text = countText,
-                style = MaterialTheme.typography.labelMedium,
-                color = glass.textSecondary,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-            )
-        }
-
-        Spacer(modifier = Modifier.weight(1f))
-
-        LiquidGlassPill(
-            onClick = onPickFile,
-            modifier = Modifier
-                .height(32.dp)
-                .testTag("picker_chip_button")
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.FileOpen,
-                    contentDescription = null,
-                    tint = glass.folderTintIcon,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(
-                    text = stringResource(R.string.permission_open_file_fallback),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = glass.textPrimary,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        LiquidGlassPill(
-            selected = true,
-            onClick = onRefresh,
-            modifier = Modifier
-                .height(32.dp)
-                .testTag("rescan_button")
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = stringResource(R.string.rescan_library),
-                    tint = glass.onSelectedContainer,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(
-                    text = stringResource(R.string.rescan_library),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = glass.onSelectedContainer,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
 
 private data class ModeBarDestination<T>(
     val key: T,

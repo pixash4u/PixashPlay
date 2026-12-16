@@ -106,6 +106,7 @@ import com.example.data.model.ThemeMode
 import com.example.data.model.VideoCardShape
 import com.example.data.model.VideoClassificationThresholds
 import com.example.data.model.VideoDecoderMode
+import com.example.data.model.VideoPlayerControlsMode
 import com.example.data.model.VideoThumbnailPositionOption
 import com.example.data.model.VideoTitleDisplayMode
 import com.example.data.model.VideosChip
@@ -184,6 +185,7 @@ fun SettingsScreen(
     onSetFetchTmdbPosters: (Boolean) -> Unit = {},
     onSetTmdbWifiOnly: (Boolean) -> Unit = {},
     onSaveTmdbApiKey: (String) -> Unit = {},
+    onSelectVideoPlayerControlsMode: (VideoPlayerControlsMode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -273,6 +275,7 @@ fun SettingsScreen(
             onSetFetchTmdbPosters = onSetFetchTmdbPosters,
             onSetTmdbWifiOnly = onSetTmdbWifiOnly,
             onSaveTmdbApiKey = onSaveTmdbApiKey,
+            onSelectVideoPlayerControlsMode = onSelectVideoPlayerControlsMode,
             bottomPadding = 24.dp,
             modifier = Modifier
                 .weight(1f)
@@ -323,6 +326,7 @@ fun SettingsContent(
     onSetFetchTmdbPosters: (Boolean) -> Unit = {},
     onSetTmdbWifiOnly: (Boolean) -> Unit = {},
     onSaveTmdbApiKey: (String) -> Unit = {},
+    onSelectVideoPlayerControlsMode: (VideoPlayerControlsMode) -> Unit = {},
     bottomPadding: Dp = 24.dp,
     headerContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -1254,6 +1258,41 @@ fun SettingsContent(
                             }
                         }
                     }
+
+                    HorizontalDivider(color = glass.dividerColor)
+
+                    Text(
+                        text = "Player controls",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = glass.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VideoPlayerControlsMode.entries.forEach { mode ->
+                            val selected = uiState.videoPlayerControlsMode == mode
+                            LiquidGlassPill(
+                                selected = selected,
+                                onClick = { onSelectVideoPlayerControlsMode(mode) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .testTag("settings_player_controls_${mode.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) glass.onSelectedContainer else glass.textPrimary
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = uiState.videoPlayerControlsMode.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = glass.textSecondary
+                    )
 
                     HorizontalDivider(color = glass.dividerColor)
 

@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -79,6 +81,7 @@ import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -97,6 +100,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -117,10 +121,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.model.AspectRatioMode
 import com.example.data.model.VideoDecoderMode
+import com.example.data.model.VideoPlayerControlsMode
 import com.example.data.model.formatDuration
+import com.example.playback.SleepTimerOption
 import com.example.ui.theme.LocalPixashColors
 import com.example.ui.theme.PixashCyan
 import com.example.ui.theme.PixashMagenta
+import com.example.ui.viewmodel.OrientationMode
 import com.example.ui.viewmodel.VideoPlayerUiState
 import com.example.ui.viewmodel.formatSeekTimestamp
 import com.example.util.VideoFramePreviewExtractor
@@ -221,6 +228,62 @@ fun VideoClearGlassIconButton(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun VideoOverlayIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    highlighted: Boolean = false,
+    iconTint: Color? = null,
+    onLongClick: (() -> Unit)? = null
+) {
+    val glass = LocalPixashColors.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+        label = "overlay_icon_scale"
+    )
+    val resolvedTint = iconTint ?: if (highlighted) glass.accentGlow else Color.White
+
+    Box(
+        modifier = modifier
+            .size(40.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = false, radius = 22.dp, color = Color.White),
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = resolvedTint,
+            modifier = Modifier.size(23.dp)
+        )
+        if (highlighted) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 3.dp)
+                    .size(4.dp)
+                    .clip(CircleShape)
+                    .background(glass.accentGlow)
+            )
+        }
+    }
+}
+
 fun aspectRatioIcon(mode: AspectRatioMode): ImageVector = when (mode) {
     AspectRatioMode.FIT -> Icons.Rounded.AspectRatio
     AspectRatioMode.FILL -> Icons.Rounded.Fullscreen
@@ -252,29 +315,39 @@ fun VideoCompactControlsOverlay(
     onCycleAspectRatio: () -> Unit,
     onResetAspectRatio: () -> Unit,
     onCycleAbRepeat: () -> Unit,
+    onCycleOrientation: () -> Unit = {},
     onOpenSpeedSheet: () -> Unit,
+    onOpenTracksSheet: () -> Unit = {},
+    onOpenSleepDialog: () -> Unit = {},
     onOpenAudioSheet: () -> Unit,
     onOpenSubtitlesSheet: () -> Unit,
     onOpenEffectsSheet: () -> Unit,
     onOpenToolsSheet: () -> Unit,
     onOpenJumpDialog: () -> Unit,
     onEnterPip: () -> Unit,
-    onShowTooltip: (String) -> Unit
+    onShowTooltip: (String) -> Unit,
+    onInteraction: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val glass = LocalPixashColors.current
+    val hasActiveTracksHighlight = uiState.externalSubtitlesEnabled ||
+        uiState.embeddedSubtitleTracks.any { it.isSelected } ||
+        uiState.audioEffects.eqEnabled ||
+        uiState.audioEffects.monoEnabled ||
+        uiState.audioEffects.audioDelayMs != 0L ||
+        uiState.subtitleDelayMs != 0L
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Very soft edge scrims behind top & bottom controls so icons stay crisp on bright video
+        // Soft edge gradients behind top & bottom bars — no card boxes
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .height(84.dp)
+                .height(92.dp)
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color.Black.copy(alpha = 0.34f),
+                            Color.Black.copy(alpha = 0.42f),
                             Color.Transparent
                         )
                     )
@@ -284,49 +357,46 @@ fun VideoCompactControlsOverlay(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(112.dp)
+                .height(132.dp)
                 .background(
                     Brush.verticalGradient(
                         listOf(
                             Color.Transparent,
-                            Color.Black.copy(alpha = 0.36f)
+                            Color.Black.copy(alpha = 0.48f)
                         )
                     )
                 )
         )
 
-        // 1. SLIM SINGLE-ROW TOP BAR (44–48dp, no big container)
+        // 1. SLIM SINGLE-ROW TOP BAR (Back + Title/Info + max 3 icons: Tracks, PiP, More)
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .padding(horizontal = 8.dp, vertical = 4.dp)
                 .height(46.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            VideoClearGlassIconButton(
-                onClick = onBack,
-                size = 36.dp,
+            VideoOverlayIconButton(
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Back",
+                onClick = {
+                    onInteraction()
+                    onBack()
+                },
                 modifier = Modifier.testTag("video_back_button")
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back",
-                    tint = Color.White,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
+            )
 
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(6.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = uiState.mediaItem?.title ?: "Video",
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontWeight = FontWeight.Bold,
-                        shadow = androidx.compose.ui.graphics.Shadow(
-                            color = Color.Black.copy(alpha = 0.65f),
+                        shadow = Shadow(
+                            color = Color.Black.copy(alpha = 0.72f),
                             offset = Offset(0f, 1f),
                             blurRadius = 4f
                         )
@@ -354,82 +424,71 @@ fun VideoCompactControlsOverlay(
                     text = infoLine,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = 10.5.sp,
-                        shadow = androidx.compose.ui.graphics.Shadow(
-                            color = Color.Black.copy(alpha = 0.6f),
+                        shadow = Shadow(
+                            color = Color.Black.copy(alpha = 0.65f),
                             offset = Offset(0f, 1f),
                             blurRadius = 3f
                         )
                     ),
-                    color = Color.White.copy(alpha = 0.80f),
+                    color = Color.White.copy(alpha = 0.82f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(4.dp))
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                VideoClearGlassIconButton(
-                    onClick = onOpenSubtitlesSheet,
-                    size = 36.dp,
-                    highlighted = uiState.externalSubtitlesEnabled || uiState.embeddedSubtitleTracks.any { it.isSelected },
+                VideoOverlayIconButton(
+                    icon = Icons.Rounded.Subtitles,
+                    contentDescription = "Tracks (Audio & Subtitles)",
+                    highlighted = hasActiveTracksHighlight,
+                    onClick = {
+                        onInteraction()
+                        onOpenTracksSheet()
+                    },
+                    onLongClick = {
+                        onInteraction()
+                        onShowTooltip("Audio & subtitle tracks")
+                    },
                     modifier = Modifier.testTag("video_tracks_button")
-                ) {
-                    Icon(
-                        Icons.Rounded.Subtitles,
-                        contentDescription = stringResource(R.string.subtitles),
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                )
 
-                VideoClearGlassIconButton(
-                    onClick = onOpenAudioSheet,
-                    size = 36.dp,
-                    highlighted = uiState.audioEffects.eqEnabled || uiState.audioEffects.monoEnabled || uiState.audioEffects.audioDelayMs != 0L,
-                    modifier = Modifier.testTag("video_top_audio_button")
-                ) {
-                    Icon(
-                        Icons.Rounded.Audiotrack,
-                        contentDescription = stringResource(R.string.audio_tracks),
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                VideoClearGlassIconButton(
-                    onClick = onEnterPip,
-                    size = 36.dp,
+                VideoOverlayIconButton(
+                    icon = Icons.Rounded.PictureInPictureAlt,
+                    contentDescription = stringResource(R.string.pip_mode),
+                    onClick = {
+                        onInteraction()
+                        onEnterPip()
+                    },
+                    onLongClick = {
+                        onInteraction()
+                        onShowTooltip(context.getString(R.string.pip_mode))
+                    },
                     modifier = Modifier.testTag("video_pip_button")
-                ) {
-                    Icon(
-                        Icons.Rounded.PictureInPictureAlt,
-                        contentDescription = stringResource(R.string.pip_mode),
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                )
 
-                VideoClearGlassIconButton(
-                    onClick = onOpenMoreMenu,
-                    size = 36.dp,
+                VideoOverlayIconButton(
+                    icon = Icons.Rounded.MoreVert,
+                    contentDescription = "More options",
                     highlighted = moreMenuOpen || uiState.isNightModeEnabled || uiState.backgroundAudioOnly,
+                    onClick = {
+                        onInteraction()
+                        onOpenMoreMenu()
+                    },
+                    onLongClick = {
+                        onInteraction()
+                        onShowTooltip("More options")
+                    },
                     modifier = Modifier.testTag("video_more_menu_button")
-                ) {
-                    Icon(
-                        Icons.Rounded.MoreVert,
-                        contentDescription = "More options",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                )
             }
         }
 
-        // 2. COMPACT CENTER TRANSPORT CONTROLS (Play/Pause 56dp, Skip/Prev/Next 40dp)
+        // 2. COMPACT CENTER TRANSPORT CONTROLS
         if (!uiState.backgroundAudioOnly) {
             Column(
                 modifier = Modifier.align(Alignment.Center),
@@ -441,7 +500,10 @@ fun VideoCompactControlsOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     VideoClearGlassIconButton(
-                        onClick = onPreviousVideo,
+                        onClick = {
+                            onInteraction()
+                            onPreviousVideo()
+                        },
                         size = 40.dp,
                         modifier = Modifier.testTag("video_prev_button")
                     ) {
@@ -454,7 +516,10 @@ fun VideoCompactControlsOverlay(
                     }
 
                     VideoClearGlassIconButton(
-                        onClick = { onSeekBy(-10_000L) },
+                        onClick = {
+                            onInteraction()
+                            onSeekBy(-10_000L)
+                        },
                         size = 40.dp
                     ) {
                         Icon(
@@ -495,7 +560,10 @@ fun VideoCompactControlsOverlay(
                             .clickable(
                                 interactionSource = playInteraction,
                                 indication = null,
-                                onClick = onTogglePlayPause
+                                onClick = {
+                                    onInteraction()
+                                    onTogglePlayPause()
+                                }
                             )
                             .testTag("video_play_pause_button"),
                         contentAlignment = Alignment.Center
@@ -509,7 +577,10 @@ fun VideoCompactControlsOverlay(
                     }
 
                     VideoClearGlassIconButton(
-                        onClick = { onSeekBy(10_000L) },
+                        onClick = {
+                            onInteraction()
+                            onSeekBy(10_000L)
+                        },
                         size = 40.dp
                     ) {
                         Icon(
@@ -521,7 +592,10 @@ fun VideoCompactControlsOverlay(
                     }
 
                     VideoClearGlassIconButton(
-                        onClick = onNextVideo,
+                        onClick = {
+                            onInteraction()
+                            onNextVideo()
+                        },
                         size = 40.dp,
                         modifier = Modifier.testTag("video_next_button")
                     ) {
@@ -544,7 +618,10 @@ fun VideoCompactControlsOverlay(
                             shape = RoundedCornerShape(50),
                             modifier = Modifier
                                 .height(28.dp)
-                                .clickable { onStepFrame(false) }
+                                .clickable {
+                                    onInteraction()
+                                    onStepFrame(false)
+                                }
                                 .testTag("video_frame_back_button")
                         ) {
                             Row(
@@ -560,7 +637,10 @@ fun VideoCompactControlsOverlay(
                             shape = RoundedCornerShape(50),
                             modifier = Modifier
                                 .height(28.dp)
-                                .clickable { onStepFrame(true) }
+                                .clickable {
+                                    onInteraction()
+                                    onStepFrame(true)
+                                }
                                 .testTag("video_frame_forward_button")
                         ) {
                             Row(
@@ -577,13 +657,13 @@ fun VideoCompactControlsOverlay(
             }
         }
 
-        // 3. SLIM BOTTOM 2-ROW CLEAR-GLASS PANEL (Seekbar row + Icon-only button row)
+        // 3. SLIM BOTTOM SEEKBAR + ICON-ONLY ACTION ROW (no glass card box, driven by playerControlsMode)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
             VideoSeekScrubberPanel(
                 uiState = uiState,
@@ -593,145 +673,240 @@ fun VideoCompactControlsOverlay(
                 onScrubbingChanged = onScrubbingChanged,
                 onSeekTo = onSeekTo,
                 onSetPositionUpdatesPaused = onSetPositionUpdatesPaused,
-                onOpenJumpDialog = onOpenJumpDialog,
+                onOpenJumpDialog = {
+                    onInteraction()
+                    onOpenJumpDialog()
+                },
+                onInteraction = onInteraction,
                 bottomActionRow = {
-                    // Bottom Row (2): Single row of compact icon-only controls (long-press = tooltip; aspect long-press = Fit)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(36.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        VideoClearGlassIconButton(
-                            onClick = onToggleLock,
-                            onLongClick = { onShowTooltip("Lock controls") },
-                            size = 34.dp,
-                            modifier = Modifier.testTag("video_lock_button")
-                        ) {
-                            Icon(
-                                Icons.Rounded.LockOpen,
-                                contentDescription = stringResource(R.string.lock_screen),
-                                tint = Color.White,
-                                modifier = Modifier.size(17.dp)
-                            )
+                    VideoBottomActionRow(
+                        uiState = uiState,
+                        hasActiveTracksHighlight = hasActiveTracksHighlight,
+                        onToggleLock = {
+                            onInteraction()
+                            onToggleLock()
+                        },
+                        onCycleAspectRatio = {
+                            onInteraction()
+                            onCycleAspectRatio()
+                        },
+                        onResetAspectRatio = {
+                            onInteraction()
+                            onResetAspectRatio()
+                        },
+                        onOpenSpeedSheet = {
+                            onInteraction()
+                            onOpenSpeedSheet()
+                        },
+                        onCycleAbRepeat = {
+                            onInteraction()
+                            onCycleAbRepeat()
+                        },
+                        onCycleOrientation = {
+                            onInteraction()
+                            onCycleOrientation()
+                        },
+                        onOpenTracksSheet = {
+                            onInteraction()
+                            onOpenTracksSheet()
+                        },
+                        onOpenAudioSheet = {
+                            onInteraction()
+                            onOpenAudioSheet()
+                        },
+                        onOpenSubtitlesSheet = {
+                            onInteraction()
+                            onOpenSubtitlesSheet()
+                        },
+                        onOpenEffectsSheet = {
+                            onInteraction()
+                            onOpenEffectsSheet()
+                        },
+                        onOpenSleepDialog = {
+                            onInteraction()
+                            onOpenSleepDialog()
+                        },
+                        onOpenMoreMenu = {
+                            onInteraction()
+                            onOpenMoreMenu()
+                        },
+                        onShowTooltip = { tip ->
+                            onInteraction()
+                            onShowTooltip(tip)
                         }
-
-                        VideoClearGlassIconButton(
-                            onClick = onCycleAspectRatio,
-                            onLongClick = onResetAspectRatio,
-                            size = 34.dp,
-                            highlighted = uiState.aspectRatioMode != AspectRatioMode.FIT,
-                            modifier = Modifier.testTag("video_aspect_button")
-                        ) {
-                            Icon(
-                                aspectRatioIcon(uiState.aspectRatioMode),
-                                contentDescription = "${stringResource(R.string.aspect_ratio)}: ${uiState.aspectRatioMode.label}",
-                                tint = Color.White,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-
-                        VideoClearGlassIconButton(
-                            onClick = onOpenSpeedSheet,
-                            onLongClick = {
-                                val fmt = String.format(Locale.US, "%.2gx", uiState.playbackSpeed)
-                                onShowTooltip("Speed $fmt")
-                            },
-                            size = 34.dp,
-                            highlighted = abs(uiState.playbackSpeed - 1f) > 0.03f,
-                            modifier = Modifier.testTag("video_speed_button")
-                        ) {
-                            Icon(
-                                Icons.Rounded.Speed,
-                                contentDescription = stringResource(R.string.playback_speed),
-                                tint = Color.White,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-
-                        VideoClearGlassIconButton(
-                            onClick = onCycleAbRepeat,
-                            onLongClick = {
-                                val abTip = when {
-                                    uiState.abRepeatAMs == null -> "A-B Repeat (tap to set A)"
-                                    uiState.abRepeatBMs == null -> "Tap to set B point"
-                                    else -> "A-B Loop active (tap to clear)"
-                                }
-                                onShowTooltip(abTip)
-                            },
-                            size = 34.dp,
-                            highlighted = uiState.abRepeatAMs != null,
-                            modifier = Modifier.testTag("video_ab_quick_button")
-                        ) {
-                            Icon(
-                                Icons.Rounded.Repeat,
-                                contentDescription = stringResource(R.string.ab_repeat),
-                                tint = Color.White,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-
-                        VideoClearGlassIconButton(
-                            onClick = onOpenSubtitlesSheet,
-                            onLongClick = { onShowTooltip(context.getString(R.string.subtitles)) },
-                            size = 34.dp,
-                            highlighted = uiState.externalSubtitlesEnabled || uiState.embeddedSubtitleTracks.any { it.isSelected },
-                            modifier = Modifier.testTag("video_subtitles_pill")
-                        ) {
-                            Icon(
-                                Icons.Rounded.Subtitles,
-                                contentDescription = stringResource(R.string.subtitles),
-                                tint = Color.White,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-
-                        VideoClearGlassIconButton(
-                            onClick = onOpenAudioSheet,
-                            onLongClick = { onShowTooltip("Audio track & EQ") },
-                            size = 34.dp,
-                            highlighted = uiState.audioEffects.eqEnabled || uiState.audioEffects.monoEnabled || uiState.audioEffects.audioDelayMs != 0L,
-                            modifier = Modifier.testTag("video_audio_pill")
-                        ) {
-                            Icon(
-                                Icons.Rounded.Audiotrack,
-                                contentDescription = stringResource(R.string.audio_tracks),
-                                tint = Color.White,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-
-                        VideoClearGlassIconButton(
-                            onClick = onOpenEffectsSheet,
-                            onLongClick = { onShowTooltip(context.getString(R.string.video_effects)) },
-                            size = 34.dp,
-                            highlighted = uiState.videoEffects.isActive,
-                            modifier = Modifier.testTag("video_effects_pill")
-                        ) {
-                            Icon(
-                                Icons.Rounded.AutoAwesome,
-                                contentDescription = stringResource(R.string.video_effects),
-                                tint = Color.White,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-
-                        VideoClearGlassIconButton(
-                            onClick = onOpenToolsSheet,
-                            onLongClick = { onShowTooltip(context.getString(R.string.video_tools)) },
-                            size = 34.dp,
-                            modifier = Modifier.testTag("video_more_tools_button")
-                        ) {
-                            Icon(
-                                Icons.Rounded.MoreHoriz,
-                                contentDescription = stringResource(R.string.video_tools),
-                                tint = Color.White,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                    }
+                    )
                 }
+            )
+        }
+    }
+}
+
+@Composable
+private fun VideoBottomActionRow(
+    uiState: VideoPlayerUiState,
+    hasActiveTracksHighlight: Boolean,
+    onToggleLock: () -> Unit,
+    onCycleAspectRatio: () -> Unit,
+    onResetAspectRatio: () -> Unit,
+    onOpenSpeedSheet: () -> Unit,
+    onCycleAbRepeat: () -> Unit,
+    onCycleOrientation: () -> Unit,
+    onOpenTracksSheet: () -> Unit,
+    onOpenAudioSheet: () -> Unit,
+    onOpenSubtitlesSheet: () -> Unit,
+    onOpenEffectsSheet: () -> Unit,
+    onOpenSleepDialog: () -> Unit,
+    onOpenMoreMenu: () -> Unit,
+    onShowTooltip: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val mode = uiState.playerControlsMode
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(42.dp)
+            .testTag("video_bottom_action_row_${mode.name.lowercase()}")
+    ) {
+        val useScroll = when (mode) {
+            VideoPlayerControlsMode.MINIMAL -> false
+            VideoPlayerControlsMode.STANDARD -> maxWidth < 360.dp
+            VideoPlayerControlsMode.FULL -> maxWidth < 430.dp
+        }
+        val rowMod = if (useScroll) {
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+        } else {
+            Modifier.fillMaxWidth()
+        }
+
+        Row(
+            modifier = rowMod,
+            horizontalArrangement = if (useScroll) Arrangement.spacedBy(4.dp) else Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Common 5 icons: Lock, Aspect, Speed, A-B Repeat, Rotate Screen
+            VideoOverlayIconButton(
+                icon = Icons.Rounded.LockOpen,
+                contentDescription = stringResource(R.string.lock_screen),
+                onClick = onToggleLock,
+                onLongClick = { onShowTooltip("Lock controls") },
+                modifier = Modifier.testTag("video_lock_button")
+            )
+
+            VideoOverlayIconButton(
+                icon = aspectRatioIcon(uiState.aspectRatioMode),
+                contentDescription = "${stringResource(R.string.aspect_ratio)}: ${uiState.aspectRatioMode.label}",
+                highlighted = uiState.aspectRatioMode != AspectRatioMode.FIT,
+                onClick = onCycleAspectRatio,
+                onLongClick = onResetAspectRatio,
+                modifier = Modifier.testTag("video_aspect_button")
+            )
+
+            VideoOverlayIconButton(
+                icon = Icons.Rounded.Speed,
+                contentDescription = stringResource(R.string.playback_speed),
+                highlighted = abs(uiState.playbackSpeed - 1f) > 0.03f,
+                onClick = onOpenSpeedSheet,
+                onLongClick = {
+                    val fmt = String.format(Locale.US, "%.2gx", uiState.playbackSpeed)
+                    onShowTooltip("Speed $fmt")
+                },
+                modifier = Modifier.testTag("video_speed_button")
+            )
+
+            VideoOverlayIconButton(
+                icon = Icons.Rounded.Repeat,
+                contentDescription = stringResource(R.string.ab_repeat),
+                highlighted = uiState.abRepeatAMs != null,
+                onClick = onCycleAbRepeat,
+                onLongClick = {
+                    val abTip = when {
+                        uiState.abRepeatAMs == null -> "A-B Repeat (tap to set A)"
+                        uiState.abRepeatBMs == null -> "Tap to set B point"
+                        else -> "A-B Loop active (tap to clear)"
+                    }
+                    onShowTooltip(abTip)
+                },
+                modifier = Modifier.testTag("video_ab_quick_button")
+            )
+
+            VideoOverlayIconButton(
+                icon = Icons.Rounded.ScreenRotation,
+                contentDescription = stringResource(R.string.rotate_screen),
+                highlighted = uiState.orientationMode != OrientationMode.AUTO,
+                onClick = onCycleOrientation,
+                onLongClick = { onShowTooltip("Screen orientation: ${uiState.orientationMode.label}") },
+                modifier = Modifier.testTag("video_rotate_button")
+            )
+
+            when (mode) {
+                VideoPlayerControlsMode.MINIMAL -> {
+                    // 6th icon: More
+                }
+                VideoPlayerControlsMode.STANDARD -> {
+                    // Adds Tracks + Sleep timer before More (total 8)
+                    VideoOverlayIconButton(
+                        icon = Icons.Rounded.Subtitles,
+                        contentDescription = "Tracks",
+                        highlighted = hasActiveTracksHighlight,
+                        onClick = onOpenTracksSheet,
+                        onLongClick = { onShowTooltip("Audio & subtitle tracks") },
+                        modifier = Modifier.testTag("video_bottom_tracks_button")
+                    )
+                    VideoOverlayIconButton(
+                        icon = Icons.Rounded.Bedtime,
+                        contentDescription = stringResource(R.string.sleep_timer),
+                        highlighted = uiState.sleepTimerOption != SleepTimerOption.OFF || uiState.stopAfterThisVideo,
+                        onClick = onOpenSleepDialog,
+                        onLongClick = { onShowTooltip(context.getString(R.string.sleep_timer)) },
+                        modifier = Modifier.testTag("video_bottom_sleep_button")
+                    )
+                }
+                VideoPlayerControlsMode.FULL -> {
+                    // Adds Audio, Subtitles, Video Effects, Sleep timer before More (total 10)
+                    VideoOverlayIconButton(
+                        icon = Icons.Rounded.Audiotrack,
+                        contentDescription = stringResource(R.string.audio_tracks),
+                        highlighted = uiState.audioEffects.eqEnabled || uiState.audioEffects.monoEnabled || uiState.audioEffects.audioDelayMs != 0L,
+                        onClick = onOpenAudioSheet,
+                        onLongClick = { onShowTooltip("Audio track & EQ") },
+                        modifier = Modifier.testTag("video_audio_pill")
+                    )
+                    VideoOverlayIconButton(
+                        icon = Icons.Rounded.Subtitles,
+                        contentDescription = stringResource(R.string.subtitles),
+                        highlighted = uiState.externalSubtitlesEnabled || uiState.embeddedSubtitleTracks.any { it.isSelected },
+                        onClick = onOpenSubtitlesSheet,
+                        onLongClick = { onShowTooltip(context.getString(R.string.subtitles)) },
+                        modifier = Modifier.testTag("video_subtitles_pill")
+                    )
+                    VideoOverlayIconButton(
+                        icon = Icons.Rounded.AutoAwesome,
+                        contentDescription = stringResource(R.string.video_effects),
+                        highlighted = uiState.videoEffects.isActive,
+                        onClick = onOpenEffectsSheet,
+                        onLongClick = { onShowTooltip(context.getString(R.string.video_effects)) },
+                        modifier = Modifier.testTag("video_effects_pill")
+                    )
+                    VideoOverlayIconButton(
+                        icon = Icons.Rounded.Bedtime,
+                        contentDescription = stringResource(R.string.sleep_timer),
+                        highlighted = uiState.sleepTimerOption != SleepTimerOption.OFF || uiState.stopAfterThisVideo,
+                        onClick = onOpenSleepDialog,
+                        onLongClick = { onShowTooltip(context.getString(R.string.sleep_timer)) },
+                        modifier = Modifier.testTag("video_bottom_sleep_button")
+                    )
+                }
+            }
+
+            VideoOverlayIconButton(
+                icon = Icons.Rounded.MoreHoriz,
+                contentDescription = stringResource(R.string.video_tools),
+                onClick = onOpenMoreMenu,
+                onLongClick = { onShowTooltip("More options") },
+                modifier = Modifier.testTag("video_bottom_more_button")
             )
         }
     }
@@ -747,6 +922,7 @@ private fun VideoSeekScrubberPanel(
     onSeekTo: (Long) -> Unit,
     onSetPositionUpdatesPaused: (Boolean) -> Unit,
     onOpenJumpDialog: () -> Unit,
+    onInteraction: () -> Unit,
     bottomActionRow: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -873,133 +1049,136 @@ private fun VideoSeekScrubberPanel(
         }
     }
 
-    VideoClearGlassSurface(
-        shape = RoundedCornerShape(18.dp),
-        modifier = Modifier.fillMaxWidth()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            if (uiState.abRepeatAMs != null && totalDur > 0L) {
-                val startFrac = (uiState.abRepeatAMs.toFloat() / totalDur.toFloat()).coerceIn(0f, 1f)
-                val endFrac = ((uiState.abRepeatBMs ?: livePositionMs).toFloat() / totalDur.toFloat()).coerceIn(startFrac, 1f)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 42.dp)
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(Color.White.copy(alpha = 0.14f))
-                ) {
-                    if (endFrac > 0f) {
+        if (uiState.abRepeatAMs != null && totalDur > 0L) {
+            val startFrac = (uiState.abRepeatAMs.toFloat() / totalDur.toFloat()).coerceIn(0f, 1f)
+            val endFrac = ((uiState.abRepeatBMs ?: livePositionMs).toFloat() / totalDur.toFloat()).coerceIn(startFrac, 1f)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 42.dp)
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color.White.copy(alpha = 0.16f))
+            ) {
+                if (endFrac > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(endFrac)
+                            .fillMaxHeight()
+                    ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth(endFrac)
+                                .align(Alignment.CenterEnd)
+                                .fillMaxWidth(((endFrac - startFrac) / endFrac).coerceIn(0.02f, 1f))
                                 .fillMaxHeight()
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .fillMaxWidth(((endFrac - startFrac) / endFrac).coerceIn(0.02f, 1f))
-                                    .fillMaxHeight()
-                                    .background(Brush.horizontalGradient(listOf(PixashCyan, PixashMagenta)))
+                                .background(Brush.horizontalGradient(listOf(PixashCyan, PixashMagenta)))
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(28.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = formatDuration(
+                    when {
+                        scrubbing -> scrubTargetMs
+                        isSeekingFromGesture -> gestureSeekPreviewMs
+                        else -> livePositionMs
+                    }
+                ),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.sp,
+                    shadow = Shadow(color = Color.Black.copy(alpha = 0.7f), offset = Offset(0f, 1f), blurRadius = 3f)
+                ),
+                color = Color.White,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onOpenJumpDialog)
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            )
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                LiquidGlassSlider(
+                    value = sliderVal,
+                    onValueChange = {
+                        onInteraction()
+                        if (!scrubbing) onSetPositionUpdatesPaused(true)
+                        scrubbing = true
+                        scrubFrac = it.coerceIn(0f, 1f)
+                    },
+                    onValueChangeFinished = {
+                        onInteraction()
+                        scrubbing = false
+                        val dur = liveDurationMs
+                        if (dur > 0L) {
+                            val target = (scrubFrac.coerceIn(0f, 1f) * dur).toLong().coerceIn(0L, dur)
+                            onSeekTo(target)
+                        }
+                        onSetPositionUpdatesPaused(false)
+                    },
+                    accentColor = glass.accentGlow,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if ((uiState.chapters.isNotEmpty() || uiState.bookmarks.isNotEmpty()) && totalDur > 0L) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp)
+                            .height(8.dp)
+                    ) {
+                        val cy = size.height / 2f
+                        uiState.chapters.forEach { ch ->
+                            val frac = (ch.startMs.toFloat() / totalDur.toFloat()).coerceIn(0f, 1f)
+                            drawCircle(
+                                color = glass.accentGlow,
+                                radius = 2.dp.toPx(),
+                                center = Offset(frac * size.width, cy)
+                            )
+                        }
+                        uiState.bookmarks.forEach { bm ->
+                            val frac = (bm.positionMs.toFloat() / totalDur.toFloat()).coerceIn(0f, 1f)
+                            drawCircle(
+                                color = glass.secondaryAccentGlow,
+                                radius = 2.8.dp.toPx(),
+                                center = Offset(frac * size.width, cy)
                             )
                         }
                     }
                 }
             }
 
-            Row(
+            Text(
+                text = formatDuration(totalDur),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.sp,
+                    shadow = Shadow(color = Color.Black.copy(alpha = 0.7f), offset = Offset(0f, 1f), blurRadius = 3f)
+                ),
+                color = Color.White,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(28.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = formatDuration(
-                        when {
-                            scrubbing -> scrubTargetMs
-                            isSeekingFromGesture -> gestureSeekPreviewMs
-                            else -> livePositionMs
-                        }
-                    ),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                    color = Color.White,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = onOpenJumpDialog)
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                )
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    LiquidGlassSlider(
-                        value = sliderVal,
-                        onValueChange = {
-                            if (!scrubbing) onSetPositionUpdatesPaused(true)
-                            scrubbing = true
-                            scrubFrac = it.coerceIn(0f, 1f)
-                        },
-                        onValueChangeFinished = {
-                            scrubbing = false
-                            val dur = liveDurationMs
-                            if (dur > 0L) {
-                                val target = (scrubFrac.coerceIn(0f, 1f) * dur).toLong().coerceIn(0L, dur)
-                                onSeekTo(target)
-                            }
-                            onSetPositionUpdatesPaused(false)
-                        },
-                        accentColor = glass.accentGlow,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    if ((uiState.chapters.isNotEmpty() || uiState.bookmarks.isNotEmpty()) && totalDur > 0L) {
-                        Canvas(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp)
-                                .height(8.dp)
-                        ) {
-                            val cy = size.height / 2f
-                            uiState.chapters.forEach { ch ->
-                                val frac = (ch.startMs.toFloat() / totalDur.toFloat()).coerceIn(0f, 1f)
-                                drawCircle(
-                                    color = glass.accentGlow,
-                                    radius = 2.dp.toPx(),
-                                    center = Offset(frac * size.width, cy)
-                                )
-                            }
-                            uiState.bookmarks.forEach { bm ->
-                                val frac = (bm.positionMs.toFloat() / totalDur.toFloat()).coerceIn(0f, 1f)
-                                drawCircle(
-                                    color = glass.secondaryAccentGlow,
-                                    radius = 2.8.dp.toPx(),
-                                    center = Offset(frac * size.width, cy)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Text(
-                    text = formatDuration(totalDur),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                    color = Color.White,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = onOpenJumpDialog)
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                )
-            }
-
-            bottomActionRow()
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onOpenJumpDialog)
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            )
         }
+
+        bottomActionRow()
     }
 }

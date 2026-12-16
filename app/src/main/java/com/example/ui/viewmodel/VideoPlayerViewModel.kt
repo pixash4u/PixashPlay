@@ -54,6 +54,7 @@ import com.example.data.model.VideoChapter
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoEffectsConfig
 import com.example.data.model.VideoFilterPreset
+import com.example.data.model.VideoPlayerControlsMode
 import com.example.data.model.VideoRepeatMode
 import com.example.data.model.VolumeBoostOption
 import com.example.data.network.LocalStreamProxyServer
@@ -575,7 +576,8 @@ data class VideoPlayerUiState(
     val isBuffering: Boolean = false,
     val errorMessage: String? = null,
     val errorDetails: String? = null,
-    val isMissingOrUnreadableError: Boolean = false
+    val isMissingOrUnreadableError: Boolean = false,
+    val playerControlsMode: VideoPlayerControlsMode = VideoPlayerControlsMode.MINIMAL
 )
 
 @OptIn(UnstableApi::class)
@@ -690,7 +692,8 @@ class VideoPlayerViewModel(
                         damagedVideoAction = prefs.damagedVideoAction,
                         volumePercent = clampedVol,
                         defaultAudioLanguage = prefs.defaultAudioLanguage,
-                        defaultSubtitleLanguage = prefs.defaultSubtitleLanguage
+                        defaultSubtitleLanguage = prefs.defaultSubtitleLanguage,
+                        playerControlsMode = prefs.videoPlayerControlsMode
                     )
                 }
                 if (clampedVol != currentVol) {

@@ -35,6 +35,7 @@ import com.example.data.model.VideoCardShape
 import com.example.data.model.VideoClassificationThresholds
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoNavTab
+import com.example.data.model.VideoPlayerControlsMode
 import com.example.data.model.VideoThumbnailPositionOption
 import com.example.data.model.VideoTitleDisplayMode
 import com.example.data.model.VideoViewMode
@@ -115,7 +116,8 @@ data class UserPreferences(
     val lastVideoNavTab: VideoNavTab = VideoNavTab.HOME,
     val audioSearchHistory: List<String> = emptyList(),
     val videoSearchHistory: List<String> = emptyList(),
-    val videoWatchLaterUris: Set<String> = emptySet()
+    val videoWatchLaterUris: Set<String> = emptySet(),
+    val videoPlayerControlsMode: VideoPlayerControlsMode = VideoPlayerControlsMode.MINIMAL
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -192,6 +194,7 @@ class PreferencesRepository(private val context: Context) {
         val AUDIO_SEARCH_HISTORY = stringPreferencesKey("audio_search_history")
         val VIDEO_SEARCH_HISTORY = stringPreferencesKey("video_search_history")
         val VIDEO_WATCH_LATER_URIS = stringSetPreferencesKey("video_watch_later_uris")
+        val VIDEO_PLAYER_CONTROLS_MODE = stringPreferencesKey("video_player_controls_mode")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.pixashDataStore.data.map { prefs ->
@@ -320,7 +323,10 @@ class PreferencesRepository(private val context: Context) {
             } ?: VideoNavTab.HOME,
             audioSearchHistory = decodeSearchHistory(prefs[Keys.AUDIO_SEARCH_HISTORY]),
             videoSearchHistory = decodeSearchHistory(prefs[Keys.VIDEO_SEARCH_HISTORY]),
-            videoWatchLaterUris = prefs[Keys.VIDEO_WATCH_LATER_URIS] ?: emptySet()
+            videoWatchLaterUris = prefs[Keys.VIDEO_WATCH_LATER_URIS] ?: emptySet(),
+            videoPlayerControlsMode = prefs[Keys.VIDEO_PLAYER_CONTROLS_MODE]?.let {
+                runCatching { VideoPlayerControlsMode.valueOf(it) }.getOrNull()
+            } ?: VideoPlayerControlsMode.MINIMAL
         )
     }
 
@@ -688,6 +694,12 @@ class PreferencesRepository(private val context: Context) {
             }
         }
         return added
+    }
+
+    suspend fun setVideoPlayerControlsMode(mode: VideoPlayerControlsMode) {
+        context.pixashDataStore.edit {
+            it[Keys.VIDEO_PLAYER_CONTROLS_MODE] = mode.name
+        }
     }
 }
 

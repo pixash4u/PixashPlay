@@ -850,6 +850,9 @@ private fun PixashRoot(
                         onToggleAudioPlayPause = audioViewModel::togglePlayPause,
                         onNextAudio = audioViewModel::next,
                         onSelectVideoFilter = libraryViewModel::setVideoFilter,
+                        onSelectVideoQualityFilter = libraryViewModel::setVideoQualityFilter,
+                        onSelectVideoLanguageFilter = libraryViewModel::setVideoLanguageFilter,
+                        onClearAllVideoFilters = libraryViewModel::clearAllVideoFilters,
                         onToggleVideoGridView = libraryViewModel::toggleVideoGridView,
                         onOpenNetworkStream = { showNetworkDialog = true },
                         onOpenHistory = { showHistoryDialog = true },
@@ -1041,7 +1044,17 @@ private fun PixashRoot(
                         onRescanLibrary = {
                             libraryViewModel.refreshLibrary()
                             libraryViewModel.showStatus("Rescanning media library...")
-                        }
+                        },
+                        onShareVideo = { item ->
+                            val shareIntent = libraryViewModel.buildShareIntent(item)
+                            if (shareIntent != null) {
+                                context.startActivity(shareIntent)
+                            } else {
+                                libraryViewModel.showError("Unable to share this file.")
+                            }
+                        },
+                        onDeleteVideo = { item -> deleteTarget = item },
+                        onSetAsRingtone = libraryViewModel::setAsRingtone
                     )
                 }
 
@@ -1054,6 +1067,7 @@ private fun PixashRoot(
                         },
                         onSelectDecoderMode = libraryViewModel::setVideoDecoderMode,
                         onSelectDamagedVideoAction = libraryViewModel::setDamagedVideoAction,
+                        onSelectVideoPlayerControlsMode = libraryViewModel::setVideoPlayerControlsMode,
                         onSetAutoPlayNext = libraryViewModel::setAutoPlayNextEnabled,
                         onSelectSeekStepSeconds = libraryViewModel::setSeekStepSeconds,
                         onSetAutoPip = libraryViewModel::setAutoPipEnabled,
@@ -1603,6 +1617,13 @@ private fun PixashRoot(
         DeleteConfirmationDialog(
             item = item,
             onConfirm = {
+                if (videoViewModel.uiState.value.mediaItem?.uri == item.uri) {
+                    videoViewModel.releasePlayer()
+                    val currentRoute = navController.currentBackStackEntry?.destination?.route.orEmpty()
+                    if (currentRoute.contains("VideoPlayerRoute")) {
+                        navController.popBackStack()
+                    }
+                }
                 libraryViewModel.deleteMedia(
                     item = item,
                     onRemovedFromQueue = audioViewModel::removeTrackFromQueue

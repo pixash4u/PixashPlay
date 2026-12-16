@@ -137,6 +137,9 @@ fun LibraryScreen(
     onToggleAudioPlayPause: () -> Unit,
     onNextAudio: () -> Unit,
     onSelectVideoFilter: (VideoFilterOption) -> Unit = {},
+    onSelectVideoQualityFilter: (String?) -> Unit = {},
+    onSelectVideoLanguageFilter: (String?) -> Unit = {},
+    onClearAllVideoFilters: () -> Unit = {},
     onToggleVideoGridView: () -> Unit = {},
     onOpenNetworkStream: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
@@ -244,6 +247,10 @@ fun LibraryScreen(
 
     var showMoreMenu by remember { mutableStateOf(false) }
     var showVideoLayoutMenu by remember { mutableStateOf(false) }
+    var showViewOptionsDialog by remember { mutableStateOf(false) }
+    var showFiltersDialog by remember { mutableStateOf(false) }
+    var showStatsDialog by remember { mutableStateOf(false) }
+    var showDiagnosticsDialog by remember { mutableStateOf(false) }
     var isEdgeGestureActive by remember { mutableStateOf(false) }
 
     fun handleModeChange(targetMode: AppMode, fromSwipe: Boolean) {
@@ -657,6 +664,16 @@ fun LibraryScreen(
                                 uiState.videoSearchHistory
                             }
 
+                            val isDefaultSort = uiState.sortOption == SortOption.DATE &&
+                                uiState.sortOrder == SortOrder.DESC
+                            val hasActiveVideoFilter = visibleMode == AppMode.VIDEO && (
+                                uiState.videoFilter != VideoFilterOption.ALL ||
+                                    !uiState.videoQualityFilter.isNullOrBlank() ||
+                                    !uiState.videoLanguageFilter.isNullOrBlank()
+                                )
+                            val hasActiveAudioFilter = visibleMode == AppMode.AUDIO && songsFavoritesOnly
+                            val hasActiveFilterOrSort = hasActiveVideoFilter || hasActiveAudioFilter || !isDefaultSort
+
                             LibraryTopBar(
                                 uiState = uiState,
                                 activeMode = visibleMode,
@@ -664,6 +681,7 @@ fun LibraryScreen(
                                 isSearchActive = isSearchActive,
                                 searchQuery = searchQuery,
                                 searchHistory = searchHistory,
+                                hasActiveFilterOrSort = hasActiveFilterOrSort,
                                 onSelectMode = { targetMode -> handleModeChange(targetMode, fromSwipe = false) },
                                 onToggleSearch = { active -> onToggleSearchForMode(visibleMode, active) },
                                 onSearchQueryChange = { q -> onSearchQueryChangeForMode(visibleMode, q) },
@@ -672,6 +690,11 @@ fun LibraryScreen(
                                 onRemoveSearchHistory = { q -> onRemoveSearchHistory(visibleMode, q) },
                                 onClearSearchHistory = { onClearSearchHistory(visibleMode) },
                                 onOpenSort = onOpenSort,
+                                onOpenViewOptions = { showViewOptionsDialog = true },
+                                onOpenFilters = { showFiltersDialog = true },
+                                onOpenStatistics = { showStatsDialog = true },
+                                onOpenDiagnostics = { showDiagnosticsDialog = true },
+                                onOpenCustomize = onOpenCustomize,
                                 onCycleTheme = onCycleTheme,
                                 onOpenSettings = onOpenSettings,
                                 onRefresh = onRefresh,
@@ -683,11 +706,24 @@ fun LibraryScreen(
                                 onMoreMenuExpandedChange = { showMoreMenu = it }
                             )
 
-                            LibraryStatusRow(
-                                uiState = uiState,
+                            ActiveFilterChipsRow(
                                 activeMode = visibleMode,
-                                onRefresh = onRefresh,
-                                onPickFile = onOpenExternalFile
+                                uiState = uiState,
+                                songsFavoritesOnly = songsFavoritesOnly,
+                                isNonDefaultSort = !isDefaultSort,
+                                onClearVideoFilter = { onSelectVideoFilter(VideoFilterOption.ALL) },
+                                onClearQualityFilter = { onSelectVideoQualityFilter(null) },
+                                onClearLanguageFilter = { onSelectVideoLanguageFilter(null) },
+                                onClearSongsFavoritesOnly = { songsFavoritesOnly = false },
+                                onResetSort = { onSelectSortOption(SortOption.DATE, SortOrder.DESC) },
+                                onClearAll = {
+                                    if (visibleMode == AppMode.VIDEO) {
+                                        onClearAllVideoFilters()
+                                    } else {
+                                        songsFavoritesOnly = false
+                                    }
+                                    onSelectSortOption(SortOption.DATE, SortOrder.DESC)
+                                }
                             )
                         }
 
@@ -715,9 +751,9 @@ fun LibraryScreen(
                         }
 
                         val bottomOverlayPadding = when {
-                            isWideScreen && audioState.currentItem != null -> 112.dp
+                            isWideScreen && audioState.currentItem != null -> 102.dp
                             isWideScreen -> 28.dp
-                            audioState.currentItem != null -> 196.dp
+                            audioState.currentItem != null -> 182.dp
                             else -> 114.dp
                         }
 
@@ -868,6 +904,7 @@ fun LibraryScreen(
                                         onFolderMoreClick = onFolderMoreClick,
                                         onSelectVideoFilter = onSelectVideoFilter,
                                         onSearchQueryChange = { q -> onSearchQueryChangeForMode(AppMode.VIDEO, q) },
+                                        onClearAllVideoFilters = onClearAllVideoFilters,
                                         onSelectSortOption = onSelectSortOption,
                                         onRemoveContinueWatching = onRemoveContinueWatching,
                                         onClearContinueWatching = onClearContinueWatching,
@@ -917,6 +954,57 @@ fun LibraryScreen(
                                 modifier = Modifier.widthIn(max = 560.dp)
                             )
                         }
+                    }
+
+                    if (showViewOptionsDialog) {
+                        LibraryViewOptionsDialog(
+                            activeMode = visibleMode,
+                            uiState = uiState,
+                            onChangeVideoViewMode = onChangeVideoViewMode,
+                            onChangeVideoCardShape = onChangeVideoCardShape,
+                            onChangeVideoCardsPerRow = onChangeVideoCardsPerRow,
+                            onSelectAudioLibraryChip = { chip ->
+                                songsCollectionStack = emptyList()
+                                onSelectAudioLibraryChip(chip)
+                            },
+                            onSelectAudioNavTab = ::handleSelectAudioNavTab,
+                            onToggleFolderView = onToggleFolderView,
+                            onDismiss = { showViewOptionsDialog = false }
+                        )
+                    }
+
+                    if (showFiltersDialog) {
+                        LibraryFiltersDialog(
+                            activeMode = visibleMode,
+                            uiState = uiState,
+                            songsFavoritesOnly = songsFavoritesOnly,
+                            onSelectVideoFilter = onSelectVideoFilter,
+                            onSelectVideoQualityFilter = onSelectVideoQualityFilter,
+                            onSelectVideoLanguageFilter = onSelectVideoLanguageFilter,
+                            onToggleSongsFavoritesOnly = { songsFavoritesOnly = it },
+                            onClearAll = {
+                                if (visibleMode == AppMode.VIDEO) {
+                                    onClearAllVideoFilters()
+                                } else {
+                                    songsFavoritesOnly = false
+                                }
+                            },
+                            onDismiss = { showFiltersDialog = false }
+                        )
+                    }
+
+                    if (showStatsDialog) {
+                        LibraryStatisticsDialog(
+                            uiState = uiState,
+                            onDismiss = { showStatsDialog = false }
+                        )
+                    }
+
+                    if (showDiagnosticsDialog) {
+                        LibraryDiagnosticsDialog(
+                            uiState = uiState,
+                            onDismiss = { showDiagnosticsDialog = false }
+                        )
                     }
                 }
             }

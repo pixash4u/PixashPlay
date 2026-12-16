@@ -74,6 +74,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -128,6 +129,8 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.R
 import com.example.data.model.AspectRatioMode
+import com.example.data.model.MediaItemModel
+import com.example.data.model.VideoDecoderMode
 import com.example.data.model.formatDuration
 import com.example.ui.components.AudioWaveformIndicator
 import com.example.ui.components.JumpToTimeDialog
@@ -137,6 +140,7 @@ import com.example.ui.components.MediaArtworkThumb
 import com.example.ui.components.MediaDetailsDialog
 import com.example.ui.components.OnlineSubtitleSearchDialog
 import com.example.ui.components.StyledSubtitleText
+import com.example.ui.components.VideoAspectRatioSheet
 import com.example.ui.components.VideoAudioSheet
 import com.example.ui.components.VideoChaptersBookmarksSheet
 import com.example.ui.components.VideoClearGlassIconButton
@@ -149,6 +153,7 @@ import com.example.ui.components.VideoSleepTimerDialog
 import com.example.ui.components.VideoSpeedSheet
 import com.example.ui.components.VideoSubtitlesSheet
 import com.example.ui.components.VideoToolsSheet
+import com.example.ui.components.VideoTracksSheet
 import com.example.ui.theme.LocalPixashColors
 import com.example.ui.theme.PixashCyan
 import com.example.ui.theme.VolumeBoostWarning
@@ -169,6 +174,8 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+const val VIDEO_CONTROLS_AUTO_HIDE_MS: Long = 3_000L
+
 private enum class GestureHudType {
     BRIGHTNESS,
     VOLUME,
@@ -182,7 +189,10 @@ fun VideoPlayerScreen(
     uiState: VideoPlayerUiState,
     onBack: () -> Unit,
     onOpenCast: () -> Unit = {},
-    onRescanLibrary: () -> Unit = {}
+    onRescanLibrary: () -> Unit = {},
+    onShareVideo: (MediaItemModel) -> Unit = {},
+    onDeleteVideo: (MediaItemModel) -> Unit = {},
+    onSetAsRingtone: ((MediaItemModel) -> Unit)? = null
 ) {
     val handleBack = {
         if (!uiState.backgroundAudioOnly) {
@@ -202,8 +212,11 @@ fun VideoPlayerScreen(
     val glass = LocalPixashColors.current
 
     var controlsVisible by remember { mutableStateOf(true) }
+    var controlsInteractionTick by remember { mutableIntStateOf(0) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var isSeekBarScrubbing by remember { mutableStateOf(false) }
+    var showTracksSheet by remember { mutableStateOf(false) }
+    var showAspectRatioSheet by remember { mutableStateOf(false) }
     var showAudioSheet by remember { mutableStateOf(false) }
     var showSubtitlesSheet by remember { mutableStateOf(false) }
     var showOnlineSubtitleDialog by remember { mutableStateOf(false) }
@@ -401,6 +414,8 @@ fun VideoPlayerScreen(
         hasActiveGestureHud = activeHud != null,
         isSeekBarScrubbing = isSeekBarScrubbing,
         hasOpenMenuOrSheetOrDialog = showMoreMenu ||
+            showTracksSheet ||
+            showAspectRatioSheet ||
             showAudioSheet ||
             showSubtitlesSheet ||
             showOnlineSubtitleDialog ||
@@ -415,10 +430,10 @@ fun VideoPlayerScreen(
         hasError = uiState.errorMessage != null
     )
 
-    // Auto-hide controls after 4 seconds only while playing, unlocked, and no menu/sheet/dialog/slider is active
-    LaunchedEffect(controlsVisible, pauseAutoHide) {
+    // Auto-hide controls after 3 seconds of inactivity while playing, unlocked, and no menu/sheet/dialog/slider is active
+    LaunchedEffect(controlsVisible, pauseAutoHide, controlsInteractionTick) {
         if (controlsVisible && !pauseAutoHide) {
-            delay(4000L)
+            delay(VIDEO_CONTROLS_AUTO_HIDE_MS)
             controlsVisible = false
         }
     }
@@ -438,6 +453,7 @@ fun VideoPlayerScreen(
             .focusable()
             .onPreviewKeyEvent { keyEvent ->
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                controlsInteractionTick += 1
                 when (keyEvent.key) {
                     Key.Spacebar, Key.MediaPlayPause -> {
                         viewModel.togglePlayPause()
@@ -803,9 +819,11 @@ fun VideoPlayerScreen(
                                                         pendingSingleTapJob = launch {
                                                             delay(viewConfiguration.doubleTapTimeoutMillis.coerceAtMost(240L))
                                                             controlsVisible = !controlsVisible
+                                                            if (controlsVisible) controlsInteractionTick += 1
                                                         }
                                                     } else {
                                                         controlsVisible = !controlsVisible
+                                                        if (controlsVisible) controlsInteractionTick += 1
                                                     }
                                                 }
                                             }
@@ -1138,7 +1156,10 @@ fun VideoPlayerScreen(
                         onCycleAspectRatio = { viewModel.cycleAspectRatio() },
                         onResetAspectRatio = { viewModel.setAspectRatio(AspectRatioMode.FIT) },
                         onCycleAbRepeat = { viewModel.cycleAbRepeat() },
+                        onCycleOrientation = { viewModel.cycleOrientation() },
                         onOpenSpeedSheet = { showSpeedSheet = true },
+                        onOpenTracksSheet = { showTracksSheet = true },
+                        onOpenSleepDialog = { showSleepDialog = true },
                         onOpenAudioSheet = { showAudioSheet = true },
                         onOpenSubtitlesSheet = { showSubtitlesSheet = true },
                         onOpenEffectsSheet = { showVideoEffectsSheet = true },
@@ -1151,7 +1172,8 @@ fun VideoPlayerScreen(
                                 runCatching { activity.enterPictureInPictureMode(params) }
                             }
                         },
-                        onShowTooltip = { tip -> quickTooltipText = tip }
+                        onShowTooltip = { tip -> quickTooltipText = tip },
+                        onInteraction = { controlsInteractionTick += 1 }
                     )
                 }
 
@@ -1425,12 +1447,33 @@ fun VideoPlayerScreen(
             if (showMoreMenu) {
                 VideoMoreMenuOverlay(
                     uiState = uiState,
+                    zoomScale = zoomScale,
+                    onResetPinchZoom = {
+                        zoomScale = 1f
+                        panX = 0f
+                        panY = 0f
+                    },
                     onTakeScreenshot = { viewModel.saveVideoScreenshot(textureViewRef) },
                     onCycleOrientation = { viewModel.cycleOrientation() },
                     onOpenEffectsSheet = { showVideoEffectsSheet = true },
+                    onApplyFilterPreset = viewModel::applyVideoFilterPreset,
+                    onToggleFlipH = viewModel::toggleFlipHorizontal,
+                    onToggleFlipV = viewModel::toggleFlipVertical,
+                    onRotateVideo90 = viewModel::rotateVideo90,
+                    onOpenAspectRatioSheet = { showAspectRatioSheet = true },
                     onToggleNightMode = { viewModel.toggleNightMode() },
+                    onNightDimChange = viewModel::setNightDimAlpha,
                     onToggleBackgroundAudio = { viewModel.toggleBackgroundAudioOnly() },
                     onOpenCast = onOpenCast,
+                    onToggleDecoderMode = {
+                        val nextMode = if (uiState.decoderMode == VideoDecoderMode.HARDWARE) {
+                            VideoDecoderMode.SOFTWARE
+                        } else {
+                            VideoDecoderMode.HARDWARE
+                        }
+                        viewModel.setDecoderMode(nextMode)
+                    },
+                    onToggleAutoPip = { viewModel.setAutoPipEnabled(!uiState.autoPipEnabled) },
                     onToggleCompatibilityEngine = {
                         if (uiState.isUsingCompatibilityEngine) {
                             viewModel.switchToStandardExoPlayer()
@@ -1438,15 +1481,60 @@ fun VideoPlayerScreen(
                             viewModel.switchToCompatibilityEngine(rememberForVideo = true)
                         }
                     },
+                    onOpenAudioSheet = { showAudioSheet = true },
+                    onVolumePercentChange = viewModel::setVolumePercent,
+                    onOpenSubtitlesSheet = { showSubtitlesSheet = true },
+                    onLoadExternalSubtitle = { subtitlePicker.launch(arrayOf("*/*")) },
+                    onOpenOnlineSubtitleSearch = { showOnlineSubtitleDialog = true },
                     onOpenChaptersSheet = { showChaptersSheet = true },
                     onOpenQueueSheet = { showQueueSheet = true },
                     onOpenJumpDialog = { showJumpDialog = true },
                     onOpenSleepDialog = { showSleepDialog = true },
                     onCycleRepeat = { viewModel.cycleRepeatMode() },
                     onToggleShuffle = { viewModel.toggleShuffle() },
+                    onToggleStopAfterVideo = { viewModel.toggleStopAfterThisVideo() },
+                    onStepFrameBack = { viewModel.stepFrame(forward = false) },
+                    onStepFrameForward = { viewModel.stepFrame(forward = true) },
                     onOpenMediaInfoDialog = { showMediaInfoDialog = true },
+                    onShareVideo = { uiState.mediaItem?.let(onShareVideo) },
+                    onDeleteVideo = { uiState.mediaItem?.let(onDeleteVideo) },
+                    onSetAsRingtone = if (onSetAsRingtone != null && uiState.mediaItem?.isVideo == false) {
+                        { uiState.mediaItem?.let(onSetAsRingtone) }
+                    } else null,
                     onOpenToolsSheet = { showToolsSheet = true },
                     onDismiss = { showMoreMenu = false }
+                )
+            }
+
+            if (showTracksSheet) {
+                VideoTracksSheet(
+                    audioTracks = uiState.audioTracks,
+                    audioDelayMs = uiState.audioEffects.audioDelayMs,
+                    embeddedSubtitleTracks = uiState.embeddedSubtitleTracks,
+                    externalSubtitlesEnabled = uiState.externalSubtitlesEnabled,
+                    externalSubtitleName = uiState.externalSubtitleName,
+                    subtitleDelayMs = uiState.subtitleDelayMs,
+                    onSelectAudioTrack = viewModel::selectAudioTrack,
+                    onOpenAudioEqSync = { showAudioSheet = true },
+                    onSelectEmbeddedSubtitle = viewModel::selectEmbeddedSubtitleTrack,
+                    onLoadExternalSubtitle = { subtitlePicker.launch(arrayOf("*/*")) },
+                    onOpenOnlineSubtitleSearch = { showOnlineSubtitleDialog = true },
+                    onOpenSubtitleDelayStyle = { showSubtitlesSheet = true },
+                    onDismiss = { showTracksSheet = false }
+                )
+            }
+
+            if (showAspectRatioSheet) {
+                VideoAspectRatioSheet(
+                    currentMode = uiState.aspectRatioMode,
+                    zoomScale = zoomScale,
+                    onSelectMode = viewModel::setAspectRatio,
+                    onResetZoom = {
+                        zoomScale = 1f
+                        panX = 0f
+                        panY = 0f
+                    },
+                    onDismiss = { showAspectRatioSheet = false }
                 )
             }
 

@@ -85,13 +85,13 @@ object ScrollTabKeys {
     const val FAVORITES = "favorites"
 }
 
-enum class SortOption {
-    NAME,
-    DATE,
-    YEAR,
-    DURATION,
-    RECENTLY_PLAYED,
-    SIZE
+enum class SortOption(val label: String) {
+    NAME("Name"),
+    DATE("Date"),
+    YEAR("Year"),
+    DURATION("Duration"),
+    RECENTLY_PLAYED("Recent"),
+    SIZE("Size")
 }
 
 enum class SortOrder {
@@ -503,4 +503,11 @@ data class PlayerCustomizeConfig(
     val showSeekBarTimeLabels: Boolean = true,
     val showShuffleRepeatButtons: Boolean = true
 )
+
+enum class VideoPlayerControlsMode(val label: String, val description: String) {
+    MINIMAL("Minimal", "Essential icons on top and bottom bars for a clean picture"),
+    STANDARD("Standard", "Adds Tracks and Sleep timer shortcuts to the bottom bar"),
+    FULL("Full", "Shows Audio, Subtitles, Video Effects, and Sleep shortcuts on the bar")
+}
+
 

@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bookmarks
@@ -35,15 +37,30 @@ import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.ZoomOutMap
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,12 +81,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.model.VideoDecoderMode
+import com.example.data.model.VideoFilterPreset
 import com.example.data.model.VideoRepeatMode
 import com.example.playback.SleepTimerOption
 import com.example.ui.theme.LocalPixashColors
+import com.example.ui.theme.PixashMagenta
 import com.example.ui.theme.videoDarkGlassColors
 import com.example.ui.viewmodel.OrientationMode
 import com.example.ui.viewmodel.VideoPlayerUiState
+import kotlin.math.roundToInt
 
 private val VideoPanelSolidBg = Color(0xFF18181D)
 private val VideoPanelItemBg = Color(0xFF222229)
@@ -80,6 +101,7 @@ fun VideoPlayerOverlayPanel(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     testTag: String = "video_overlay_panel",
+    scrimAlpha: Float = 0.56f,
     headerIcon: ImageVector? = null,
     headerAction: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit
@@ -97,7 +119,7 @@ fun VideoPlayerOverlayPanel(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.56f))
+                    .background(Color.Black.copy(alpha = scrimAlpha))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -211,26 +233,50 @@ fun VideoPlayerOverlayPanel(
 @Composable
 fun VideoMoreMenuOverlay(
     uiState: VideoPlayerUiState,
+    zoomScale: Float = 1f,
+    onResetPinchZoom: () -> Unit = {},
     onTakeScreenshot: () -> Unit,
     onCycleOrientation: () -> Unit,
     onOpenEffectsSheet: () -> Unit,
+    onApplyFilterPreset: (VideoFilterPreset) -> Unit = {},
+    onToggleFlipH: () -> Unit = {},
+    onToggleFlipV: () -> Unit = {},
+    onRotateVideo90: () -> Unit = {},
+    onOpenAspectRatioSheet: () -> Unit = {},
     onToggleNightMode: () -> Unit,
+    onNightDimChange: (Float) -> Unit = {},
     onToggleBackgroundAudio: () -> Unit,
     onOpenCast: () -> Unit,
+    onToggleDecoderMode: () -> Unit = {},
+    onToggleAutoPip: () -> Unit = {},
     onToggleCompatibilityEngine: () -> Unit,
+    onOpenAudioSheet: () -> Unit = {},
+    onVolumePercentChange: (Int) -> Unit = {},
+    onOpenSubtitlesSheet: () -> Unit = {},
+    onLoadExternalSubtitle: () -> Unit = {},
+    onOpenOnlineSubtitleSearch: () -> Unit = {},
     onOpenChaptersSheet: () -> Unit,
     onOpenQueueSheet: () -> Unit,
     onOpenJumpDialog: () -> Unit,
     onOpenSleepDialog: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleShuffle: () -> Unit,
+    onToggleStopAfterVideo: () -> Unit = {},
+    onStepFrameBack: () -> Unit = {},
+    onStepFrameForward: () -> Unit = {},
     onOpenMediaInfoDialog: () -> Unit,
+    onShareVideo: () -> Unit = {},
+    onDeleteVideo: () -> Unit = {},
+    onSetAsRingtone: (() -> Unit)? = null,
     onOpenToolsSheet: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val glass = LocalPixashColors.current
+
     VideoPlayerOverlayPanel(
         title = "More Options",
         onDismiss = onDismiss,
+        scrimAlpha = 0.18f,
         testTag = "video_more_menu_sheet"
     ) {
         Column(
@@ -240,106 +286,16 @@ fun VideoMoreMenuOverlay(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            VideoMoreActionRow(
-                icon = Icons.Rounded.CameraAlt,
-                label = stringResource(R.string.take_screenshot),
-                onClick = {
-                    onDismiss()
-                    onTakeScreenshot()
-                }
-            )
-            VideoMoreActionRow(
-                icon = Icons.Rounded.ScreenRotation,
-                label = "Rotate (${uiState.orientationMode.label})",
-                checked = uiState.orientationMode != OrientationMode.AUTO,
-                onClick = {
-                    onDismiss()
-                    onCycleOrientation()
-                }
-            )
-            VideoMoreActionRow(
-                icon = Icons.Rounded.AutoAwesome,
-                label = stringResource(R.string.video_effects),
-                checked = uiState.videoEffects.isActive,
-                onClick = {
-                    onDismiss()
-                    onOpenEffectsSheet()
-                }
-            )
-            VideoMoreActionRow(
-                icon = Icons.Rounded.DarkMode,
-                label = stringResource(R.string.night_mode),
-                checked = uiState.isNightModeEnabled,
-                onClick = {
-                    onDismiss()
-                    onToggleNightMode()
-                }
-            )
-            VideoMoreActionRow(
-                icon = Icons.Rounded.Headphones,
-                label = stringResource(R.string.background_audio_play),
-                checked = uiState.backgroundAudioOnly,
-                onClick = {
-                    onDismiss()
-                    onToggleBackgroundAudio()
-                }
-            )
-            VideoMoreActionRow(
-                icon = Icons.Rounded.Cast,
-                label = stringResource(R.string.cast_to_tv),
-                onClick = {
-                    onDismiss()
-                    onOpenCast()
-                }
-            )
-            VideoMoreActionRow(
-                icon = Icons.Rounded.Videocam,
-                label = if (uiState.isUsingCompatibilityEngine) {
-                    "Compatibility engine • On"
-                } else {
-                    "Play with compatibility engine"
-                },
-                checked = uiState.isUsingCompatibilityEngine,
-                testTag = "video_more_compat_engine_button",
-                onClick = {
-                    onDismiss()
-                    onToggleCompatibilityEngine()
-                }
-            )
-
-            HorizontalDivider(
-                modifier = Modifier.padding(vertical = 6.dp),
-                color = Color.White.copy(alpha = 0.12f)
-            )
-
-            VideoMoreActionRow(
-                icon = Icons.Rounded.Bookmarks,
-                label = "Chapters & Bookmarks",
-                onClick = {
-                    onDismiss()
-                    onOpenChaptersSheet()
-                }
-            )
-            VideoMoreActionRow(
-                icon = Icons.Rounded.QueueMusic,
-                label = "Video Queue (${uiState.playlist.size})",
-                onClick = {
-                    onDismiss()
-                    onOpenQueueSheet()
-                }
-            )
-            VideoMoreActionRow(
-                icon = Icons.Rounded.Schedule,
-                label = stringResource(R.string.jump_to_time),
-                onClick = {
-                    onDismiss()
-                    onOpenJumpDialog()
-                }
-            )
+            // 1. PLAYBACK GROUP
+            MoreMenuGroupHeader("Playback")
             VideoMoreActionRow(
                 icon = Icons.Rounded.Bedtime,
-                label = stringResource(R.string.sleep_timer),
+                label = if (uiState.sleepTimerOption != SleepTimerOption.OFF) {
+                    val mins = (uiState.sleepRemainingSeconds / 60).coerceAtLeast(1)
+                    "${stringResource(R.string.sleep_timer)} • ${mins}m"
+                } else stringResource(R.string.sleep_timer),
                 checked = uiState.sleepTimerOption != SleepTimerOption.OFF,
+                testTag = "video_more_sleep_button",
                 onClick = {
                     onDismiss()
                     onOpenSleepDialog()
@@ -349,29 +305,450 @@ fun VideoMoreMenuOverlay(
                 icon = Icons.Rounded.Repeat,
                 label = uiState.repeatMode.label,
                 checked = uiState.repeatMode != VideoRepeatMode.OFF,
-                onClick = {
-                    onCycleRepeat()
-                }
+                testTag = "video_more_repeat_button",
+                onClick = onCycleRepeat
             )
             VideoMoreActionRow(
                 icon = Icons.Rounded.Shuffle,
                 label = if (uiState.shuffleEnabled) "Shuffle • On" else "Shuffle",
                 checked = uiState.shuffleEnabled,
+                testTag = "video_more_shuffle_button",
+                onClick = onToggleShuffle
+            )
+            VideoMoreActionRow(
+                icon = Icons.Rounded.StopCircle,
+                label = if (uiState.stopAfterThisVideo) "Stop after this video • On" else "Stop after this video",
+                checked = uiState.stopAfterThisVideo,
+                testTag = "video_more_stop_after_button",
+                onClick = onToggleStopAfterVideo
+            )
+            VideoMoreActionRow(
+                icon = Icons.Rounded.Schedule,
+                label = stringResource(R.string.jump_to_time),
+                testTag = "video_more_jump_button",
                 onClick = {
-                    onToggleShuffle()
+                    onDismiss()
+                    onOpenJumpDialog()
+                }
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LiquidGlassPill(
+                    selected = false,
+                    onClick = onStepFrameBack,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .testTag("video_more_step_back_button")
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.FastRewind, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Step -1F", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                    }
+                }
+                LiquidGlassPill(
+                    selected = false,
+                    onClick = onStepFrameForward,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .testTag("video_more_step_forward_button")
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Step +1F", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Rounded.FastForward, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    }
+                }
+            }
+            VideoMoreActionRow(
+                icon = Icons.Rounded.Bookmarks,
+                label = "Bookmarks & Chapters",
+                testTag = "video_more_chapters_button",
+                onClick = {
+                    onDismiss()
+                    onOpenChaptersSheet()
+                }
+            )
+            VideoMoreActionRow(
+                icon = Icons.Rounded.QueueMusic,
+                label = "Video Queue (${uiState.playlist.size})",
+                testTag = "video_more_queue_button",
+                onClick = {
+                    onDismiss()
+                    onOpenQueueSheet()
+                }
+            )
+
+            MoreMenuDivider()
+
+            // 2. AUDIO GROUP
+            MoreMenuGroupHeader("Audio")
+            VideoMoreActionRow(
+                icon = Icons.Rounded.Audiotrack,
+                label = "Audio Track, EQ & Sync",
+                checked = uiState.audioEffects.eqEnabled || uiState.audioEffects.monoEnabled || uiState.audioEffects.audioDelayMs != 0L,
+                testTag = "video_more_audio_eq_button",
+                onClick = {
+                    onDismiss()
+                    onOpenAudioSheet()
+                }
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(VideoPanelItemBg)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.VolumeUp, contentDescription = null, tint = glass.accentGlow, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (uiState.volumePercent > 100) "Volume Boost" else "Volume",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "${uiState.volumePercent}%",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = glass.accentGlow
+                    )
+                }
+                val maxVol = uiState.volumeBoostOption.maxPercent.coerceAtLeast(100).toFloat()
+                LiquidGlassSlider(
+                    value = uiState.volumePercent.toFloat().coerceIn(0f, maxVol),
+                    onValueChange = { onVolumePercentChange(it.roundToInt()) },
+                    valueRange = 0f..maxVol,
+                    accentColor = glass.accentGlow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("video_more_volume_slider")
+                )
+            }
+
+            MoreMenuDivider()
+
+            // 3. SUBTITLES GROUP
+            MoreMenuGroupHeader("Subtitles")
+            VideoMoreActionRow(
+                icon = Icons.Rounded.Subtitles,
+                label = "Subtitles, Delay & Style",
+                checked = uiState.externalSubtitlesEnabled || uiState.embeddedSubtitleTracks.any { it.isSelected },
+                testTag = "video_more_subtitles_button",
+                onClick = {
+                    onDismiss()
+                    onOpenSubtitlesSheet()
+                }
+            )
+            VideoMoreActionRow(
+                icon = Icons.Rounded.FileOpen,
+                label = if (uiState.externalSubtitlesEnabled && uiState.externalSubtitleName != null) {
+                    "Local Sub: ${uiState.externalSubtitleName}"
+                } else "Load Local Subtitle File",
+                checked = uiState.externalSubtitlesEnabled,
+                testTag = "video_more_load_sub_button",
+                onClick = {
+                    onDismiss()
+                    onLoadExternalSubtitle()
+                }
+            )
+            VideoMoreActionRow(
+                icon = Icons.Rounded.Search,
+                label = "Search Online Subtitles",
+                testTag = "video_more_online_sub_button",
+                onClick = {
+                    onDismiss()
+                    onOpenOnlineSubtitleSearch()
+                }
+            )
+
+            MoreMenuDivider()
+
+            // 4. VIDEO GROUP
+            MoreMenuGroupHeader("Video")
+            androidx.compose.foundation.layout.Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                VideoFilterPreset.entries.forEach { preset ->
+                    val selected = uiState.videoEffects.preset == preset
+                    LiquidGlassPill(
+                        selected = selected,
+                        onClick = { onApplyFilterPreset(preset) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(32.dp)
+                            .testTag("video_more_preset_${preset.name.lowercase()}")
+                    ) {
+                        Text(
+                            text = preset.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) glass.onSelectedContainer else Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            VideoMoreActionRow(
+                icon = Icons.Rounded.AutoAwesome,
+                label = stringResource(R.string.video_effects),
+                checked = uiState.videoEffects.isActive,
+                testTag = "video_more_effects_button",
+                onClick = {
+                    onDismiss()
+                    onOpenEffectsSheet()
+                }
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                LiquidGlassPill(
+                    selected = uiState.videoEffects.flipHorizontal,
+                    onClick = onToggleFlipH,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                        .testTag("video_more_flip_h")
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Rounded.Flip,
+                            contentDescription = null,
+                            tint = if (uiState.videoEffects.flipHorizontal) glass.onSelectedContainer else Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            "Flip H",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (uiState.videoEffects.flipHorizontal) glass.onSelectedContainer else Color.White
+                        )
+                    }
+                }
+                LiquidGlassPill(
+                    selected = uiState.videoEffects.flipVertical,
+                    onClick = onToggleFlipV,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                        .testTag("video_more_flip_v")
+                ) {
+                    Text(
+                        "Flip V",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (uiState.videoEffects.flipVertical) glass.onSelectedContainer else Color.White
+                    )
+                }
+                LiquidGlassPill(
+                    selected = uiState.videoEffects.rotationDegrees != 0,
+                    onClick = onRotateVideo90,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                        .testTag("video_more_rotate_90")
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Rounded.RotateRight,
+                            contentDescription = null,
+                            tint = if (uiState.videoEffects.rotationDegrees != 0) glass.onSelectedContainer else Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            "${uiState.videoEffects.rotationDegrees}°",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (uiState.videoEffects.rotationDegrees != 0) glass.onSelectedContainer else Color.White
+                        )
+                    }
+                }
+            }
+            VideoMoreActionRow(
+                icon = Icons.Rounded.AspectRatio,
+                label = "${stringResource(R.string.aspect_ratio)} (${uiState.aspectRatioMode.label})",
+                testTag = "video_more_aspect_button",
+                onClick = {
+                    onDismiss()
+                    onOpenAspectRatioSheet()
+                }
+            )
+            if (zoomScale > 1.04f) {
+                VideoMoreActionRow(
+                    icon = Icons.Rounded.ZoomOutMap,
+                    label = "Reset Pinch Zoom (${String.format(java.util.Locale.US, "%.1fx", zoomScale)})",
+                    checked = true,
+                    testTag = "video_more_reset_zoom_button",
+                    onClick = {
+                        onResetPinchZoom()
+                        onDismiss()
+                    }
+                )
+            }
+            VideoMoreActionRow(
+                icon = Icons.Rounded.ScreenRotation,
+                label = "Rotate Screen (${uiState.orientationMode.label})",
+                checked = uiState.orientationMode != OrientationMode.AUTO,
+                testTag = "video_more_rotate_screen_button",
+                onClick = {
+                    onDismiss()
+                    onCycleOrientation()
+                }
+            )
+            VideoMoreActionRow(
+                icon = Icons.Rounded.Memory,
+                label = if (uiState.decoderMode == VideoDecoderMode.SOFTWARE) "Decoder: Software (SW)" else "Decoder: Hardware (HW)",
+                checked = uiState.decoderMode == VideoDecoderMode.SOFTWARE,
+                testTag = "video_more_decoder_button",
+                onClick = onToggleDecoderMode
+            )
+            VideoMoreActionRow(
+                icon = Icons.Rounded.Videocam,
+                label = if (uiState.isUsingCompatibilityEngine) {
+                    "Compatibility engine (libVLC) • On"
+                } else {
+                    "Play with compatibility engine (libVLC)"
+                },
+                checked = uiState.isUsingCompatibilityEngine,
+                testTag = "video_more_compat_engine_button",
+                onClick = {
+                    onDismiss()
+                    onToggleCompatibilityEngine()
+                }
+            )
+            VideoMoreActionRow(
+                icon = Icons.Rounded.PictureInPictureAlt,
+                label = if (uiState.autoPipEnabled) "Auto Picture-in-Picture • On" else "Auto Picture-in-Picture • Off",
+                checked = uiState.autoPipEnabled,
+                testTag = "video_more_auto_pip_button",
+                onClick = onToggleAutoPip
+            )
+            VideoMoreActionRow(
+                icon = Icons.Rounded.DarkMode,
+                label = stringResource(R.string.night_mode),
+                checked = uiState.isNightModeEnabled,
+                testTag = "video_more_night_mode_button",
+                onClick = onToggleNightMode
+            )
+            if (uiState.isNightModeEnabled) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(VideoPanelItemBg)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Night dim",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "${(uiState.nightDimAlpha * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = glass.accentGlow
+                        )
+                    }
+                    LiquidGlassSlider(
+                        value = uiState.nightDimAlpha.coerceIn(0.15f, 0.85f),
+                        onValueChange = onNightDimChange,
+                        valueRange = 0.15f..0.85f,
+                        accentColor = glass.accentGlow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("video_more_night_dim_slider")
+                    )
+                }
+            }
+
+            MoreMenuDivider()
+
+            // 5. TOOLS GROUP
+            MoreMenuGroupHeader("Tools")
+            VideoMoreActionRow(
+                icon = Icons.Rounded.CameraAlt,
+                label = stringResource(R.string.take_screenshot),
+                testTag = "video_more_screenshot_button",
+                onClick = {
+                    onDismiss()
+                    onTakeScreenshot()
+                }
+            )
+            VideoMoreActionRow(
+                icon = Icons.Rounded.Cast,
+                label = stringResource(R.string.cast_to_tv),
+                testTag = "video_more_cast_button",
+                onClick = {
+                    onDismiss()
+                    onOpenCast()
+                }
+            )
+            VideoMoreActionRow(
+                icon = Icons.Rounded.Headphones,
+                label = stringResource(R.string.background_audio_play),
+                checked = uiState.backgroundAudioOnly,
+                testTag = "video_more_bg_audio_button",
+                onClick = {
+                    onDismiss()
+                    onToggleBackgroundAudio()
                 }
             )
             VideoMoreActionRow(
                 icon = Icons.Rounded.Info,
                 label = stringResource(R.string.menu_video_details),
+                testTag = "video_more_info_button",
                 onClick = {
                     onDismiss()
                     onOpenMediaInfoDialog()
                 }
             )
             VideoMoreActionRow(
+                icon = Icons.Rounded.Share,
+                label = "Share",
+                testTag = "video_more_share_button",
+                onClick = {
+                    onDismiss()
+                    onShareVideo()
+                }
+            )
+            if (onSetAsRingtone != null && uiState.mediaItem?.isVideo == false) {
+                VideoMoreActionRow(
+                    icon = Icons.Rounded.NotificationsActive,
+                    label = "Set as ringtone",
+                    testTag = "video_more_ringtone_button",
+                    onClick = {
+                        onDismiss()
+                        onSetAsRingtone()
+                    }
+                )
+            }
+            VideoMoreActionRow(
+                icon = Icons.Rounded.Delete,
+                label = "Delete",
+                tintColor = PixashMagenta,
+                testTag = "video_more_delete_button",
+                onClick = {
+                    onDismiss()
+                    onDeleteVideo()
+                }
+            )
+            VideoMoreActionRow(
                 icon = Icons.Rounded.Tune,
                 label = "All Video Tools",
+                testTag = "video_more_all_tools_button",
                 onClick = {
                     onDismiss()
                     onOpenToolsSheet()
@@ -383,21 +760,43 @@ fun VideoMoreMenuOverlay(
 }
 
 @Composable
+private fun MoreMenuGroupHeader(title: String) {
+    val glass = LocalPixashColors.current
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+        color = glass.accentGlow,
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+    )
+}
+
+@Composable
+private fun MoreMenuDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(vertical = 6.dp),
+        color = Color.White.copy(alpha = 0.12f)
+    )
+}
+
+@Composable
 private fun VideoMoreActionRow(
     icon: ImageVector,
     label: String,
     checked: Boolean = false,
+    tintColor: Color? = null,
     testTag: String? = null,
     onClick: () -> Unit
 ) {
     val glass = LocalPixashColors.current
+    val resolvedTint = tintColor ?: if (checked) glass.accentGlow else Color.White.copy(alpha = 0.86f)
+    val resolvedText = tintColor ?: if (checked) glass.accentGlow else Color.White
     val baseMod = Modifier
         .fillMaxWidth()
         .minimumInteractiveComponentSize()
         .clip(RoundedCornerShape(14.dp))
         .background(if (checked) VideoPanelItemBg else Color.Transparent)
         .clickable(onClick = onClick)
-        .padding(horizontal = 12.dp, vertical = 11.dp)
+        .padding(horizontal = 12.dp, vertical = 10.dp)
 
     Row(
         modifier = if (testTag != null) baseMod.testTag(testTag) else baseMod,
@@ -406,7 +805,7 @@ private fun VideoMoreActionRow(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (checked) glass.accentGlow else Color.White.copy(alpha = 0.86f),
+            tint = resolvedTint,
             modifier = Modifier.size(20.dp)
         )
         Spacer(Modifier.width(12.dp))
@@ -415,7 +814,7 @@ private fun VideoMoreActionRow(
             style = MaterialTheme.typography.bodyMedium.copy(
                 fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal
             ),
-            color = if (checked) glass.accentGlow else Color.White,
+            color = resolvedText,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)

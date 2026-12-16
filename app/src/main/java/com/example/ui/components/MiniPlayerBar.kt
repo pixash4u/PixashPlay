@@ -75,7 +75,7 @@ fun MiniPlayerBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 MediaArtworkThumb(
@@ -83,16 +83,16 @@ fun MiniPlayerBar(
                     mediaId = item.id,
                     isVideo = false,
                     contentDescription = item.title,
-                    modifier = Modifier.size(46.dp),
+                    modifier = Modifier.size(38.dp),
                     cornerRadius = artCorner
                 )
 
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(10.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = item.title,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         color = glass.textPrimary,
                         maxLines = 1,
                         softWrap = false,
@@ -100,7 +100,7 @@ fun MiniPlayerBar(
                     )
                     Text(
                         text = item.artist,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = glass.textSecondary,
                         maxLines = 1,
                         softWrap = false,
@@ -112,8 +112,8 @@ fun MiniPlayerBar(
 
                 Box(
                     modifier = Modifier
-                        .width(if (customizeConfig.playButtonStyle == PlayButtonStyle.PILL) 56.dp else 42.dp)
-                        .height(42.dp)
+                        .width(if (customizeConfig.playButtonStyle == PlayButtonStyle.PILL) 48.dp else 36.dp)
+                        .height(36.dp)
                         .clip(playBtnShape)
                         .background(accentColor)
                         .clickable(onClick = onTogglePlayPause)
@@ -124,7 +124,7 @@ fun MiniPlayerBar(
                         imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (state.isPlaying) "Pause" else "Play",
                         tint = onAccent,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
 
@@ -132,7 +132,7 @@ fun MiniPlayerBar(
 
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(glass.cardElevated)
                         .border(1.dp, glass.dividerColor, CircleShape)
@@ -144,7 +144,7 @@ fun MiniPlayerBar(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = "Next track",
                         tint = glass.textPrimary,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -181,13 +181,13 @@ private fun MiniPlayerProgressBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(3.dp)
+            .height(2.5.dp)
             .background(trackColor)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth(progress)
-                .height(3.dp)
+                .height(2.5.dp)
                 .clip(RoundedCornerShape(2.dp))
                 .background(accentColor)
         )

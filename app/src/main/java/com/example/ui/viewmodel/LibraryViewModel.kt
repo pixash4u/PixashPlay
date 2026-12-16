@@ -45,6 +45,7 @@ import com.example.data.model.VideoEnrichedItem
 import com.example.data.model.VideoFilterOption
 import com.example.data.model.VideoItemTitleOverride
 import com.example.data.model.VideoNavTab
+import com.example.data.model.VideoPlayerControlsMode
 import com.example.data.model.VideoThumbnailPositionOption
 import com.example.data.model.VideoTitleDisplayMode
 import com.example.data.model.VideoViewMode
@@ -260,7 +261,10 @@ data class LibraryUiState(
     val videoSearchHistory: List<String> = emptyList(),
     val audioFavorites: List<MediaItemModel> = emptyList(),
     val watchLaterUris: Set<String> = emptySet(),
-    val watchLaterVideos: List<VideoEnrichedItem> = emptyList()
+    val watchLaterVideos: List<VideoEnrichedItem> = emptyList(),
+    val videoQualityFilter: String? = null,
+    val videoLanguageFilter: String? = null,
+    val videoPlayerControlsMode: VideoPlayerControlsMode = VideoPlayerControlsMode.MINIMAL
 )
 
 @OptIn(FlowPreview::class)
@@ -289,6 +293,8 @@ class LibraryViewModel(
     private val isVideoSearchActive = MutableStateFlow(false)
     private val selectedFolderPath = MutableStateFlow<String?>(null)
     private val videoFilter = MutableStateFlow(VideoFilterOption.ALL)
+    private val videoQualityFilter = MutableStateFlow<String?>(null)
+    private val videoLanguageFilter = MutableStateFlow<String?>(null)
     private val permissionAccess = MutableStateFlow(PermissionAccess())
     private val isScanning = MutableStateFlow(false)
     private val isProcessingEdit = MutableStateFlow(false)
@@ -392,13 +398,21 @@ class LibraryViewModel(
         )
     }
 
+    private val combinedVideoFiltersFlow = combine(
+        videoFilter,
+        videoQualityFilter,
+        videoLanguageFilter
+    ) { vFilter, vQuality, vLang ->
+        Triple(vFilter, vQuality, vLang)
+    }
+
     private val filterAndSortFlow = combine(
         currentTab,
         modeSearchFlow,
         selectedFolderPath,
-        videoFilter,
+        combinedVideoFiltersFlow,
         preferencesRepository.preferencesFlow
-    ) { tab, modeSearch, selectedFolder, vFilter, prefs ->
+    ) { tab, modeSearch, selectedFolder, vFilters, prefs ->
         FilterParams(
             tab = tab,
             modeSearch = modeSearch,
@@ -408,7 +422,9 @@ class LibraryViewModel(
                 folderViewVideos = prefs.folderViewVideos
             ),
             selectedFolder = selectedFolder,
-            videoFilter = vFilter,
+            videoFilter = vFilters.first,
+            videoQualityFilter = vFilters.second,
+            videoLanguageFilter = vFilters.third,
             prefs = prefs
         )
     }
@@ -906,7 +922,10 @@ class LibraryViewModel(
             videoSearchHistory = prefs.videoSearchHistory,
             audioFavorites = filteredAudioFavorites,
             watchLaterUris = watchLaterSet,
-            watchLaterVideos = filteredWatchLaterVideos
+            watchLaterVideos = filteredWatchLaterVideos,
+            videoQualityFilter = params.videoQualityFilter,
+            videoLanguageFilter = params.videoLanguageFilter,
+            videoPlayerControlsMode = prefs.videoPlayerControlsMode
         )
     }
         .flowOn(defaultDispatcher)
@@ -1707,6 +1726,26 @@ class LibraryViewModel(
 
     fun setVideoFilter(option: VideoFilterOption) {
         videoFilter.value = option
+    }
+
+    fun setVideoQualityFilter(quality: String?) {
+        videoQualityFilter.value = quality
+    }
+
+    fun setVideoLanguageFilter(languageCode: String?) {
+        videoLanguageFilter.value = languageCode
+    }
+
+    fun clearAllVideoFilters() {
+        videoFilter.value = VideoFilterOption.ALL
+        videoQualityFilter.value = null
+        videoLanguageFilter.value = null
+    }
+
+    fun setVideoPlayerControlsMode(mode: VideoPlayerControlsMode) {
+        viewModelScope.launch {
+            preferencesRepository.setVideoPlayerControlsMode(mode)
+        }
     }
 
     fun toggleVideoGridView() {
@@ -2532,6 +2571,8 @@ class LibraryViewModel(
         val folderView: Boolean,
         val selectedFolder: String?,
         val videoFilter: VideoFilterOption,
+        val videoQualityFilter: String?,
+        val videoLanguageFilter: String?,
         val prefs: UserPreferences
     )
 

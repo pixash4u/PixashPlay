@@ -133,6 +133,7 @@ fun VideosTabHub(
     onFolderMoreClick: (FolderGroup) -> Unit,
     onSelectVideoFilter: (VideoFilterOption) -> Unit,
     onSearchQueryChange: (String) -> Unit = {},
+    onClearAllVideoFilters: () -> Unit = {},
     onSelectSortOption: (SortOption, SortOrder) -> Unit = { _, _ -> },
     onRemoveContinueWatching: (String) -> Unit = {},
     onClearContinueWatching: () -> Unit = {},
@@ -145,7 +146,6 @@ fun VideosTabHub(
     onRequestAutoThumb: (MediaItemModel) -> Unit,
     onRequestAutoTracks: (MediaItemModel) -> Unit = {}
 ) {
-    val glass = LocalPixashColors.current
     val collections = uiState.videosCollections
     val activeNavTab = uiState.videoNavTab
     val activeChip = videosChipForNavTab(activeNavTab)
@@ -155,21 +155,10 @@ fun VideosTabHub(
         ?: defaultShapes[activeChip]
         ?: VideoCardShape.POSTER_2_3
     val currentCardsPerRow = uiState.videoCardsPerRow[activeChip] ?: 0
-    var showLayoutMenu by remember { mutableStateOf(false) }
+    val selectedQualityFilter = uiState.videoQualityFilter
+    val selectedLanguageFilter = uiState.videoLanguageFilter
+    val glass = LocalPixashColors.current
 
-    var showLatestOnly by rememberSaveable { mutableStateOf(false) }
-    var selectedQualityFilter by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedLanguageFilter by rememberSaveable { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(activeNavTab) {
-        if (activeNavTab != VideoNavTab.HOME) {
-            showLatestOnly = false
-        }
-    }
-
-    LaunchedEffect(showLayoutMenu) {
-        onLayoutMenuExpandedChange(showLayoutMenu)
-    }
     DisposableEffect(Unit) {
         onDispose { onLayoutMenuExpandedChange(false) }
     }
@@ -250,402 +239,8 @@ fun VideosTabHub(
         modifier = Modifier.fillMaxSize()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Persistent rounded instant search field
-            OutlinedTextField(
-                value = uiState.videoSearchQuery,
-                onValueChange = onSearchQueryChange,
-                placeholder = {
-                    Text(
-                        text = stringResource(R.string.search_video_hint),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = glass.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = glass.accentGlow,
-                        modifier = Modifier.size(20.dp)
-                    )
-                },
-                trailingIcon = if (uiState.videoSearchQuery.isNotEmpty()) {
-                    {
-                        IconButton(
-                            onClick = { onSearchQueryChange("") },
-                            modifier = Modifier.testTag("video_instant_search_clear")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.action_close_search),
-                                tint = glass.textSecondary
-                            )
-                        }
-                    }
-                } else null,
-                singleLine = true,
-                shape = RoundedCornerShape(24.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = glass.cardColor,
-                    unfocusedContainerColor = glass.cardColor,
-                    focusedBorderColor = glass.accentGlow,
-                    unfocusedBorderColor = glass.dividerColor,
-                    focusedTextColor = glass.textPrimary,
-                    unfocusedTextColor = glass.textPrimary,
-                    cursorColor = glass.accentGlow
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp)
-                    .testTag("video_instant_search_input")
-            )
-
-            // Horizontal OTT chip row: Home, Latest, Movies, Series, Folders, Dynamic Qualities/Languages, New, Unwatched, In Progress + Layout menu
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .blockParentModeSwipe()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    LiquidGlassPill(
-                        selected = activeNavTab == VideoNavTab.HOME && !showLatestOnly,
-                        onClick = {
-                            showLatestOnly = false
-                            onSelectNavTab(VideoNavTab.HOME)
-                        },
-                        modifier = Modifier
-                            .height(34.dp)
-                            .testTag("video_chip_home")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.tab_home),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (activeNavTab == VideoNavTab.HOME && !showLatestOnly) glass.onSelectedContainer else glass.textPrimary,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 12.dp)
-                        )
-                    }
-
-                    LiquidGlassPill(
-                        selected = activeNavTab == VideoNavTab.HOME && showLatestOnly,
-                        onClick = {
-                            showLatestOnly = true
-                            onSelectNavTab(VideoNavTab.HOME)
-                        },
-                        modifier = Modifier
-                            .height(34.dp)
-                            .testTag("video_chip_latest")
-                    ) {
-                        Text(
-                            text = "Latest",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (activeNavTab == VideoNavTab.HOME && showLatestOnly) glass.onSelectedContainer else glass.textPrimary,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 12.dp)
-                        )
-                    }
-
-                    listOf(
-                        VideoNavTab.MOVIES to "video_chip_movies",
-                        VideoNavTab.SERIES to "video_chip_series",
-                        VideoNavTab.FOLDERS to "video_chip_folders"
-                    ).forEach { (tab, tag) ->
-                        val selected = activeNavTab == tab
-                        LiquidGlassPill(
-                            selected = selected,
-                            onClick = {
-                                showLatestOnly = false
-                                onSelectNavTab(tab)
-                            },
-                            modifier = Modifier
-                                .height(34.dp)
-                                .testTag(tag)
-                        ) {
-                            Text(
-                                text = tab.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) glass.onSelectedContainer else glass.textPrimary,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 12.dp)
-                            )
-                        }
-                    }
-
-                    listOf(
-                        VideoFilterOption.NEW,
-                        VideoFilterOption.UNWATCHED,
-                        VideoFilterOption.IN_PROGRESS
-                    ).forEach { option ->
-                        val selected = uiState.videoFilter == option
-                        LiquidGlassPill(
-                            selected = selected,
-                            onClick = {
-                                onSelectVideoFilter(
-                                    if (selected) VideoFilterOption.ALL else option
-                                )
-                            },
-                            modifier = Modifier
-                                .height(34.dp)
-                                .testTag("video_filter_${option.name.lowercase()}")
-                        ) {
-                            Text(
-                                text = option.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) glass.onSelectedContainer else glass.textPrimary,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 12.dp)
-                            )
-                        }
-                    }
-
-                    collections.availableQualities.forEach { quality ->
-                        val selected = selectedQualityFilter.equals(quality, ignoreCase = true)
-                        LiquidGlassPill(
-                            selected = selected,
-                            onClick = {
-                                selectedQualityFilter = if (selected) null else quality
-                            },
-                            modifier = Modifier
-                                .height(34.dp)
-                                .testTag("video_quality_chip_${quality.lowercase()}")
-                        ) {
-                            Text(
-                                text = quality,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) glass.onSelectedContainer else glass.textPrimary,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 12.dp)
-                            )
-                        }
-                    }
-
-                    collections.availableLanguageFilters.forEach { lang ->
-                        val selected = selectedLanguageFilter.equals(lang.code, ignoreCase = true)
-                        LiquidGlassPill(
-                            selected = selected,
-                            onClick = {
-                                selectedLanguageFilter = if (selected) null else lang.code
-                            },
-                            modifier = Modifier
-                                .height(34.dp)
-                                .testTag("video_lang_chip_${lang.code.lowercase()}")
-                        ) {
-                            Text(
-                                text = lang.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) glass.onSelectedContainer else glass.textPrimary,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 12.dp)
-                            )
-                        }
-                    }
-                }
-
-                Box {
-                    LiquidGlassIconButton(
-                        onClick = { showLayoutMenu = true },
-                        size = 40.dp,
-                        highlighted = showLayoutMenu,
-                        modifier = Modifier.testTag("video_view_mode_toggle")
-                    ) {
-                        Icon(
-                            imageVector = when (currentViewMode) {
-                                VideoViewMode.POSTER_GRID -> Icons.Rounded.GridView
-                                VideoViewMode.LIST -> Icons.AutoMirrored.Rounded.ViewList
-                                VideoViewMode.LARGE_CARDS -> Icons.Rounded.ViewAgenda
-                            },
-                            contentDescription = "View options: ${currentViewMode.label}",
-                            tint = if (showLayoutMenu) glass.onSelectedContainer else glass.textPrimary,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-
-                    DropdownMenu(
-                        expanded = showLayoutMenu,
-                        onDismissRequest = { showLayoutMenu = false },
-                        containerColor = glass.cardColor,
-                        shape = RoundedCornerShape(18.dp)
-                    ) {
-                        Text(
-                            text = "Layout",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = glass.textSecondary,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-                        )
-                        VideoViewMode.entries.forEach { mode ->
-                            val selected = mode == currentViewMode
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = mode.label,
-                                        color = if (selected) glass.accentGlow else glass.textPrimary,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                    )
-                                },
-                                trailingIcon = if (selected) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = glass.accentGlow,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                } else null,
-                                onClick = {
-                                    showLayoutMenu = false
-                                    onChangeViewMode(activeChip, mode)
-                                },
-                                modifier = Modifier.testTag("video_menu_mode_${mode.name.lowercase()}")
-                            )
-                        }
-
-                        HorizontalDivider(
-                            color = glass.dividerColor,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        )
-
-                        Text(
-                            text = "Card shape",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = glass.textSecondary,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-                        )
-                        VideoCardShape.entries.forEach { shape ->
-                            val selected = shape == currentCardShape
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = shape.label,
-                                        color = if (selected) glass.accentGlow else glass.textPrimary,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                    )
-                                },
-                                trailingIcon = if (selected) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = glass.accentGlow,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                } else null,
-                                onClick = {
-                                    showLayoutMenu = false
-                                    onChangeCardShape(activeChip, shape)
-                                },
-                                modifier = Modifier.testTag("video_menu_shape_${shape.name.lowercase()}")
-                            )
-                        }
-
-                        HorizontalDivider(
-                            color = glass.dividerColor,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        )
-
-                        Text(
-                            text = "Cards per row",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = glass.textSecondary,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-                        )
-                        val colOptions = listOf(
-                            0 to "Auto (3 portrait / 4 landscape)",
-                            2 to "2 per row",
-                            3 to "3 per row",
-                            4 to "4 per row",
-                            5 to "5 per row"
-                        )
-                        colOptions.forEach { (cols, label) ->
-                            val selected = currentCardsPerRow == cols
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = label,
-                                        color = if (selected) glass.accentGlow else glass.textPrimary,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                    )
-                                },
-                                trailingIcon = if (selected) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = glass.accentGlow,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                } else null,
-                                onClick = {
-                                    showLayoutMenu = false
-                                    onChangeCardsPerRow(activeChip, cols)
-                                    if (currentViewMode != VideoViewMode.POSTER_GRID) {
-                                        onChangeViewMode(activeChip, VideoViewMode.POSTER_GRID)
-                                    }
-                                },
-                                modifier = Modifier.testTag("video_menu_cols_$cols")
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Secondary contextual pills for Movies (quick sort) or My List (All / Watch Later / Favorites)
-            if (activeNavTab == VideoNavTab.MOVIES) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 2.dp)
-                        .blockParentModeSwipe()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val sortChips = listOf(
-                        Triple(SortOption.DATE, SortOrder.DESC, "Recently added"),
-                        Triple(SortOption.NAME, SortOrder.ASC, "Name"),
-                        Triple(SortOption.YEAR, SortOrder.DESC, "Year"),
-                        Triple(SortOption.DURATION, SortOrder.DESC, "Length")
-                    )
-                    sortChips.forEach { (option, order, label) ->
-                        val selected = uiState.sortOption == option
-                        LiquidGlassPill(
-                            selected = selected,
-                            onClick = { onSelectSortOption(option, order) },
-                            modifier = Modifier
-                                .height(30.dp)
-                                .testTag("movies_sort_${option.name.lowercase()}")
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (selected) glass.onSelectedContainer else glass.textPrimary,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 10.dp)
-                            )
-                        }
-                    }
-                }
-            } else if (activeNavTab == VideoNavTab.MY_LIST) {
+            // Contextual sub-filter pills for My List (All / Watch Later / Favorites)
+            if (activeNavTab == VideoNavTab.MY_LIST) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -705,7 +300,7 @@ fun VideosTabHub(
                     homeRows = collections.homeRows,
                     continueWatching = collections.continueWatching,
                     latestItems = latestItems,
-                    showLatestOnly = showLatestOnly,
+                    showLatestOnly = false,
                     hasAnyFilterActive = hasAnyFilterActive,
                     cardShape = currentCardShape,
                     viewMode = currentViewMode,
@@ -719,10 +314,7 @@ fun VideosTabHub(
                     selectedUris = selectedUris,
                     onToggleSelect = onToggleSelect,
                     onClearAllFilters = {
-                        showLatestOnly = false
-                        selectedQualityFilter = null
-                        selectedLanguageFilter = null
-                        onSelectVideoFilter(VideoFilterOption.ALL)
+                        onClearAllVideoFilters()
                         onSearchQueryChange("")
                     },
                     onRemoveContinueWatching = onRemoveContinueWatching,
@@ -731,7 +323,6 @@ fun VideosTabHub(
                     onOpenSettings = onOpenSettings,
                     onOpenExternalFile = onOpenExternalFile,
                     onSelectNavTab = { tab ->
-                        showLatestOnly = false
                         onSelectNavTab(tab)
                     },
                     onPushDetail = onPushDetail,
