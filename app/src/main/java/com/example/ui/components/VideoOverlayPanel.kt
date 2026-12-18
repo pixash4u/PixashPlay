@@ -45,6 +45,8 @@ import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInNew
@@ -237,6 +239,7 @@ fun VideoMoreMenuOverlay(
     uiState: VideoPlayerUiState,
     zoomScale: Float = 1f,
     onResetPinchZoom: () -> Unit = {},
+    onToggleLock: () -> Unit = {},
     onTakeScreenshot: () -> Unit,
     onCycleOrientation: () -> Unit,
     onOpenEffectsSheet: () -> Unit,
@@ -295,6 +298,20 @@ fun VideoMoreMenuOverlay(
         ) {
             // 1. PLAYBACK GROUP
             MoreMenuGroupHeader("Playback")
+            VideoMoreActionRow(
+                icon = if (uiState.isLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                label = if (uiState.isLocked) {
+                    stringResource(R.string.unlock_screen)
+                } else {
+                    stringResource(R.string.lock_screen)
+                },
+                checked = uiState.isLocked,
+                testTag = "video_more_lock_button",
+                onClick = {
+                    onDismiss()
+                    onToggleLock()
+                }
+            )
             VideoMoreActionRow(
                 icon = Icons.Rounded.Bedtime,
                 label = if (uiState.sleepTimerOption != SleepTimerOption.OFF) {

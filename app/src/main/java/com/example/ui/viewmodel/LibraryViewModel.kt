@@ -277,7 +277,8 @@ data class LibraryUiState(
     val holdMuteAbove4x: Boolean = true,
     val videoStartMode: VideoStartMode = VideoStartMode.PORTRAIT,
     val backMinimizesVideoToMiniPlayer: Boolean = true,
-    val videoMiniPlayerStyle: VideoMiniPlayerStyle = VideoMiniPlayerStyle.DOCKED
+    val videoMiniPlayerStyle: VideoMiniPlayerStyle = VideoMiniPlayerStyle.FLOATING,
+    val playVideoAudioInBackground: Boolean = false
 )
 
 @OptIn(FlowPreview::class)
@@ -947,7 +948,8 @@ class LibraryViewModel(
             holdMuteAbove4x = prefs.holdMuteAbove4x,
             videoStartMode = prefs.videoStartMode,
             backMinimizesVideoToMiniPlayer = prefs.backMinimizesVideoToMiniPlayer,
-            videoMiniPlayerStyle = prefs.videoMiniPlayerStyle
+            videoMiniPlayerStyle = prefs.videoMiniPlayerStyle,
+            playVideoAudioInBackground = prefs.playVideoAudioInBackground
         )
     }
         .flowOn(defaultDispatcher)
@@ -1900,6 +1902,10 @@ class LibraryViewModel(
 
     fun setVideoMiniPlayerStyle(style: VideoMiniPlayerStyle) {
         viewModelScope.launch { preferencesRepository.setVideoMiniPlayerStyle(style) }
+    }
+
+    fun setPlayVideoAudioInBackground(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setPlayVideoAudioInBackground(enabled) }
     }
 
     // Video Queue Operations

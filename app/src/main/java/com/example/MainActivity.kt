@@ -122,10 +122,13 @@ import com.example.ui.viewmodel.LyricsUiState
 import com.example.ui.viewmodel.PendingSystemAction
 import com.example.ui.viewmodel.PermissionAccess
 import com.example.ui.viewmodel.PermissionState
+import com.example.ui.viewmodel.SystemPipExitAction
 import com.example.ui.viewmodel.VideoPlayerUiState
 import com.example.ui.viewmodel.VideoPlayerViewModel
+import com.example.ui.viewmodel.decideSystemPipExitAction
 import com.example.ui.viewmodel.findMatchingVideoForAudio
 import com.example.util.CrashLogManager
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -356,8 +359,44 @@ private fun PixashRoot(
 
     // Playing any audio replaces the active video mini player with the audio mini player
     LaunchedEffect(audioState.isPlaying) {
-        if (audioState.isPlaying && videoViewModel.uiState.value.isMiniPlayerActive) {
+        if (audioState.isPlaying && !isVideoRouteActive && videoViewModel.uiState.value.mediaItem != null) {
             videoViewModel.closeMiniPlayer()
+        }
+    }
+
+    var wasInPipMode by remember { mutableStateOf(false) }
+    var pendingPipExitCheck by remember { mutableStateOf(false) }
+    var pipExitCheckJob by remember { mutableStateOf<Job?>(null) }
+
+    fun handleSystemPipExpanded() {
+        val currentRoute = navController.currentBackStackEntry?.destination?.route.orEmpty()
+        if (!currentRoute.contains("VideoPlayerRoute") && videoViewModel.uiState.value.mediaItem != null) {
+            videoViewModel.expandFromMiniPlayer()
+            navController.navigate(VideoPlayerRoute) { launchSingleTop = true }
+        }
+    }
+
+    LaunchedEffect(inPipMode) {
+        if (inPipMode) {
+            pipExitCheckJob?.cancel()
+            pipExitCheckJob = null
+            pendingPipExitCheck = false
+            wasInPipMode = true
+        } else if (wasInPipMode) {
+            wasInPipMode = false
+            pendingPipExitCheck = true
+            pipExitCheckJob?.cancel()
+            pipExitCheckJob = scope.launch {
+                delay(180L)
+                if (pendingPipExitCheck) {
+                    pendingPipExitCheck = false
+                    val isStarted = activity?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true
+                    when (decideSystemPipExitAction(isStarted)) {
+                        SystemPipExitAction.EXPANDED_TO_APP -> handleSystemPipExpanded()
+                        SystemPipExitAction.DISMISSED_BY_USER -> videoViewModel.onSystemPipDismissed()
+                    }
+                }
+            }
         }
     }
 
@@ -418,12 +457,26 @@ private fun PixashRoot(
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
         isAppForeground = true
         audioViewModel.setUiVisible(true)
+        if (pendingPipExitCheck) {
+            pendingPipExitCheck = false
+            pipExitCheckJob?.cancel()
+            pipExitCheckJob = null
+            handleSystemPipExpanded()
+        }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         isAppForeground = false
         audioViewModel.setUiVisible(false)
         audioViewModel.persistSessionNow()
-        videoViewModel.persistProgressNow()
+        if (pendingPipExitCheck) {
+            pendingPipExitCheck = false
+            pipExitCheckJob?.cancel()
+            pipExitCheckJob = null
+            videoViewModel.onSystemPipDismissed()
+        } else {
+            val enteringPip = activity?.isInPictureInPictureMode == true
+            videoViewModel.onAppBackgrounded(isEnteringSystemPip = enteringPip)
+        }
     }
 
     LaunchedEffect(navController) {
@@ -610,7 +663,7 @@ private fun PixashRoot(
         scope.launch {
             if (!libraryViewModel.verifyReadable(item.uri)) return@launch
             ensureNotificationPermissionForPlayback()
-            audioViewModel.pauseForVideo()
+            audioViewModel.pauseAndClearForVideo()
             val effectiveQueue = if (queue.any { it.uri == item.uri }) queue else listOf(item)
             val startIndex = effectiveQueue.indexOfFirst { it.uri == item.uri }.coerceAtLeast(0)
             videoViewModel.loadVideoQueue(effectiveQueue, startIndex)
@@ -815,6 +868,7 @@ private fun PixashRoot(
                         audioPositionMsFlow = audioViewModel.positionMs,
                         isVideoMiniPlayerActive = showVideoMiniPlayer,
                         hasDockedVideoMiniPlayer = hasDockedVideoMiniPlayer,
+                        hasActiveVideoSession = videoState.mediaItem != null,
                         hasExternalModalOpen = hasExternalModalOpen,
                         onSelectAppMode = libraryViewModel::selectAppMode,
                         onSelectAudioNavTab = libraryViewModel::selectAudioNavTab,
@@ -906,7 +960,12 @@ private fun PixashRoot(
                         onOpenNowPlaying = {
                             navController.navigate(NowPlayingRoute) { launchSingleTop = true }
                         },
-                        onToggleAudioPlayPause = audioViewModel::togglePlayPause,
+                        onToggleAudioPlayPause = {
+                            if (!audioState.isPlaying) {
+                                videoViewModel.closeMiniPlayer()
+                            }
+                            audioViewModel.togglePlayPause()
+                        },
                         onNextAudio = audioViewModel::next,
                         onSelectVideoFilter = libraryViewModel::setVideoFilter,
                         onSelectVideoQualityFilter = libraryViewModel::setVideoQualityFilter,
@@ -1042,7 +1101,12 @@ private fun PixashRoot(
                         lyricsState = lyricsState,
                         isFavorite = currentUri != null && currentUri in libraryState.favoriteUris,
                         onBack = { navController.popBackStack() },
-                        onTogglePlayPause = audioViewModel::togglePlayPause,
+                        onTogglePlayPause = {
+                            if (!audioState.isPlaying) {
+                                videoViewModel.closeMiniPlayer()
+                            }
+                            audioViewModel.togglePlayPause()
+                        },
                         onNext = audioViewModel::next,
                         onPrevious = audioViewModel::previous,
                         onSeekTo = audioViewModel::seekTo,
@@ -1168,7 +1232,8 @@ private fun PixashRoot(
                         onSetHoldMuteAbove4x = libraryViewModel::setHoldMuteAbove4x,
                         onSelectVideoStartMode = libraryViewModel::setVideoStartMode,
                         onSetBackMinimizesVideo = libraryViewModel::setBackMinimizesVideoToMiniPlayer,
-                        onSelectVideoMiniPlayerStyle = libraryViewModel::setVideoMiniPlayerStyle
+                        onSelectVideoMiniPlayerStyle = libraryViewModel::setVideoMiniPlayerStyle,
+                        onSetPlayVideoAudioInBackground = libraryViewModel::setPlayVideoAudioInBackground
                     )
                 }
 
@@ -1238,7 +1303,8 @@ private fun PixashRoot(
                         navController.navigate(VideoPlayerRoute) { launchSingleTop = true }
                     },
                     onTogglePlayPause = { videoViewModel.togglePlayPause() },
-                    onClose = { videoViewModel.closeMiniPlayer() }
+                    onClose = { videoViewModel.closeMiniPlayer() },
+                    onGeometryChanged = videoViewModel::updateFloatingMiniGeometry
                 )
             }
 

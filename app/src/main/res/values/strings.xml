@@ -158,6 +158,9 @@
     <string name="jump_to_time_hint">Enter time (hh:mm:ss or mm:ss)</string>
     <string name="night_mode">Night Mode</string>
     <string name="background_audio_play">Audio-Only Background</string>
+    <string name="play_video_audio_background">Play video audio in the background</string>
+    <string name="play_video_audio_background_desc">Keep playing video audio when leaving the app without Picture-in-Picture</string>
+    <string name="expand_mini_player">Expand mini player</string>
     <string name="switch_to_video">Switch to Video</string>
     <string name="stop_after_video">Stop After This Video</string>
     <string name="auto_pip">Auto Picture-in-Picture</string>

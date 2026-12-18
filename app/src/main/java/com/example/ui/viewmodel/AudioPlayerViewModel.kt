@@ -150,7 +150,11 @@ class AudioPlayerViewModel(
     }
 
     fun pauseForVideo() {
-        playbackController.pauseForVideo()
+        playbackController.pauseAndClearForVideo()
+    }
+
+    fun pauseAndClearForVideo() {
+        playbackController.pauseAndClearForVideo()
     }
 
     fun togglePlayPause() = playbackController.togglePlayPause()

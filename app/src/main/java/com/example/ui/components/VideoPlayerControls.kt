@@ -391,27 +391,31 @@ fun VideoCompactControlsOverlay(
                 modifier = Modifier.testTag("video_back_button")
             )
 
-            Spacer(Modifier.width(6.dp))
+            if (!isPortraitCompact) {
+                Spacer(Modifier.width(6.dp))
 
-            Text(
-                text = uiState.mediaItem?.title ?: "Video",
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    shadow = Shadow(
-                        color = Color.Black.copy(alpha = 0.72f),
-                        offset = Offset(0f, 1f),
-                        blurRadius = 4f
-                    )
-                ),
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("video_top_title")
-            )
+                Text(
+                    text = uiState.mediaItem?.title ?: "Video",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        shadow = Shadow(
+                            color = Color.Black.copy(alpha = 0.72f),
+                            offset = Offset(0f, 1f),
+                            blurRadius = 4f
+                        )
+                    ),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("video_top_title")
+                )
 
-            Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(4.dp))
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -1144,18 +1148,6 @@ private fun VideoSeekScrubberPanel(
 
         if (!isPortraitCompact) {
             bottomActionRow()
-        } else {
-            // Compact portrait bottom action row: Aspect ratio, Speed, Effects, More
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(40.dp)
-                    .testTag("video_portrait_bottom_action_row"),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                bottomActionRow()
-            }
         }
     }
 }

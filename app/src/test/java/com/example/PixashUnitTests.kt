@@ -2156,13 +2156,19 @@ class PixashUnitTests {
     fun portraitAndMiniPlayerDefaults_and_upNextCandidates_workCorrectly() {
         val prefs = UserPreferences()
         assertEquals(com.example.data.model.VideoStartMode.PORTRAIT, prefs.videoStartMode)
-        assertEquals(com.example.data.model.VideoMiniPlayerStyle.DOCKED, prefs.videoMiniPlayerStyle)
+        assertEquals(com.example.data.model.VideoMiniPlayerStyle.FLOATING, prefs.videoMiniPlayerStyle)
         assertTrue(prefs.backMinimizesVideoToMiniPlayer)
+        assertFalse(prefs.playVideoAudioInBackground)
+        assertTrue(prefs.floatingMiniAlignEnd)
+        assertTrue(prefs.floatingMiniAlignBottom)
+        assertEquals(0.45f, prefs.floatingMiniWidthFraction, 0.001f)
 
         val uiState = com.example.ui.viewmodel.VideoPlayerUiState()
         assertEquals(com.example.data.model.VideoStartMode.PORTRAIT, uiState.videoStartMode)
-        assertEquals(com.example.data.model.VideoMiniPlayerStyle.DOCKED, uiState.videoMiniPlayerStyle)
+        assertEquals(com.example.data.model.VideoMiniPlayerStyle.FLOATING, uiState.videoMiniPlayerStyle)
         assertTrue(uiState.backMinimizesToMiniPlayer)
+        assertFalse(uiState.playVideoAudioInBackground)
+        assertEquals(0.45f, uiState.floatingMiniWidthFraction, 0.001f)
         assertFalse(uiState.isFullscreen)
         assertFalse(uiState.isMiniPlayerActive)
 
@@ -2171,6 +2177,72 @@ class PixashUnitTests {
         assertFalse(shouldAllowVideoPip(autoPipEnabled = true, isPlaying = true, backgroundAudioOnly = true))
         assertFalse(shouldAllowVideoPip(autoPipEnabled = true, isPlaying = false, backgroundAudioOnly = false))
         assertFalse(shouldAllowVideoPip(autoPipEnabled = false, isPlaying = true, backgroundAudioOnly = false))
+
+        // Leaving app without PiP pauses by default unless background video audio is enabled
+        assertEquals(
+            com.example.ui.viewmodel.VideoBackgroundDecision.PAUSE_PLAYBACK,
+            com.example.ui.viewmodel.decideVideoBackgroundAction(
+                isEnteringSystemPip = false,
+                isPlaying = true,
+                backgroundAudioOnly = false,
+                playVideoAudioInBackground = false
+            )
+        )
+        assertEquals(
+            com.example.ui.viewmodel.VideoBackgroundDecision.SWITCH_TO_AUDIO_ONLY_BACKGROUND,
+            com.example.ui.viewmodel.decideVideoBackgroundAction(
+                isEnteringSystemPip = false,
+                isPlaying = true,
+                backgroundAudioOnly = false,
+                playVideoAudioInBackground = true
+            )
+        )
+        assertEquals(
+            com.example.ui.viewmodel.VideoBackgroundDecision.NONE,
+            com.example.ui.viewmodel.decideVideoBackgroundAction(
+                isEnteringSystemPip = true,
+                isPlaying = true,
+                backgroundAudioOnly = false,
+                playVideoAudioInBackground = false
+            )
+        )
+
+        // System PiP exit classifies expand vs user dismissal accurately
+        assertEquals(
+            com.example.ui.viewmodel.SystemPipExitAction.EXPANDED_TO_APP,
+            com.example.ui.viewmodel.decideSystemPipExitAction(isActivityStartedOrResumed = true)
+        )
+        assertEquals(
+            com.example.ui.viewmodel.SystemPipExitAction.DISMISSED_BY_USER,
+            com.example.ui.viewmodel.decideSystemPipExitAction(isActivityStartedOrResumed = false)
+        )
+
+        // Floating mini corner snap and edge flick stash
+        val topLeftSnap = com.example.ui.components.resolveFloatingMiniSnapAndStash(
+            curX = 40f,
+            curY = 30f,
+            boxW = 360f,
+            boxH = 202f,
+            containerW = 1000f,
+            containerH = 1600f,
+            velocityX = 0f
+        )
+        assertFalse(topLeftSnap.alignEnd)
+        assertFalse(topLeftSnap.alignBottom)
+        assertFalse(topLeftSnap.isEdgeStashed)
+
+        val rightFlickStash = com.example.ui.components.resolveFloatingMiniSnapAndStash(
+            curX = 500f,
+            curY = 1200f,
+            boxW = 360f,
+            boxH = 202f,
+            containerW = 1000f,
+            containerH = 1600f,
+            velocityX = 1200f
+        )
+        assertTrue(rightFlickStash.alignEnd)
+        assertTrue(rightFlickStash.alignBottom)
+        assertTrue(rightFlickStash.isEdgeStashed)
 
         fun mkVideo(id: Long, title: String, folder: String) = MediaItemModel(
             id = id,

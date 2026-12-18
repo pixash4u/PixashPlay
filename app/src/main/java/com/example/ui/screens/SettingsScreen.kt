@@ -204,6 +204,7 @@ fun SettingsScreen(
     onSelectVideoStartMode: (VideoStartMode) -> Unit = {},
     onSetBackMinimizesVideo: (Boolean) -> Unit = {},
     onSelectVideoMiniPlayerStyle: (VideoMiniPlayerStyle) -> Unit = {},
+    onSetPlayVideoAudioInBackground: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -304,6 +305,7 @@ fun SettingsScreen(
             onSelectVideoStartMode = onSelectVideoStartMode,
             onSetBackMinimizesVideo = onSetBackMinimizesVideo,
             onSelectVideoMiniPlayerStyle = onSelectVideoMiniPlayerStyle,
+            onSetPlayVideoAudioInBackground = onSetPlayVideoAudioInBackground,
             bottomPadding = 24.dp,
             modifier = Modifier
                 .weight(1f)
@@ -365,6 +367,7 @@ fun SettingsContent(
     onSelectVideoStartMode: (VideoStartMode) -> Unit = {},
     onSetBackMinimizesVideo: (Boolean) -> Unit = {},
     onSelectVideoMiniPlayerStyle: (VideoMiniPlayerStyle) -> Unit = {},
+    onSetPlayVideoAudioInBackground: (Boolean) -> Unit = {},
     bottomPadding: Dp = 24.dp,
     headerContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -1482,6 +1485,17 @@ fun SettingsContent(
                         checked = uiState.backMinimizesVideoToMiniPlayer,
                         onCheckedChange = onSetBackMinimizesVideo,
                         testTag = "settings_back_minimizes_video_switch"
+                    )
+
+                    HorizontalDivider(color = glass.dividerColor)
+
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.MusicNote,
+                        title = stringResource(R.string.play_video_audio_background),
+                        subtitle = stringResource(R.string.play_video_audio_background_desc),
+                        checked = uiState.playVideoAudioInBackground,
+                        onCheckedChange = onSetPlayVideoAudioInBackground,
+                        testTag = "settings_play_video_audio_bg_switch"
                     )
 
                     HorizontalDivider(color = glass.dividerColor)

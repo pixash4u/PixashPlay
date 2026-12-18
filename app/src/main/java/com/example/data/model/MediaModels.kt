@@ -624,8 +624,8 @@ enum class VideoStartMode(val label: String) {
 }
 
 enum class VideoMiniPlayerStyle(val label: String) {
-    DOCKED("Docked"),
-    FLOATING("Floating")
+    FLOATING("Floating"),
+    DOCKED("Docked")
 }
 
 

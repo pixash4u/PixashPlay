@@ -172,6 +172,7 @@ import com.example.ui.theme.LocalPixashColors
 import com.example.ui.theme.PixashCyan
 import com.example.ui.theme.VolumeBoostWarning
 import com.example.ui.theme.videoDarkGlassColors
+import com.example.ui.viewmodel.ExoPlayerSurfaceCoordinator
 import com.example.ui.viewmodel.OrientationMode
 import com.example.ui.viewmodel.VideoPlayerUiState
 import com.example.ui.viewmodel.VideoPlayerViewModel
@@ -223,7 +224,7 @@ fun VideoPlayerScreen(
             }
             else -> {
                 if (!uiState.backgroundAudioOnly) {
-                    viewModel.releasePlayer()
+                    viewModel.releasePlayer(clearMediaItem = true)
                 }
                 onBack()
             }
@@ -728,27 +729,34 @@ fun VideoPlayerScreen(
                                     ) as PlayerView).apply {
                                         useController = false
                                         subtitleView?.visibility = View.GONE
-                                        this.player = player
-                                        this.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+                                        ExoPlayerSurfaceCoordinator.attach(
+                                            player = player,
+                                            view = this,
+                                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+                                        )
                                         textureViewRef = videoSurfaceView as? TextureView
                                     }
                                 },
                                 update = { pv ->
-                                    if (pv.player !== player) pv.player = player
-                                    pv.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+                                    ExoPlayerSurfaceCoordinator.attach(
+                                        player = player,
+                                        view = pv,
+                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+                                    )
                                     textureViewRef = pv.videoSurfaceView as? TextureView
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                                         pv.setRenderEffect(null)
                                     }
                                 },
                                 onRelease = { pv ->
-                                    if (!currentMiniPlayerActive &&
+                                    val forceClear = !currentMiniPlayerActive &&
                                         !currentInPipMode &&
-                                        (currentBgAudioOnly || currentMediaItem == null) &&
-                                        pv.player === currentExoPlayer
-                                    ) {
-                                        pv.player = null
-                                    }
+                                        (currentBgAudioOnly || currentMediaItem == null)
+                                    ExoPlayerSurfaceCoordinator.detach(
+                                        view = pv,
+                                        player = currentExoPlayer,
+                                        forceClearSurface = forceClear
+                                    )
                                     textureViewRef = null
                                 },
                                 modifier = Modifier.fillMaxSize()
@@ -1768,6 +1776,7 @@ fun VideoPlayerScreen(
                         panX = 0f
                         panY = 0f
                     },
+                    onToggleLock = { viewModel.toggleLock() },
                     onTakeScreenshot = { viewModel.saveVideoScreenshot(textureViewRef) },
                     onCycleOrientation = { viewModel.cycleOrientation() },
                     onOpenEffectsSheet = { showVideoEffectsSheet = true },

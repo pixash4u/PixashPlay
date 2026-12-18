@@ -578,8 +578,43 @@ class PlaybackController(
     }
 
     fun pauseForVideo() {
-        mediaController?.let {
-            if (it.isPlaying) it.pause()
+        pauseAndClearForVideo()
+    }
+
+    fun pauseAndClearForVideo() {
+        val controller = mediaController
+        flushTrackedListening(controller, forceFlushTime = true)
+        trackedLastElapsedMs = 0L
+        stopTicker()
+        stopPersistenceTicker()
+        persistSessionNow()
+        if (controller != null) {
+            runCatching {
+                if (controller.isPlaying) controller.pause()
+                controller.clearMediaItems()
+            }
+        }
+        queueItems = emptyList()
+        _positionMs.value = 0L
+        _state.update {
+            it.copy(
+                currentItem = null,
+                queue = emptyList(),
+                currentIndex = 0,
+                isPlaying = false,
+                isBuffering = false,
+                positionMs = 0L,
+                durationMs = 0L,
+                errorMessage = null
+            )
+        }
+        runCatching {
+            val stopIntent = Intent(context, PixashPlaybackService::class.java).apply {
+                action = PixashPlaybackService.ACTION_SLEEP_STOP
+            }
+            context.startService(stopIntent)
+        }.onFailure {
+            runCatching { context.stopService(Intent(context, PixashPlaybackService::class.java)) }
         }
     }
 
@@ -885,23 +920,27 @@ class PlaybackController(
 
     private fun syncStateFromPlayer(controller: MediaController) {
         val index = controller.currentMediaItemIndex
-        val item = queueItems.getOrNull(index) ?: controller.currentMediaItem?.let { m ->
-            MediaItemModel(
-                id = m.mediaId.hashCode().toLong(),
-                uri = m.mediaId,
-                title = m.mediaMetadata.title?.toString() ?: "Audio Track",
-                artist = m.mediaMetadata.artist?.toString() ?: "Unknown Artist",
-                album = m.mediaMetadata.albumTitle?.toString() ?: "",
-                albumArtUri = m.mediaMetadata.artworkUri?.toString(),
-                durationMs = controller.duration.coerceAtLeast(0L),
-                sizeBytes = 0L,
-                dateAddedSec = 0L,
-                folderName = "",
-                folderPath = "",
-                mimeType = "audio/*",
-                isVideo = false,
-                formatLabel = "AUDIO"
-            )
+        val item = if (controller.mediaItemCount == 0) {
+            null
+        } else {
+            queueItems.getOrNull(index) ?: controller.currentMediaItem?.let { m ->
+                MediaItemModel(
+                    id = m.mediaId.hashCode().toLong(),
+                    uri = m.mediaId,
+                    title = m.mediaMetadata.title?.toString() ?: "Audio Track",
+                    artist = m.mediaMetadata.artist?.toString() ?: "Unknown Artist",
+                    album = m.mediaMetadata.albumTitle?.toString() ?: "",
+                    albumArtUri = m.mediaMetadata.artworkUri?.toString(),
+                    durationMs = controller.duration.coerceAtLeast(0L),
+                    sizeBytes = 0L,
+                    dateAddedSec = 0L,
+                    folderName = "",
+                    folderPath = "",
+                    mimeType = "audio/*",
+                    isVideo = false,
+                    formatLabel = "AUDIO"
+                )
+            }
         }
         val livePos = controller.currentPosition.coerceAtLeast(0L)
         _positionMs.value = livePos

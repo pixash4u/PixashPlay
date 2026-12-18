@@ -1545,10 +1545,11 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("video_overlay_close_button").performClick()
     composeTestRule.waitForIdle()
 
-    // Grouped More menu overlay keeps A-B repeat, Sleep, and Video Effects accessible
+    // Grouped More menu overlay keeps Lock, A-B repeat, Sleep, and Video Effects accessible
     composeTestRule.onNodeWithTag("video_more_menu_button").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("video_more_menu_sheet").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_more_lock_button").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("video_more_ab_set_a").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("video_more_ab_repeat_row", useUnmergedTree = true).assertExists()
     composeTestRule.onNodeWithTag("video_more_sleep_button").performScrollTo().assertIsDisplayed()
@@ -1578,7 +1579,7 @@ class ExampleRobolectricTest {
     )
     val nextVideo = sampleVideo.copy(id = 12L, uri = "content://media/external/video/12", title = "Inception (2010)")
 
-    var miniStyle by androidx.compose.runtime.mutableStateOf(com.example.data.model.VideoMiniPlayerStyle.DOCKED)
+    var miniStyle by androidx.compose.runtime.mutableStateOf(com.example.data.model.VideoMiniPlayerStyle.FLOATING)
     var fullscreenToggled by androidx.compose.runtime.mutableStateOf(false)
     var selectedUpNextUri by androidx.compose.runtime.mutableStateOf<String?>(null)
     val positionFlow = kotlinx.coroutines.flow.MutableStateFlow(120_000L)
@@ -1685,6 +1686,13 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
+    // Portrait compact video overlay omits top title and bottom icon row
+    composeTestRule.onNodeWithTag("video_top_title").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("video_portrait_bottom_action_row").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("video_back_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_tracks_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_pip_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_more_menu_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("video_fullscreen_toggle_button").performClick()
     assertTrue(fullscreenToggled)
 
@@ -1699,12 +1707,16 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("video_up_next_item_12").performScrollTo().performClick()
     assertEquals(nextVideo.uri, selectedUpNextUri)
 
-    composeTestRule.onNodeWithTag("video_mini_player_docked").assertIsDisplayed()
+    // Default YouTube-style floating mini player: no title, corner controls + external expand pill
+    composeTestRule.onNodeWithTag("video_mini_player_floating").assertIsDisplayed()
     composeTestRule.onNodeWithTag("video_mini_play_pause").assertIsDisplayed()
     composeTestRule.onNodeWithTag("video_mini_close").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_mini_expand").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_mini_title").assertDoesNotExist()
 
-    miniStyle = com.example.data.model.VideoMiniPlayerStyle.FLOATING
+    miniStyle = com.example.data.model.VideoMiniPlayerStyle.DOCKED
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("video_mini_player_floating").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_mini_player_docked").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_mini_title", useUnmergedTree = true).assertIsDisplayed()
   }
 }

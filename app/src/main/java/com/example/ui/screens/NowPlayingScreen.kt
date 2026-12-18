@@ -211,8 +211,13 @@ fun NowPlayingScreen(
 ) {
     BackHandler(onBack = onBack)
     val item = audioState.currentItem
+    LaunchedEffect(item == null) {
+        if (item == null) {
+            onBack()
+        }
+    }
     if (item == null) {
-        onBack()
+        Box(modifier = Modifier.fillMaxSize())
         return
     }
 

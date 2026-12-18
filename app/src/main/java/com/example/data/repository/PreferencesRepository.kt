@@ -132,7 +132,11 @@ data class UserPreferences(
     val holdMuteAbove4x: Boolean = true,
     val videoStartMode: VideoStartMode = VideoStartMode.PORTRAIT,
     val backMinimizesVideoToMiniPlayer: Boolean = true,
-    val videoMiniPlayerStyle: VideoMiniPlayerStyle = VideoMiniPlayerStyle.DOCKED
+    val videoMiniPlayerStyle: VideoMiniPlayerStyle = VideoMiniPlayerStyle.FLOATING,
+    val playVideoAudioInBackground: Boolean = false,
+    val floatingMiniAlignEnd: Boolean = true,
+    val floatingMiniAlignBottom: Boolean = true,
+    val floatingMiniWidthFraction: Float = 0.45f
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -220,6 +224,10 @@ class PreferencesRepository(private val context: Context) {
         val VIDEO_START_MODE = stringPreferencesKey("video_start_mode")
         val BACK_MINIMIZES_VIDEO_MINI = booleanPreferencesKey("back_minimizes_video_mini")
         val VIDEO_MINI_PLAYER_STYLE = stringPreferencesKey("video_mini_player_style")
+        val PLAY_VIDEO_AUDIO_BG = booleanPreferencesKey("play_video_audio_in_background")
+        val FLOATING_MINI_ALIGN_END = booleanPreferencesKey("floating_mini_align_end")
+        val FLOATING_MINI_ALIGN_BOTTOM = booleanPreferencesKey("floating_mini_align_bottom")
+        val FLOATING_MINI_WIDTH_FRAC = floatPreferencesKey("floating_mini_width_fraction")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.pixashDataStore.data.map { prefs ->
@@ -367,7 +375,11 @@ class PreferencesRepository(private val context: Context) {
             backMinimizesVideoToMiniPlayer = prefs[Keys.BACK_MINIMIZES_VIDEO_MINI] ?: true,
             videoMiniPlayerStyle = prefs[Keys.VIDEO_MINI_PLAYER_STYLE]?.let {
                 runCatching { VideoMiniPlayerStyle.valueOf(it) }.getOrNull()
-            } ?: VideoMiniPlayerStyle.DOCKED
+            } ?: VideoMiniPlayerStyle.FLOATING,
+            playVideoAudioInBackground = prefs[Keys.PLAY_VIDEO_AUDIO_BG] ?: false,
+            floatingMiniAlignEnd = prefs[Keys.FLOATING_MINI_ALIGN_END] ?: true,
+            floatingMiniAlignBottom = prefs[Keys.FLOATING_MINI_ALIGN_BOTTOM] ?: true,
+            floatingMiniWidthFraction = (prefs[Keys.FLOATING_MINI_WIDTH_FRAC] ?: 0.45f).coerceIn(0.35f, 0.65f)
         )
     }
 
@@ -793,6 +805,22 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setVideoMiniPlayerStyle(style: VideoMiniPlayerStyle) {
         context.pixashDataStore.edit { it[Keys.VIDEO_MINI_PLAYER_STYLE] = style.name }
+    }
+
+    suspend fun setPlayVideoAudioInBackground(enabled: Boolean) {
+        context.pixashDataStore.edit { it[Keys.PLAY_VIDEO_AUDIO_BG] = enabled }
+    }
+
+    suspend fun saveFloatingMiniGeometry(
+        alignEnd: Boolean,
+        alignBottom: Boolean,
+        widthFraction: Float
+    ) {
+        context.pixashDataStore.edit {
+            it[Keys.FLOATING_MINI_ALIGN_END] = alignEnd
+            it[Keys.FLOATING_MINI_ALIGN_BOTTOM] = alignBottom
+            it[Keys.FLOATING_MINI_WIDTH_FRAC] = widthFraction.coerceIn(0.35f, 0.65f)
+        }
     }
 }
 

@@ -103,6 +103,7 @@ fun LibraryScreen(
     audioPositionMsFlow: StateFlow<Long>? = null,
     isVideoMiniPlayerActive: Boolean = false,
     hasDockedVideoMiniPlayer: Boolean = false,
+    hasActiveVideoSession: Boolean = false,
     hasExternalModalOpen: Boolean = false,
     onSelectAppMode: (AppMode) -> Unit = {},
     onSelectAudioNavTab: (AudioNavTab) -> Unit = {},
@@ -615,7 +616,9 @@ fun LibraryScreen(
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    val hasAudioMiniBar = audioState.currentItem != null && !isVideoMiniPlayerActive
+                    val hasAudioMiniBar = audioState.currentItem != null &&
+                        !isVideoMiniPlayerActive &&
+                        !hasActiveVideoSession
                     val hasAnyMiniBar = hasAudioMiniBar || hasDockedVideoMiniPlayer
                     Column(
                         modifier = Modifier

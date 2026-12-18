@@ -390,6 +390,27 @@ class VideoBackgroundService : Service() {
             scheduleDebouncedStop(appCtx)
         }
 
+        fun stopImmediately(context: Context) {
+            val appCtx = context.applicationContext
+            val shouldStop = synchronized(stateLock) {
+                PixashVideoSessionBridge.isPlaying = false
+                PixashVideoSessionBridge.isAudioOnlyMode = false
+                lastSignature = null
+                val hadPending = pendingStopRunnable != null
+                cancelPendingStopLocked()
+                isForegroundActive.getAndSet(false) || hadPending
+            }
+            if (!shouldStop) return
+            runCatching {
+                val stopIntent = Intent(appCtx, VideoBackgroundService::class.java).apply {
+                    action = ACTION_STOP_SERVICE_ONLY
+                }
+                appCtx.startService(stopIntent)
+            }.onFailure {
+                runCatching { appCtx.stopService(Intent(appCtx, VideoBackgroundService::class.java)) }
+            }
+        }
+
         private fun cancelPendingStop() {
             synchronized(stateLock) {
                 cancelPendingStopLocked()

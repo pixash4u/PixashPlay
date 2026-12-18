@@ -109,9 +109,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.media3.ui.PlayerView
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.lang.ref.WeakReference
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -611,11 +613,91 @@ data class VideoPlayerUiState(
     val queuePositionLabel: String = "",
     val videoStartMode: VideoStartMode = VideoStartMode.PORTRAIT,
     val backMinimizesToMiniPlayer: Boolean = true,
-    val videoMiniPlayerStyle: VideoMiniPlayerStyle = VideoMiniPlayerStyle.DOCKED,
+    val videoMiniPlayerStyle: VideoMiniPlayerStyle = VideoMiniPlayerStyle.FLOATING,
+    val playVideoAudioInBackground: Boolean = false,
+    val floatingMiniAlignEnd: Boolean = true,
+    val floatingMiniAlignBottom: Boolean = true,
+    val floatingMiniWidthFraction: Float = 0.45f,
     val isFullscreen: Boolean = false,
     val isMiniPlayerActive: Boolean = false,
     val upNextVideos: List<UpNextVideoItem> = emptyList()
 )
+
+enum class VideoBackgroundDecision {
+    NONE,
+    SWITCH_TO_AUDIO_ONLY_BACKGROUND,
+    PAUSE_PLAYBACK
+}
+
+fun decideVideoBackgroundAction(
+    isEnteringSystemPip: Boolean,
+    isPlaying: Boolean,
+    backgroundAudioOnly: Boolean,
+    playVideoAudioInBackground: Boolean
+): VideoBackgroundDecision {
+    if (isEnteringSystemPip || backgroundAudioOnly || !isPlaying) {
+        return VideoBackgroundDecision.NONE
+    }
+    return if (playVideoAudioInBackground) {
+        VideoBackgroundDecision.SWITCH_TO_AUDIO_ONLY_BACKGROUND
+    } else {
+        VideoBackgroundDecision.PAUSE_PLAYBACK
+    }
+}
+
+enum class SystemPipExitAction {
+    EXPANDED_TO_APP,
+    DISMISSED_BY_USER
+}
+
+fun decideSystemPipExitAction(
+    isActivityStartedOrResumed: Boolean
+): SystemPipExitAction = if (isActivityStartedOrResumed) {
+    SystemPipExitAction.EXPANDED_TO_APP
+} else {
+    SystemPipExitAction.DISMISSED_BY_USER
+}
+
+@OptIn(UnstableApi::class)
+object ExoPlayerSurfaceCoordinator {
+    private var activePlayerRef: WeakReference<ExoPlayer> = WeakReference(null)
+    private var activeViewRef: WeakReference<PlayerView> = WeakReference(null)
+
+    fun attach(player: ExoPlayer?, view: PlayerView, resizeMode: Int) {
+        view.resizeMode = resizeMode
+        if (player == null) return
+        val oldView = activeViewRef.get()
+        val prevPlayer = activePlayerRef.get()
+        if (oldView === view && prevPlayer === player && view.player === player) {
+            return
+        }
+        if (oldView != null && oldView !== view && prevPlayer === player) {
+            PlayerView.switchTargetView(player, oldView, view)
+        } else {
+            view.player = player
+        }
+        activePlayerRef = WeakReference(player)
+        activeViewRef = WeakReference(view)
+    }
+
+    fun detach(view: PlayerView, player: ExoPlayer?, forceClearSurface: Boolean) {
+        val curView = activeViewRef.get()
+        if (curView === view) {
+            if (forceClearSurface) {
+                view.player = null
+                activeViewRef = WeakReference(null)
+            }
+        } else if (player != null && view.player === player && activePlayerRef.get() !== player) {
+            view.player = null
+        }
+    }
+
+    fun clearAll() {
+        runCatching { activeViewRef.get()?.player = null }
+        activeViewRef = WeakReference(null)
+        activePlayerRef = WeakReference(null)
+    }
+}
 
 @Immutable
 data class UpNextVideoItem(
@@ -872,6 +954,10 @@ class VideoPlayerViewModel(
                         videoStartMode = prefs.videoStartMode,
                         backMinimizesToMiniPlayer = prefs.backMinimizesVideoToMiniPlayer,
                         videoMiniPlayerStyle = prefs.videoMiniPlayerStyle,
+                        playVideoAudioInBackground = prefs.playVideoAudioInBackground,
+                        floatingMiniAlignEnd = prefs.floatingMiniAlignEnd,
+                        floatingMiniAlignBottom = prefs.floatingMiniAlignBottom,
+                        floatingMiniWidthFraction = prefs.floatingMiniWidthFraction.coerceIn(0.35f, 0.65f),
                         decoderDetailLabel = computeDecoderDetailLabel(
                             isCompat = it.isUsingCompatibilityEngine,
                             mode = sessionDecoderOverride ?: prefs.videoDecoderMode
@@ -1037,11 +1123,58 @@ class VideoPlayerViewModel(
     }
 
     fun closeMiniPlayer() {
-        releasePlayer()
+        releasePlayer(clearMediaItem = true)
+    }
+
+    fun onSystemPipDismissed() {
+        releasePlayer(clearMediaItem = true)
+    }
+
+    fun onAppBackgrounded(isEnteringSystemPip: Boolean) {
+        val state = _uiState.value
+        if (state.mediaItem == null) return
+        when (
+            decideVideoBackgroundAction(
+                isEnteringSystemPip = isEnteringSystemPip,
+                isPlaying = state.isPlaying,
+                backgroundAudioOnly = state.backgroundAudioOnly,
+                playVideoAudioInBackground = state.playVideoAudioInBackground
+            )
+        ) {
+            VideoBackgroundDecision.SWITCH_TO_AUDIO_ONLY_BACKGROUND -> {
+                persistProgressNow()
+                setBackgroundAudioOnly(true)
+            }
+            VideoBackgroundDecision.PAUSE_PLAYBACK -> {
+                pauseActiveEngine()
+                persistProgressNow()
+            }
+            VideoBackgroundDecision.NONE -> {
+                if (!isEnteringSystemPip) {
+                    persistProgressNow()
+                }
+            }
+        }
+    }
+
+    fun updateFloatingMiniGeometry(
+        alignEnd: Boolean,
+        alignBottom: Boolean,
+        widthFraction: Float
+    ) {
+        val clampedFrac = widthFraction.coerceIn(0.35f, 0.65f)
         _uiState.update {
             it.copy(
-                isMiniPlayerActive = false,
-                mediaItem = null
+                floatingMiniAlignEnd = alignEnd,
+                floatingMiniAlignBottom = alignBottom,
+                floatingMiniWidthFraction = clampedFrac
+            )
+        }
+        viewModelScope.launch {
+            preferencesRepository.saveFloatingMiniGeometry(
+                alignEnd = alignEnd,
+                alignBottom = alignBottom,
+                widthFraction = clampedFrac
             )
         }
     }
@@ -1798,6 +1931,8 @@ class VideoPlayerViewModel(
         releaseLoudnessEnhancer()
         activePlayerListener?.let { currentPlayer.removeListener(it) }
         activePlayerListener = null
+        ExoPlayerSurfaceCoordinator.clearAll()
+        runCatching { currentPlayer.clearVideoSurface() }
         currentPlayer.release()
         _exoPlayer = null
         exoShaderEffectAttached = false
@@ -3944,14 +4079,13 @@ class VideoPlayerViewModel(
 
     fun stopBackgroundPlayIfActive() {
         val state = _uiState.value
-        if (state.isMiniPlayerActive) {
+        if (state.isMiniPlayerActive ||
+            state.mediaItem != null ||
+            state.backgroundAudioOnly ||
+            _exoPlayer?.isPlaying == true ||
+            compatController?.isPlaying() == true
+        ) {
             closeMiniPlayer()
-            return
-        }
-        if (state.backgroundAudioOnly || _exoPlayer?.isPlaying == true || compatController?.isPlaying() == true) {
-            setBackgroundAudioOnly(false)
-            pauseActiveEngine()
-            VideoBackgroundService.stop(appContext)
         }
     }
 
@@ -4374,7 +4508,7 @@ class VideoPlayerViewModel(
         }
     }
 
-    fun releasePlayer() {
+    fun releasePlayer(clearMediaItem: Boolean = false) {
         endHoldSpeedInternal(restorePlayback = false)
         persistProgressNow()
         cancelTrackedJob(compatEffectsSyncJob, "compatEffectsSyncJob")
@@ -4400,12 +4534,14 @@ class VideoPlayerViewModel(
         if (PixashVideoSessionBridge.callbacks === bridgeCallbacks) {
             PixashVideoSessionBridge.callbacks = null
         }
-        VideoBackgroundService.stop(appContext)
+        VideoBackgroundService.stopImmediately(appContext)
         releaseLoudnessEnhancer()
         activePlayerListener?.let { listener ->
             _exoPlayer?.removeListener(listener)
         }
         activePlayerListener = null
+        ExoPlayerSurfaceCoordinator.clearAll()
+        runCatching { _exoPlayer?.clearVideoSurface() }
         _exoPlayer?.release()
         _exoPlayer = null
         exoShaderEffectAttached = false
@@ -4418,8 +4554,10 @@ class VideoPlayerViewModel(
         triedAudioTrackKeys.clear()
         _uiState.update {
             it.copy(
+                mediaItem = if (clearMediaItem) null else it.mediaItem,
                 backgroundAudioOnly = false,
                 isMiniPlayerActive = false,
+                isInPipMode = false,
                 isPlaying = false,
                 isBuffering = false,
                 isHoldSpeedActive = false,
@@ -4431,7 +4569,7 @@ class VideoPlayerViewModel(
                 stopAfterThisVideo = false,
                 sleepTimerOption = SleepTimerOption.OFF,
                 sleepRemainingSeconds = 0,
-                upNextVideos = emptyList()
+                upNextVideos = if (clearMediaItem) emptyList() else it.upNextVideos
             )
         }
     }
