@@ -10,6 +10,7 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Rational
 import android.view.LayoutInflater
+import android.view.OrientationEventListener
 import android.view.TextureView
 import android.view.View
 import android.view.WindowManager
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -139,6 +141,7 @@ import com.example.data.model.AspectRatioMode
 import com.example.data.model.HOLD_TO_SPEED_STEPS
 import com.example.data.model.MediaItemModel
 import com.example.data.model.VideoDecoderMode
+import com.example.data.model.VideoStartMode
 import com.example.data.model.formatDuration
 import com.example.data.model.formatHoldSpeedLabel
 import com.example.data.model.normalizeHoldSpeedStep
@@ -158,6 +161,7 @@ import com.example.ui.components.VideoClearGlassSurface
 import com.example.ui.components.VideoCompactControlsOverlay
 import com.example.ui.components.VideoEffectsSheet
 import com.example.ui.components.VideoMoreMenuOverlay
+import com.example.ui.components.VideoPortraitDetailSection
 import com.example.ui.components.VideoQueueBottomSheet
 import com.example.ui.components.VideoSleepTimerDialog
 import com.example.ui.components.VideoSpeedSheet
@@ -189,7 +193,8 @@ const val VIDEO_CONTROLS_AUTO_HIDE_MS: Long = 3_000L
 private enum class GestureHudType {
     BRIGHTNESS,
     VOLUME,
-    SEEK
+    SEEK,
+    MINIMIZE
 }
 
 @OptIn(UnstableApi::class)
@@ -204,11 +209,25 @@ fun VideoPlayerScreen(
     onDeleteVideo: (MediaItemModel) -> Unit = {},
     onSetAsRingtone: ((MediaItemModel) -> Unit)? = null
 ) {
-    val handleBack = {
-        if (!uiState.backgroundAudioOnly) {
-            viewModel.releasePlayer()
+    val handleBack: () -> Unit = {
+        when {
+            uiState.isPlaying &&
+                uiState.backMinimizesToMiniPlayer &&
+                !uiState.backgroundAudioOnly &&
+                !uiState.isInPipMode -> {
+                viewModel.minimizeToMiniPlayer()
+                onBack()
+            }
+            uiState.isFullscreen && uiState.videoStartMode == VideoStartMode.PORTRAIT -> {
+                viewModel.exitFullscreen()
+            }
+            else -> {
+                if (!uiState.backgroundAudioOnly) {
+                    viewModel.releasePlayer()
+                }
+                onBack()
+            }
         }
-        onBack()
     }
 
     BackHandler(onBack = handleBack)
@@ -335,13 +354,23 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Immersive full-screen system bars
+    val isPortraitLayout = !uiState.isFullscreen && !uiState.isInPipMode
+
+    // System bars: visible in Portrait layout, hidden in Fullscreen landscape / PiP
+    LaunchedEffect(uiState.isFullscreen, uiState.isInPipMode, activity, view) {
+        val window = activity?.window ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, view)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (uiState.isFullscreen || uiState.isInPipMode) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
     DisposableEffect(activity, view) {
         val window = activity?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-        controller?.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller?.hide(WindowInsetsCompat.Type.systemBars())
         onDispose {
             controller?.show(WindowInsetsCompat.Type.systemBars())
             window?.attributes = window?.attributes?.apply {
@@ -350,76 +379,76 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Orientation lock
-    DisposableEffect(uiState.orientationMode, activity) {
-        activity?.requestedOrientation = when (uiState.orientationMode) {
-            OrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
-            OrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            OrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    // Orientation lock matching active Portrait vs Fullscreen Landscape layout
+    DisposableEffect(uiState.isFullscreen, uiState.orientationMode, uiState.isInPipMode, activity) {
+        activity?.requestedOrientation = when {
+            uiState.isInPipMode -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            uiState.isFullscreen -> when (uiState.orientationMode) {
+                OrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                OrientationMode.AUTO, OrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+            else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
         onDispose {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
-    // Android 12+ Auto PiP state sync & guaranteed cleanup when leaving VideoPlayerScreen
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && activity != null) {
-        DisposableEffect(
-            activity,
-            uiState.autoPipEnabled,
-            uiState.isPlaying,
-            uiState.backgroundAudioOnly,
-            uiState.videoWidth,
-            uiState.videoHeight
-        ) {
-            val autoEnter = shouldAllowVideoPip(
-                autoPipEnabled = uiState.autoPipEnabled,
-                isPlaying = uiState.isPlaying,
-                backgroundAudioOnly = uiState.backgroundAudioOnly
-            )
-            runCatching {
-                activity.setPictureInPictureParams(
-                    buildPipParams(uiState.videoWidth, uiState.videoHeight, null, autoEnter = autoEnter)
-                )
-            }
-            onDispose {
-                runCatching {
-                    activity.setPictureInPictureParams(
-                        buildPipParams(16, 9, null, autoEnter = false)
-                    )
+    // YouTube-style physical rotation listener when system auto-rotate is enabled
+    var pendingSensorLandscape by remember { mutableStateOf<Boolean?>(null) }
+    var lastCommittedSensorLandscape by remember { mutableStateOf<Boolean?>(null) }
+    DisposableEffect(context, uiState.isInPipMode, uiState.errorMessage) {
+        if (uiState.isInPipMode || uiState.errorMessage != null) {
+            return@DisposableEffect onDispose {}
+        }
+        val listener = object : OrientationEventListener(context) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation == ORIENTATION_UNKNOWN) return
+                val autoRotateOn = runCatching {
+                    Settings.System.getInt(
+                        context.contentResolver,
+                        Settings.System.ACCELEROMETER_ROTATION,
+                        0
+                    ) == 1
+                }.getOrDefault(false)
+                if (!autoRotateOn) {
+                    pendingSensorLandscape = null
+                    return
+                }
+                val sensorLandscape: Boolean? = when (orientation) {
+                    in 65..115, in 245..295 -> true
+                    in 0..25, in 335..360, in 155..205 -> false
+                    else -> null
+                }
+                if (sensorLandscape != null) {
+                    pendingSensorLandscape = sensorLandscape
                 }
             }
         }
+        if (listener.canDetectOrientation()) {
+            listener.enable()
+        }
+        onDispose {
+            listener.disable()
+        }
     }
-
-    // Pre-Android 12 Auto PiP on user leave (strictly video playback only)
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && activity != null) {
-        DisposableEffect(
-            activity,
-            uiState.isPlaying,
-            uiState.autoPipEnabled,
-            uiState.backgroundAudioOnly,
-            uiState.videoWidth,
-            uiState.videoHeight
-        ) {
-            val listener = Runnable {
-                if (shouldAllowVideoPip(
-                        autoPipEnabled = uiState.autoPipEnabled,
-                        isPlaying = uiState.isPlaying,
-                        backgroundAudioOnly = uiState.backgroundAudioOnly
-                    )
-                ) {
-                    val params = buildPipParams(uiState.videoWidth, uiState.videoHeight, null, false)
-                    runCatching { activity.enterPictureInPictureMode(params) }
-                }
-            }
-            activity.addOnUserLeaveHintListener(listener)
-            onDispose { activity.removeOnUserLeaveHintListener(listener) }
+    LaunchedEffect(pendingSensorLandscape) {
+        val target = pendingSensorLandscape ?: return@LaunchedEffect
+        delay(220L)
+        val previous = lastCommittedSensorLandscape
+        lastCommittedSensorLandscape = target
+        if (previous != null && previous != target) {
+            viewModel.syncLayoutWithAutoRotate(target)
         }
     }
 
     val currentIsLocked by rememberUpdatedState(uiState.isLocked)
     val currentIsPlaying by rememberUpdatedState(uiState.isPlaying)
+    val currentIsPortraitLayout by rememberUpdatedState(isPortraitLayout)
+    val currentMiniPlayerActive by rememberUpdatedState(uiState.isMiniPlayerActive)
+    val currentInPipMode by rememberUpdatedState(uiState.isInPipMode)
+    val currentBgAudioOnly by rememberUpdatedState(uiState.backgroundAudioOnly)
+    val currentMediaItem by rememberUpdatedState(uiState.mediaItem)
     val currentPositionMsProvider by rememberUpdatedState { viewModel.positionMsFlow.value }
     val resolvedDurationMs = maxOf(
         uiState.durationMs.takeIf { it > 0L } ?: 0L,
@@ -489,7 +518,7 @@ fun VideoPlayerScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(if (isPortraitLayout) MaterialTheme.colorScheme.background else Color.Black)
             .focusRequester(playerFocusRequester)
             .focusable()
             .onPreviewKeyEvent { keyEvent ->
@@ -548,8 +577,23 @@ fun VideoPlayerScreen(
                 }
             }
     ) {
-        // Video Stage
-        Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            val stageBoxModifier = if (isPortraitLayout) {
+                Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black)
+                    .statusBarsPadding()
+                    .aspectRatio(16f / 9f)
+                    .testTag("video_portrait_stage")
+            } else {
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .testTag("video_fullscreen_stage")
+            }
+            Box(modifier = stageBoxModifier) {
+                // Video Stage
+                Box(modifier = Modifier.fillMaxSize()) {
             if (!uiState.backgroundAudioOnly) {
 
                 BoxWithConstraints(
@@ -674,6 +718,7 @@ fun VideoPlayerScreen(
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else if (player != null) {
+                            val currentExoPlayer by rememberUpdatedState(player)
                             AndroidView(
                                 factory = { ctx ->
                                     (LayoutInflater.from(ctx).inflate(
@@ -697,7 +742,13 @@ fun VideoPlayerScreen(
                                     }
                                 },
                                 onRelease = { pv ->
-                                    pv.player = null
+                                    if (!currentMiniPlayerActive &&
+                                        !currentInPipMode &&
+                                        (currentBgAudioOnly || currentMediaItem == null) &&
+                                        pv.player === currentExoPlayer
+                                    ) {
+                                        pv.player = null
+                                    }
                                     textureViewRef = null
                                 },
                                 modifier = Modifier.fillMaxSize()
@@ -787,15 +838,16 @@ fun VideoPlayerScreen(
             }
         } // end Video Stage
 
-        // ONE Unified Gesture Detector (Hold-to-Speed + Vertical Slide, Horizontal Seek, Left Brightness, Right Volume/200%, Pinch 1x-3x, Single/Accumulating Double Tap)
+        // ONE Unified Gesture Detector (Hold-to-Speed + Vertical Slide, Horizontal Seek, Left Brightness, Right Volume/200%, Portrait Swipe-Down Minimize, Pinch 1x-3x, Single/Accumulating Double Tap)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("video_gesture_surface")
                 .pointerInput(Unit) {
                     val horizontalEdgeGuardPx = 22.dp.toPx()
-                    val verticalEdgeGuardPx = 18.dp.toPx()
+                    val verticalEdgeGuardPx = 10.dp.toPx()
                     val holdSlideStepPx = 54.dp.toPx()
+                    val minimizeDragThresholdPx = 58.dp.toPx()
                     coroutineScope {
                         var pendingSingleTapJob: Job? = null
                         var lastTapUpTimeMs = 0L
@@ -861,6 +913,11 @@ fun VideoPlayerScreen(
                                         if (isHoldSpeedTriggered) {
                                             isHoldSpeedTriggered = false
                                             viewModel.endHoldSpeed()
+                                        } else if (dragMode == GestureHudType.MINIMIZE && !isPinching) {
+                                            if (totalDy >= minimizeDragThresholdPx) {
+                                                viewModel.minimizeToMiniPlayer()
+                                                onBack()
+                                            }
                                         } else if (dragMode == GestureHudType.SEEK && !isPinching) {
                                             viewModel.seekTo(seekPreviewMs)
                                         } else if (!movedBeyondSlop && !isPinching && dragMode == null) {
@@ -1009,16 +1066,30 @@ fun VideoPlayerScreen(
                                                     seekDeltaMs = preview.deltaMs
                                                 }
                                             } else {
-                                                dragMode = if (startX < liveWidth / 2f) {
-                                                    if (gestureBrightnessOn) GestureHudType.BRIGHTNESS else null
-                                                } else {
-                                                    if (gestureVolumeOn) GestureHudType.VOLUME else null
+                                                val xFrac = (startX / liveWidth).coerceIn(0f, 1f)
+                                                dragMode = when {
+                                                    currentIsPortraitLayout && totalDy > 0f && xFrac in 0.25f..0.75f ->
+                                                        GestureHudType.MINIMIZE
+                                                    currentIsPortraitLayout -> when {
+                                                        xFrac < 0.25f && gestureBrightnessOn -> GestureHudType.BRIGHTNESS
+                                                        xFrac > 0.75f && gestureVolumeOn -> GestureHudType.VOLUME
+                                                        totalDy > 0f -> GestureHudType.MINIMIZE
+                                                        else -> null
+                                                    }
+                                                    else -> if (startX < liveWidth / 2f) {
+                                                        if (gestureBrightnessOn) GestureHudType.BRIGHTNESS else null
+                                                    } else {
+                                                        if (gestureVolumeOn) GestureHudType.VOLUME else null
+                                                    }
                                                 }
                                             }
                                             activeHud = dragMode
                                         }
 
                                         when (dragMode) {
+                                            GestureHudType.MINIMIZE -> {
+                                                change.consume()
+                                            }
                                             GestureHudType.BRIGHTNESS -> {
                                                 val delta = -stepDelta.y / (liveHeight * 0.7f)
                                                 brightnessLevel = (brightnessLevel + delta).coerceIn(0.02f, 1f)
@@ -1138,6 +1209,31 @@ fun VideoPlayerScreen(
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
                         )
                     }
+                    GestureHudType.MINIMIZE -> VideoClearGlassSurface(
+                        shape = RoundedCornerShape(50),
+                        highlighted = true,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .testTag("video_minimize_hud")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = glass.accentGlow,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.minimize_to_mini_player),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White
+                            )
+                        }
+                    }
                     null -> Unit
                 }
 
@@ -1200,8 +1296,8 @@ fun VideoPlayerScreen(
                         highlighted = true,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .statusBarsPadding()
-                            .padding(top = 56.dp)
+                            .then(if (!isPortraitLayout) Modifier.statusBarsPadding() else Modifier)
+                            .padding(top = if (isPortraitLayout) 44.dp else 56.dp)
                             .testTag("video_hold_speed_pill")
                     ) {
                         Row(
@@ -1234,8 +1330,8 @@ fun VideoPlayerScreen(
                         highlighted = true,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .statusBarsPadding()
-                            .padding(top = 56.dp)
+                            .then(if (!isPortraitLayout) Modifier.statusBarsPadding() else Modifier)
+                            .padding(top = if (isPortraitLayout) 44.dp else 56.dp)
                             .testTag("video_top_glass_toast")
                     ) {
                         Text(
@@ -1250,14 +1346,14 @@ fun VideoPlayerScreen(
                 }
 
                 // Resume Banner
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = uiState.showResumeBanner && !uiState.isLocked && topToastText == null,
                     enter = fadeIn(tween(180)),
                     exit = fadeOut(tween(180)),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .statusBarsPadding()
-                        .padding(top = 56.dp)
+                        .then(if (!isPortraitLayout) Modifier.statusBarsPadding() else Modifier)
+                        .padding(top = if (isPortraitLayout) 44.dp else 56.dp)
                 ) {
                     VideoClearGlassSurface(shape = RoundedCornerShape(50), highlighted = true) {
                         Row(
@@ -1283,8 +1379,8 @@ fun VideoPlayerScreen(
                         highlighted = true,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .statusBarsPadding()
-                            .padding(top = 56.dp, end = 14.dp)
+                            .then(if (!isPortraitLayout) Modifier.statusBarsPadding() else Modifier)
+                            .padding(top = if (isPortraitLayout) 44.dp else 56.dp, end = 14.dp)
                             .height(32.dp)
                             .testTag("reset_pinch_zoom_pill")
                     ) {
@@ -1324,7 +1420,7 @@ fun VideoPlayerScreen(
                 }
 
                 // Compact Dark Control Overlay
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = (controlsVisible || uiState.backgroundAudioOnly) && !uiState.isLocked,
                     enter = fadeIn(tween(180)),
                     exit = fadeOut(tween(180))
@@ -1359,11 +1455,20 @@ fun VideoPlayerScreen(
                         onOpenToolsSheet = { showToolsSheet = true },
                         onOpenJumpDialog = { showJumpDialog = true },
                         onEnterPip = {
-                            if (activity != null) {
-                                if (uiState.backgroundAudioOnly) viewModel.setBackgroundAudioOnly(false)
-                                val params = buildPipParams(uiState.videoWidth, uiState.videoHeight, null, false)
-                                runCatching { activity.enterPictureInPictureMode(params) }
-                            }
+                            triggerSystemPip(
+                                activity = activity,
+                                videoWidth = uiState.videoWidth,
+                                videoHeight = uiState.videoHeight,
+                                backgroundAudioOnly = uiState.backgroundAudioOnly,
+                                onExitAudioOnly = { viewModel.setBackgroundAudioOnly(false) }
+                            )
+                        },
+                        isPortraitCompact = isPortraitLayout,
+                        isFullscreen = uiState.isFullscreen,
+                        onToggleFullscreen = { viewModel.toggleFullscreen() },
+                        onMinimizeToMiniPlayer = {
+                            viewModel.minimizeToMiniPlayer()
+                            onBack()
                         },
                         onShowTooltip = { tip -> quickTooltipText = tip },
                         onInteraction = { controlsInteractionTick += 1 }
@@ -1630,6 +1735,23 @@ fun VideoPlayerScreen(
                     }
                 }
         } // end !isInPipMode
+            } // end stageBoxModifier Box
+
+            if (isPortraitLayout) {
+                VideoPortraitDetailSection(
+                    uiState = uiState,
+                    resolvedDurationMs = resolvedDurationMs,
+                    onOpenTracks = { showTracksSheet = true },
+                    onOpenSpeed = { showSpeedSheet = true },
+                    onOpenEffects = { showVideoEffectsSheet = true },
+                    onOpenSleepTimer = { showSleepDialog = true },
+                    onOpenMore = { showMoreMenu = true },
+                    onOpenMediaInfo = { showMediaInfoDialog = true },
+                    onSelectUpNext = { nextVideo -> viewModel.playUpNextVideo(nextVideo) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        } // end outer Column
 
         // Overlay Panels Layer (above video & controls overlay so menus never hide behind controls)
         Box(
@@ -1667,6 +1789,15 @@ fun VideoPlayerScreen(
                         viewModel.setDecoderMode(nextMode)
                     },
                     onToggleAutoPip = { viewModel.setAutoPipEnabled(!uiState.autoPipEnabled) },
+                    onPopOutPip = {
+                        triggerSystemPip(
+                            activity = activity,
+                            videoWidth = uiState.videoWidth,
+                            videoHeight = uiState.videoHeight,
+                            backgroundAudioOnly = uiState.backgroundAudioOnly,
+                            onExitAudioOnly = { viewModel.setBackgroundAudioOnly(false) }
+                        )
+                    },
                     onToggleCompatibilityEngine = {
                         if (uiState.isUsingCompatibilityEngine) {
                             viewModel.switchToStandardExoPlayer()
@@ -2049,7 +2180,22 @@ fun shouldAllowVideoPip(
     isVideoScreenOpen: Boolean = true
 ): Boolean = isVideoScreenOpen && autoPipEnabled && isPlaying && !backgroundAudioOnly
 
-private fun buildPipParams(
+fun triggerSystemPip(
+    activity: ComponentActivity?,
+    videoWidth: Int,
+    videoHeight: Int,
+    backgroundAudioOnly: Boolean = false,
+    onExitAudioOnly: (() -> Unit)? = null
+) {
+    if (activity == null) return
+    if (backgroundAudioOnly) {
+        onExitAudioOnly?.invoke()
+    }
+    val params = buildPipParams(videoWidth, videoHeight, null, false)
+    runCatching { activity.enterPictureInPictureMode(params) }
+}
+
+fun buildPipParams(
     videoWidth: Int,
     videoHeight: Int,
     sourceRect: android.graphics.Rect?,

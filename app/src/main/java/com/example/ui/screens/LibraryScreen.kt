@@ -101,6 +101,8 @@ fun LibraryScreen(
     uiState: LibraryUiState,
     audioState: AudioPlaybackState,
     audioPositionMsFlow: StateFlow<Long>? = null,
+    isVideoMiniPlayerActive: Boolean = false,
+    hasDockedVideoMiniPlayer: Boolean = false,
     hasExternalModalOpen: Boolean = false,
     onSelectAppMode: (AppMode) -> Unit = {},
     onSelectAudioNavTab: (AudioNavTab) -> Unit = {},
@@ -613,6 +615,8 @@ fun LibraryScreen(
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    val hasAudioMiniBar = audioState.currentItem != null && !isVideoMiniPlayerActive
+                    val hasAnyMiniBar = hasAudioMiniBar || hasDockedVideoMiniPlayer
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -751,9 +755,9 @@ fun LibraryScreen(
                         }
 
                         val bottomOverlayPadding = when {
-                            isWideScreen && audioState.currentItem != null -> 102.dp
+                            isWideScreen && hasAnyMiniBar -> 102.dp
                             isWideScreen -> 28.dp
-                            audioState.currentItem != null -> 182.dp
+                            hasAnyMiniBar -> 182.dp
                             else -> 114.dp
                         }
 
@@ -853,7 +857,7 @@ fun LibraryScreen(
                                                     .navigationBarsPadding()
                                                     .padding(
                                                         end = 20.dp,
-                                                        bottom = if (audioState.currentItem != null) {
+                                                        bottom = if (hasAnyMiniBar) {
                                                             if (isWideScreen) 104.dp else 184.dp
                                                         } else {
                                                             if (isWideScreen) 28.dp else 102.dp
@@ -932,7 +936,7 @@ fun LibraryScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        AnimatedVisibility(visible = audioState.currentItem != null) {
+                        AnimatedVisibility(visible = hasAudioMiniBar) {
                             MiniPlayerBar(
                                 state = audioState,
                                 onOpenNowPlaying = onOpenNowPlaying,

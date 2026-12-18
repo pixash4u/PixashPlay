@@ -126,6 +126,11 @@
 
     <!-- Video Player -->
     <string name="pip_mode">Picture-in-Picture</string>
+    <string name="minimize_to_mini_player">Minimize to mini player</string>
+    <string name="pop_out_window">Pop-out window</string>
+    <string name="fullscreen">Fullscreen</string>
+    <string name="exit_fullscreen">Collapse to portrait</string>
+    <string name="up_next">Up next</string>
     <string name="subtitles">Subtitles</string>
     <string name="load_subtitle_file">Load .SRT / .VTT / .ASS / .SSA</string>
     <string name="disable_subtitles">Off</string>

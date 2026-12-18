@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Repeat
@@ -250,6 +251,7 @@ fun VideoMoreMenuOverlay(
     onOpenCast: () -> Unit,
     onToggleDecoderMode: () -> Unit = {},
     onToggleAutoPip: () -> Unit = {},
+    onPopOutPip: () -> Unit = {},
     onToggleCompatibilityEngine: () -> Unit,
     onOpenAudioSheet: () -> Unit = {},
     onVolumePercentChange: (Int) -> Unit = {},
@@ -712,6 +714,15 @@ fun VideoMoreMenuOverlay(
                 checked = uiState.autoPipEnabled,
                 testTag = "video_more_auto_pip_button",
                 onClick = onToggleAutoPip
+            )
+            VideoMoreActionRow(
+                icon = Icons.Rounded.OpenInNew,
+                label = stringResource(R.string.pop_out_window),
+                testTag = "video_more_popout_pip_button",
+                onClick = {
+                    onDismiss()
+                    onPopOutPip()
+                }
             )
             VideoMoreActionRow(
                 icon = Icons.Rounded.DarkMode,

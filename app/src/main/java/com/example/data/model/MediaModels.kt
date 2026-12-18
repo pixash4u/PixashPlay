@@ -618,4 +618,15 @@ enum class VideoPlayerControlsMode(val label: String, val description: String) {
     FULL("Full", "Shows Audio, Subtitles, Video Effects, and Sleep shortcuts on the bar")
 }
 
+enum class VideoStartMode(val label: String) {
+    PORTRAIT("Portrait layout"),
+    FULLSCREEN_LANDSCAPE("Fullscreen landscape")
+}
+
+enum class VideoMiniPlayerStyle(val label: String) {
+    DOCKED("Docked"),
+    FLOATING("Floating")
+}
+
+
 

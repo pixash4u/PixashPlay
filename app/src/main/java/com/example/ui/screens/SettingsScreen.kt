@@ -111,7 +111,9 @@ import com.example.data.model.VideoCardShape
 import com.example.data.model.VideoClassificationThresholds
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoFilterPreset
+import com.example.data.model.VideoMiniPlayerStyle
 import com.example.data.model.VideoPlayerControlsMode
+import com.example.data.model.VideoStartMode
 import com.example.data.model.VideoThumbnailPositionOption
 import com.example.data.model.VideoTitleDisplayMode
 import com.example.data.model.VideosChip
@@ -199,6 +201,9 @@ fun SettingsScreen(
     onSelectHoldToSpeedValue: (Float) -> Unit = {},
     onSetGestureHoldSlideSpeedEnabled: (Boolean) -> Unit = {},
     onSetHoldMuteAbove4x: (Boolean) -> Unit = {},
+    onSelectVideoStartMode: (VideoStartMode) -> Unit = {},
+    onSetBackMinimizesVideo: (Boolean) -> Unit = {},
+    onSelectVideoMiniPlayerStyle: (VideoMiniPlayerStyle) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -296,6 +301,9 @@ fun SettingsScreen(
             onSelectHoldToSpeedValue = onSelectHoldToSpeedValue,
             onSetGestureHoldSlideSpeedEnabled = onSetGestureHoldSlideSpeedEnabled,
             onSetHoldMuteAbove4x = onSetHoldMuteAbove4x,
+            onSelectVideoStartMode = onSelectVideoStartMode,
+            onSetBackMinimizesVideo = onSetBackMinimizesVideo,
+            onSelectVideoMiniPlayerStyle = onSelectVideoMiniPlayerStyle,
             bottomPadding = 24.dp,
             modifier = Modifier
                 .weight(1f)
@@ -354,6 +362,9 @@ fun SettingsContent(
     onSelectHoldToSpeedValue: (Float) -> Unit = {},
     onSetGestureHoldSlideSpeedEnabled: (Boolean) -> Unit = {},
     onSetHoldMuteAbove4x: (Boolean) -> Unit = {},
+    onSelectVideoStartMode: (VideoStartMode) -> Unit = {},
+    onSetBackMinimizesVideo: (Boolean) -> Unit = {},
+    onSelectVideoMiniPlayerStyle: (VideoMiniPlayerStyle) -> Unit = {},
     bottomPadding: Dp = 24.dp,
     headerContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -1397,6 +1408,80 @@ fun SettingsContent(
                         checked = uiState.autoPipEnabled,
                         onCheckedChange = onSetAutoPip,
                         testTag = "settings_auto_pip_switch"
+                    )
+
+                    HorizontalDivider(color = glass.dividerColor)
+
+                    Text(
+                        text = "Start videos in",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = glass.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VideoStartMode.entries.forEach { mode ->
+                            val selected = uiState.videoStartMode == mode
+                            LiquidGlassPill(
+                                selected = selected,
+                                onClick = { onSelectVideoStartMode(mode) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .testTag("settings_video_start_mode_${mode.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) glass.onSelectedContainer else glass.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = glass.dividerColor)
+
+                    Text(
+                        text = "In-app mini player",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = glass.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VideoMiniPlayerStyle.entries.forEach { style ->
+                            val selected = uiState.videoMiniPlayerStyle == style
+                            LiquidGlassPill(
+                                selected = selected,
+                                onClick = { onSelectVideoMiniPlayerStyle(style) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .testTag("settings_video_mini_player_${style.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = style.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) glass.onSelectedContainer else glass.textPrimary
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = glass.dividerColor)
+
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.PictureInPictureAlt,
+                        title = "Back button minimizes to mini player",
+                        subtitle = "Pressing Back while playing a video keeps it playing in the mini player",
+                        checked = uiState.backMinimizesVideoToMiniPlayer,
+                        onCheckedChange = onSetBackMinimizesVideo,
+                        testTag = "settings_back_minimizes_video_switch"
                     )
 
                     HorizontalDivider(color = glass.dividerColor)

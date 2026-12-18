@@ -1553,5 +1553,158 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("video_more_ab_repeat_row", useUnmergedTree = true).assertExists()
     composeTestRule.onNodeWithTag("video_more_sleep_button").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("video_more_effects_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_more_popout_pip_button").performScrollTo().assertIsDisplayed()
+  }
+
+  @Test
+  fun `youtube style portrait detail section and docked floating video mini player render cleanly`() {
+    val sampleVideo = com.example.data.model.MediaItemModel(
+      id = 11L,
+      uri = "content://media/external/video/11",
+      title = "Interstellar (2014)",
+      artist = "",
+      album = "Movies",
+      albumArtUri = null,
+      durationMs = 600_000L,
+      sizeBytes = 250_000_000L,
+      dateAddedSec = 1000L,
+      folderName = "Movies",
+      folderPath = "/Movies",
+      mimeType = "video/x-matroska",
+      width = 1920,
+      height = 1080,
+      isVideo = true,
+      formatLabel = "MKV"
+    )
+    val nextVideo = sampleVideo.copy(id = 12L, uri = "content://media/external/video/12", title = "Inception (2010)")
+
+    var miniStyle by androidx.compose.runtime.mutableStateOf(com.example.data.model.VideoMiniPlayerStyle.DOCKED)
+    var fullscreenToggled by androidx.compose.runtime.mutableStateOf(false)
+    var selectedUpNextUri by androidx.compose.runtime.mutableStateOf<String?>(null)
+    val positionFlow = kotlinx.coroutines.flow.MutableStateFlow(120_000L)
+
+    val uiState = com.example.ui.viewmodel.VideoPlayerUiState(
+      mediaItem = sampleVideo,
+      isPlaying = true,
+      durationMs = 600_000L,
+      videoWidth = 1920,
+      videoHeight = 1080,
+      audioTracks = listOf(
+        com.example.data.model.TrackOption(0, 0, "English", "EN", isSelected = true)
+      ),
+      upNextVideos = listOf(
+        com.example.ui.viewmodel.UpNextVideoItem(
+          mediaItem = nextVideo,
+          displayTitle = nextVideo.title,
+          subtitle = "Movies",
+          badge = "1080p",
+          thumbnailUri = null,
+          durationMs = nextVideo.durationMs,
+          lastPositionMs = 150_000L
+        )
+      ),
+      videoMiniPlayerStyle = miniStyle
+    )
+
+    composeTestRule.setContent {
+      PixashTheme(themeMode = ThemeMode.DARK) {
+        androidx.compose.foundation.layout.Box(
+          modifier = androidx.compose.ui.Modifier.fillMaxSize()
+        ) {
+          androidx.compose.foundation.layout.Column(
+            modifier = androidx.compose.ui.Modifier.fillMaxSize()
+          ) {
+            androidx.compose.foundation.layout.Box(
+              modifier = androidx.compose.ui.Modifier
+                .fillMaxSize()
+                .weight(0.35f)
+            ) {
+              com.example.ui.components.VideoCompactControlsOverlay(
+                uiState = uiState,
+                isSeekingFromGesture = false,
+                gestureSeekPreviewMs = 0L,
+                moreMenuOpen = false,
+                onOpenMoreMenu = {},
+                onScrubbingChanged = {},
+                onBack = {},
+                onTogglePlayPause = {},
+                onSeekBy = {},
+                onSeekTo = {},
+                onSetPositionUpdatesPaused = {},
+                onPreviousVideo = {},
+                onNextVideo = {},
+                onStepFrame = {},
+                onToggleLock = {},
+                onCycleAspectRatio = {},
+                onResetAspectRatio = {},
+                onCycleAbRepeat = {},
+                onCycleOrientation = {},
+                onOpenSpeedSheet = {},
+                onOpenTracksSheet = {},
+                onOpenSleepDialog = {},
+                onOpenAudioSheet = {},
+                onOpenSubtitlesSheet = {},
+                onOpenEffectsSheet = {},
+                onOpenToolsSheet = {},
+                onOpenJumpDialog = {},
+                onEnterPip = {},
+                isPortraitCompact = true,
+                isFullscreen = fullscreenToggled,
+                onToggleFullscreen = { fullscreenToggled = !fullscreenToggled },
+                onMinimizeToMiniPlayer = {},
+                onShowTooltip = {}
+              )
+            }
+            com.example.ui.components.VideoPortraitDetailSection(
+              uiState = uiState,
+              resolvedDurationMs = 600_000L,
+              onOpenTracks = {},
+              onOpenSpeed = {},
+              onOpenEffects = {},
+              onOpenSleepTimer = {},
+              onOpenMore = {},
+              onOpenMediaInfo = {},
+              onSelectUpNext = { selectedUpNextUri = it.uri },
+              modifier = androidx.compose.ui.Modifier.weight(0.65f)
+            )
+          }
+
+          com.example.ui.components.VideoMiniPlayer(
+            uiState = uiState.copy(isMiniPlayerActive = true, videoMiniPlayerStyle = miniStyle),
+            exoPlayer = null,
+            positionMsFlow = positionFlow,
+            customizeConfig = com.example.data.model.PlayerCustomizeConfig(),
+            isLibraryRouteActive = true,
+            isWideScreen = false,
+            onExpand = {},
+            onTogglePlayPause = {},
+            onClose = {}
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("video_fullscreen_toggle_button").performClick()
+    assertTrue(fullscreenToggled)
+
+    composeTestRule.onNodeWithTag("video_portrait_title").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_portrait_chip_tracks").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_portrait_chip_speed").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_portrait_chip_effects").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_portrait_chip_sleep").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_portrait_chip_more").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_portrait_info_row").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_up_next_section").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_up_next_item_12").performScrollTo().performClick()
+    assertEquals(nextVideo.uri, selectedUpNextUri)
+
+    composeTestRule.onNodeWithTag("video_mini_player_docked").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_mini_play_pause").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_mini_close").assertIsDisplayed()
+
+    miniStyle = com.example.data.model.VideoMiniPlayerStyle.FLOATING
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("video_mini_player_floating").assertIsDisplayed()
   }
 }

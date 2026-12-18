@@ -46,6 +46,10 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.mkv.MatroskaExtractor
 import com.example.data.local.DamagedVideoRangeEntity
+import com.example.data.local.PlaybackHistoryEntity
+import com.example.data.local.TmdbCacheEntity
+import com.example.data.local.TrackMetadataEntity
+import com.example.data.local.VideoMetadataEntity
 import com.example.data.local.VideoPreferencesEntity
 import com.example.data.model.AspectRatioMode
 import com.example.data.model.DamagedVideoAction
@@ -56,14 +60,19 @@ import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.TrackOption
 import com.example.data.model.VideoBookmark
 import com.example.data.model.VideoChapter
+import com.example.data.model.VideoClassificationThresholds
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoEffectsConfig
 import com.example.data.model.VideoFilterPreset
+import com.example.data.model.VideoMiniPlayerStyle
 import com.example.data.model.VideoPlayerControlsMode
 import com.example.data.model.VideoRepeatMode
+import com.example.data.model.VideoStartMode
+import com.example.data.model.VideoTitleDisplayMode
 import com.example.data.model.VolumeBoostOption
 import com.example.data.model.formatHoldSpeedLabel
 import com.example.data.model.normalizeHoldSpeedStep
+import com.example.data.video.VideoCollectionsBuilder
 import com.example.data.network.LocalStreamProxyServer
 import com.example.data.network.StreamType
 import com.example.data.network.classifyStreamType
@@ -599,8 +608,129 @@ data class VideoPlayerUiState(
     val subtitleTrackSummary: String = "",
     val decoderDetailLabel: String = "HW",
     val activeAspectRatioLabel: String = "",
-    val queuePositionLabel: String = ""
+    val queuePositionLabel: String = "",
+    val videoStartMode: VideoStartMode = VideoStartMode.PORTRAIT,
+    val backMinimizesToMiniPlayer: Boolean = true,
+    val videoMiniPlayerStyle: VideoMiniPlayerStyle = VideoMiniPlayerStyle.DOCKED,
+    val isFullscreen: Boolean = false,
+    val isMiniPlayerActive: Boolean = false,
+    val upNextVideos: List<UpNextVideoItem> = emptyList()
 )
+
+@Immutable
+data class UpNextVideoItem(
+    val mediaItem: MediaItemModel,
+    val displayTitle: String,
+    val subtitle: String,
+    val badge: String,
+    val thumbnailUri: String?,
+    val durationMs: Long,
+    val lastPositionMs: Long
+)
+
+fun buildUpNextCandidates(
+    currentItem: MediaItemModel,
+    allVideos: List<MediaItemModel>,
+    playlist: List<MediaItemModel>,
+    videoMetaMap: Map<String, VideoMetadataEntity> = emptyMap(),
+    tmdbCacheMap: Map<String, TmdbCacheEntity> = emptyMap(),
+    trackMetaMap: Map<String, TrackMetadataEntity> = emptyMap(),
+    historyList: List<PlaybackHistoryEntity> = emptyList(),
+    thresholds: VideoClassificationThresholds = VideoClassificationThresholds(),
+    titleDisplayMode: VideoTitleDisplayMode = VideoTitleDisplayMode.FILE_NAME,
+    maxItems: Int = 20
+): List<UpNextVideoItem> {
+    val combinedVideos = (allVideos + playlist).distinctBy { it.uri }
+    if (combinedVideos.size <= 1) return emptyList()
+
+    val collections = VideoCollectionsBuilder.build(
+        videos = combinedVideos,
+        trackMetaMap = trackMetaMap,
+        videoMetaMap = videoMetaMap,
+        tmdbCacheMap = tmdbCacheMap,
+        historyList = historyList.filter { it.isVideo },
+        folderPrefsMap = emptyMap(),
+        thresholds = thresholds,
+        sortOption = com.example.data.model.SortOption.NAME,
+        sortOrder = com.example.data.model.SortOrder.ASC,
+        titleDisplayMode = titleDisplayMode
+    )
+
+    val historyByUri = historyList.filter { it.isVideo }.associateBy { it.mediaUri }
+    val matchingSeries = collections.series.firstOrNull { series ->
+        series.allEpisodesOrdered.any { it.mediaItem.uri == currentItem.uri }
+    }
+
+    val orderedItems: List<MediaItemModel> = when {
+        matchingSeries != null && matchingSeries.allEpisodesOrdered.size > 1 -> {
+            val eps = matchingSeries.allEpisodesOrdered.map { it.mediaItem }
+            val idx = eps.indexOfFirst { it.uri == currentItem.uri }
+            if (idx >= 0) eps.drop(idx + 1) + eps.take(idx) else eps.filter { it.uri != currentItem.uri }
+        }
+        currentItem.folderPath.isNotBlank() -> {
+            val sameFolder = combinedVideos.filter {
+                it.uri != currentItem.uri && it.folderPath == currentItem.folderPath
+            }
+            if (sameFolder.isNotEmpty()) {
+                val curIdxInFolder = combinedVideos
+                    .filter { it.folderPath == currentItem.folderPath }
+                    .indexOfFirst { it.uri == currentItem.uri }
+                val fullFolder = combinedVideos.filter { it.folderPath == currentItem.folderPath }
+                if (curIdxInFolder >= 0 && fullFolder.size > 1) {
+                    fullFolder.drop(curIdxInFolder + 1) + fullFolder.take(curIdxInFolder)
+                } else {
+                    sameFolder
+                }
+            } else {
+                val curIdx = playlist.indexOfFirst { it.uri == currentItem.uri }
+                if (curIdx >= 0) {
+                    (playlist.drop(curIdx + 1) + playlist.take(curIdx)).filter { it.uri != currentItem.uri }
+                } else {
+                    playlist.filter { it.uri != currentItem.uri }
+                }
+            }
+        }
+        else -> {
+            val curIdx = playlist.indexOfFirst { it.uri == currentItem.uri }
+            if (curIdx >= 0) {
+                (playlist.drop(curIdx + 1) + playlist.take(curIdx)).filter { it.uri != currentItem.uri }
+            } else {
+                playlist.filter { it.uri != currentItem.uri }
+            }
+        }
+    }
+
+    return orderedItems
+        .distinctBy { it.uri }
+        .take(maxItems)
+        .map { candidate ->
+            val enriched = collections.enrichedByUri[candidate.uri]
+            val title = enriched?.displayTitle?.takeIf { it.isNotBlank() } ?: candidate.title
+            val badge = when {
+                enriched?.seasonNumber != null && enriched.episodeNumber != null ->
+                    "S%02dE%02d".format(enriched.seasonNumber, enriched.episodeNumber)
+                enriched != null -> enriched.classification.shortBadge
+                else -> candidate.formatLabel
+            }
+            val sub = listOfNotNull(
+                enriched?.qualityBadge?.takeIf { it.isNotBlank() },
+                candidate.folderName.takeIf { it.isNotBlank() }
+            ).joinToString(" • ")
+            val thumb = enriched?.landscapeThumbUri
+                ?: enriched?.posterThumbUri
+                ?: candidate.albumArtUri
+            val lastPos = historyByUri[candidate.uri]?.lastPositionMs ?: 0L
+            UpNextVideoItem(
+                mediaItem = candidate,
+                displayTitle = title,
+                subtitle = sub,
+                badge = badge,
+                thumbnailUri = thumb,
+                durationMs = candidate.durationMs,
+                lastPositionMs = lastPos
+            )
+        }
+}
 
 @OptIn(UnstableApi::class)
 class VideoPlayerViewModel(
@@ -647,6 +777,8 @@ class VideoPlayerViewModel(
     private var recoveryJob: Job? = null
     private var metadataJob: Job? = null
     private var resumeBannerJob: Job? = null
+    private var upNextJob: Job? = null
+    private var userManualFullscreenOverride: Boolean? = null
     private var lastSavedAtMs: Long = 0L
     private var lastKnownPositionMs: Long = 0L
     private var playbackStartedAtMs: Long = 0L
@@ -695,6 +827,7 @@ class VideoPlayerViewModel(
         override fun onNotificationStopBackgroundPlay() {
             setBackgroundAudioOnly(false)
             pauseActiveEngine()
+            _uiState.update { it.copy(isMiniPlayerActive = false) }
         }
     }
 
@@ -736,6 +869,9 @@ class VideoPlayerViewModel(
                         holdSpeedCurrent = if (it.isHoldSpeedActive) it.holdSpeedCurrent else normalizedHoldSpeed,
                         gestureHoldSlideSpeedEnabled = prefs.gestureHoldSlideSpeedEnabled,
                         holdMuteAbove4x = prefs.holdMuteAbove4x,
+                        videoStartMode = prefs.videoStartMode,
+                        backMinimizesToMiniPlayer = prefs.backMinimizesVideoToMiniPlayer,
+                        videoMiniPlayerStyle = prefs.videoMiniPlayerStyle,
                         decoderDetailLabel = computeDecoderDetailLabel(
                             isCompat = it.isUsingCompatibilityEngine,
                             mode = sessionDecoderOverride ?: prefs.videoDecoderMode
@@ -783,19 +919,131 @@ class VideoPlayerViewModel(
         loadVideoQueue(listOf(item), 0)
     }
 
-    fun loadVideoQueue(items: List<MediaItemModel>, startIndex: Int) {
+    fun loadVideoQueue(items: List<MediaItemModel>, startIndex: Int, preserveLayout: Boolean = false) {
         if (items.isEmpty()) return
         val safeIndex = startIndex.coerceIn(0, items.lastIndex)
         shuffleOrder = buildShuffleOrder(items.size, safeIndex)
         videoQueueManager.setQueue(items, safeIndex)
+        if (!preserveLayout) {
+            userManualFullscreenOverride = null
+        }
+        val startFullscreen = if (preserveLayout) {
+            _uiState.value.isFullscreen
+        } else {
+            _uiState.value.videoStartMode == VideoStartMode.FULLSCREEN_LANDSCAPE
+        }
+        val startOrientation = when {
+            preserveLayout -> _uiState.value.orientationMode
+            startFullscreen -> OrientationMode.LANDSCAPE
+            else -> OrientationMode.AUTO
+        }
         _uiState.update {
             it.copy(
                 playlist = items,
-                currentIndex = safeIndex
+                currentIndex = safeIndex,
+                isMiniPlayerActive = false,
+                isFullscreen = startFullscreen,
+                orientationMode = startOrientation
             )
         }
         updateQueueNavFlags()
-        loadVideoAtIndex(safeIndex)
+        loadVideoAtIndex(safeIndex, preserveLayout = preserveLayout)
+    }
+
+    fun playUpNextVideo(item: MediaItemModel) {
+        val playlist = _uiState.value.playlist
+        val existingIdx = playlist.indexOfFirst { it.uri == item.uri }
+        if (existingIdx >= 0) {
+            loadVideoAtIndex(existingIdx, overrideStartPosMs = null, preserveLayout = true)
+        } else {
+            val newQueue = listOf(item) + _uiState.value.upNextVideos
+                .map { it.mediaItem }
+                .filter { it.uri != item.uri }
+            loadVideoQueue(newQueue, 0, preserveLayout = true)
+        }
+    }
+
+    fun enterFullscreen() {
+        userManualFullscreenOverride = true
+        _uiState.update {
+            it.copy(
+                isFullscreen = true,
+                orientationMode = OrientationMode.LANDSCAPE
+            )
+        }
+    }
+
+    fun exitFullscreen() {
+        userManualFullscreenOverride = false
+        _uiState.update {
+            it.copy(
+                isFullscreen = false,
+                orientationMode = OrientationMode.PORTRAIT
+            )
+        }
+    }
+
+    fun toggleFullscreen() {
+        if (_uiState.value.isFullscreen) exitFullscreen() else enterFullscreen()
+    }
+
+    fun syncLayoutWithAutoRotate(isDeviceLandscape: Boolean) {
+        val override = userManualFullscreenOverride
+        if (override != null) {
+            if ((override && isDeviceLandscape) || (!override && !isDeviceLandscape)) {
+                userManualFullscreenOverride = null
+                _uiState.update {
+                    it.copy(
+                        isFullscreen = isDeviceLandscape,
+                        orientationMode = OrientationMode.AUTO
+                    )
+                }
+            }
+            return
+        }
+        val state = _uiState.value
+        if (state.isFullscreen != isDeviceLandscape || state.orientationMode != OrientationMode.AUTO) {
+            _uiState.update {
+                it.copy(
+                    isFullscreen = isDeviceLandscape,
+                    orientationMode = OrientationMode.AUTO
+                )
+            }
+        }
+    }
+
+    fun minimizeToMiniPlayer() {
+        if (_uiState.value.mediaItem == null) return
+        _uiState.update {
+            it.copy(
+                isMiniPlayerActive = true,
+                isFullscreen = false,
+                backgroundAudioOnly = false
+            )
+        }
+        if (_exoPlayer?.isPlaying == true) {
+            startTicker()
+        }
+    }
+
+    fun expandFromMiniPlayer() {
+        val startFullscreen = _uiState.value.videoStartMode == VideoStartMode.FULLSCREEN_LANDSCAPE
+        _uiState.update {
+            it.copy(
+                isMiniPlayerActive = false,
+                isFullscreen = if (startFullscreen) true else it.isFullscreen
+            )
+        }
+    }
+
+    fun closeMiniPlayer() {
+        releasePlayer()
+        _uiState.update {
+            it.copy(
+                isMiniPlayerActive = false,
+                mediaItem = null
+            )
+        }
     }
 
     private fun acquirePlaybackWakeLock(reason: String) {
@@ -867,10 +1115,15 @@ class VideoPlayerViewModel(
     }
 
     @OptIn(UnstableApi::class)
-    private fun loadVideoAtIndex(index: Int, overrideStartPosMs: Long? = null) {
+    private fun loadVideoAtIndex(
+        index: Int,
+        overrideStartPosMs: Long? = null,
+        preserveLayout: Boolean = false
+    ) {
         val list = _uiState.value.playlist
         val item = list.getOrNull(index) ?: return
         videoQueueManager.setCurrentIndex(index)
+        refreshUpNextVideos(item, list)
 
         cancelTrackedJob(recoveryJob, "recoveryJob")
         recoveryJob = null
@@ -989,6 +1242,17 @@ class VideoPlayerViewModel(
             val useCompatForVideo = savedPrefs?.useCompatibilityEngine == true
             val aspectLabel = computeAspectRatioString(item.width, item.height)
 
+            val startFullscreenResolved = if (preserveLayout) {
+                _uiState.value.isFullscreen
+            } else {
+                prefs.videoStartMode == VideoStartMode.FULLSCREEN_LANDSCAPE
+            }
+            val startOrientationResolved = when {
+                preserveLayout -> _uiState.value.orientationMode
+                startFullscreenResolved -> OrientationMode.LANDSCAPE
+                else -> OrientationMode.AUTO
+            }
+
             _positionMs.value = startPos
             _uiState.update {
                 it.copy(
@@ -1020,7 +1284,9 @@ class VideoPlayerViewModel(
                     isBuffering = false,
                     errorMessage = null,
                     errorDetails = null,
-                    isMissingOrUnreadableError = false
+                    isMissingOrUnreadableError = false,
+                    isFullscreen = startFullscreenResolved,
+                    orientationMode = startOrientationResolved
                 )
             }
             updateQueueNavFlags()
@@ -1074,7 +1340,7 @@ class VideoPlayerViewModel(
                 player.setMediaItem(mediaItem, startPos)
                 player.prepare()
                 player.play()
-                if (isForegroundVisible || _uiState.value.backgroundAudioOnly) {
+                if (isForegroundVisible || _uiState.value.backgroundAudioOnly || _uiState.value.isMiniPlayerActive) {
                     startTicker()
                 }
                 applyVolumeBoost(_uiState.value.volumePercent)
@@ -1085,6 +1351,34 @@ class VideoPlayerViewModel(
                 resumeBannerJob = viewModelScope.launch {
                     delay(4500L)
                     _uiState.update { it.copy(showResumeBanner = false) }
+                }
+            }
+        }
+    }
+
+    private fun refreshUpNextVideos(currentItem: MediaItemModel, playlist: List<MediaItemModel>) {
+        upNextJob?.cancel()
+        upNextJob = viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val prefs = preferencesRepository.preferencesFlow.first()
+                val cachedVideos = mediaRepository.getCachedVideoLibrary()
+                val videoMetaMap = mediaRepository.observeAllVideoMetadata().first()
+                val tmdbCacheMap = mediaRepository.observeAllTmdbCache().first()
+                val trackMetaMap = mediaRepository.observeAllTrackMetadata().first()
+                val historyList = mediaRepository.observeAllHistory().first()
+                val candidates = buildUpNextCandidates(
+                    currentItem = currentItem,
+                    allVideos = cachedVideos,
+                    playlist = playlist,
+                    videoMetaMap = videoMetaMap,
+                    tmdbCacheMap = tmdbCacheMap,
+                    trackMetaMap = trackMetaMap,
+                    historyList = historyList,
+                    thresholds = prefs.videoClassificationThresholds,
+                    titleDisplayMode = prefs.videoTitleDisplayMode
+                )
+                if (_uiState.value.mediaItem?.uri == currentItem.uri || _uiState.value.playlist.getOrNull(_uiState.value.currentIndex)?.uri == currentItem.uri) {
+                    _uiState.update { it.copy(upNextVideos = candidates) }
                 }
             }
         }
@@ -1566,7 +1860,7 @@ class VideoPlayerViewModel(
             newPlayer.setMediaItem(freshItem, currentPos)
             newPlayer.prepare()
             newPlayer.playWhenReady = wasPlaying
-            if (isForegroundVisible || _uiState.value.backgroundAudioOnly) {
+            if (isForegroundVisible || _uiState.value.backgroundAudioOnly || _uiState.value.isMiniPlayerActive) {
                 startTicker()
             }
             if (holdAudioMutedByHighSpeed) {
@@ -1702,7 +1996,7 @@ class VideoPlayerViewModel(
                     acquirePlaybackWakeLock("is_playing")
                     runCatching { _exoPlayer?.setSeekParameters(SeekParameters.CLOSEST_SYNC) }
                     scheduleDamagedRecoveryConfirmation()
-                    if (isForegroundVisible || _uiState.value.backgroundAudioOnly) {
+                    if (isForegroundVisible || _uiState.value.backgroundAudioOnly || _uiState.value.isMiniPlayerActive) {
                         startTicker()
                     }
                 } else {
@@ -3649,7 +3943,12 @@ class VideoPlayerViewModel(
     }
 
     fun stopBackgroundPlayIfActive() {
-        if (_uiState.value.backgroundAudioOnly || _exoPlayer?.isPlaying == true || compatController?.isPlaying() == true) {
+        val state = _uiState.value
+        if (state.isMiniPlayerActive) {
+            closeMiniPlayer()
+            return
+        }
+        if (state.backgroundAudioOnly || _exoPlayer?.isPlaying == true || compatController?.isPlaying() == true) {
             setBackgroundAudioOnly(false)
             pauseActiveEngine()
             VideoBackgroundService.stop(appContext)
@@ -3707,7 +4006,7 @@ class VideoPlayerViewModel(
             return
         }
         val player = _exoPlayer
-        if (!visible && !_uiState.value.backgroundAudioOnly) {
+        if (!visible && !_uiState.value.backgroundAudioOnly && !_uiState.value.isMiniPlayerActive) {
             tickerJob?.cancel()
             tickerJob = null
         } else if (player != null) {
@@ -3944,7 +4243,7 @@ class VideoPlayerViewModel(
         tickerJob = viewModelScope.launch {
             while (isActive &&
                 (_exoPlayer?.isPlaying == true) &&
-                (isForegroundVisible || _uiState.value.backgroundAudioOnly)
+                (isForegroundVisible || _uiState.value.backgroundAudioOnly || _uiState.value.isMiniPlayerActive)
             ) {
                 val player = _exoPlayer ?: break
                 val pos = player.currentPosition.coerceAtLeast(0L)
@@ -4094,6 +4393,8 @@ class VideoPlayerViewModel(
         metadataJob = null
         cancelTrackedJob(resumeBannerJob, "resumeBannerJob")
         resumeBannerJob = null
+        cancelTrackedJob(upNextJob, "upNextJob")
+        upNextJob = null
         PlaybackContentionGuard.setVideoPlaybackActive(false)
         releasePlaybackWakeLock("release_player")
         if (PixashVideoSessionBridge.callbacks === bridgeCallbacks) {
@@ -4118,6 +4419,7 @@ class VideoPlayerViewModel(
         _uiState.update {
             it.copy(
                 backgroundAudioOnly = false,
+                isMiniPlayerActive = false,
                 isPlaying = false,
                 isBuffering = false,
                 isHoldSpeedActive = false,
@@ -4128,7 +4430,8 @@ class VideoPlayerViewModel(
                 abRepeatBMs = null,
                 stopAfterThisVideo = false,
                 sleepTimerOption = SleepTimerOption.OFF,
-                sleepRemainingSeconds = 0
+                sleepRemainingSeconds = 0,
+                upNextVideos = emptyList()
             )
         }
     }

@@ -36,8 +36,10 @@ import com.example.data.model.VideoClassificationThresholds
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoEffectsConfig
 import com.example.data.model.VideoFilterPreset
+import com.example.data.model.VideoMiniPlayerStyle
 import com.example.data.model.VideoNavTab
 import com.example.data.model.VideoPlayerControlsMode
+import com.example.data.model.VideoStartMode
 import com.example.data.model.VideoThumbnailPositionOption
 import com.example.data.model.VideoTitleDisplayMode
 import com.example.data.model.VideoViewMode
@@ -127,7 +129,10 @@ data class UserPreferences(
     val gestureHoldSpeedEnabled: Boolean = true,
     val holdToSpeedValue: Float = 2.0f,
     val gestureHoldSlideSpeedEnabled: Boolean = true,
-    val holdMuteAbove4x: Boolean = true
+    val holdMuteAbove4x: Boolean = true,
+    val videoStartMode: VideoStartMode = VideoStartMode.PORTRAIT,
+    val backMinimizesVideoToMiniPlayer: Boolean = true,
+    val videoMiniPlayerStyle: VideoMiniPlayerStyle = VideoMiniPlayerStyle.DOCKED
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -212,6 +217,9 @@ class PreferencesRepository(private val context: Context) {
         val HOLD_TO_SPEED_VALUE = floatPreferencesKey("hold_to_speed_value")
         val GESTURE_HOLD_SLIDE_SPEED_ENABLED = booleanPreferencesKey("gesture_hold_slide_speed_enabled")
         val HOLD_MUTE_ABOVE_4X = booleanPreferencesKey("hold_mute_above_4x")
+        val VIDEO_START_MODE = stringPreferencesKey("video_start_mode")
+        val BACK_MINIMIZES_VIDEO_MINI = booleanPreferencesKey("back_minimizes_video_mini")
+        val VIDEO_MINI_PLAYER_STYLE = stringPreferencesKey("video_mini_player_style")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.pixashDataStore.data.map { prefs ->
@@ -352,7 +360,14 @@ class PreferencesRepository(private val context: Context) {
             gestureHoldSpeedEnabled = prefs[Keys.GESTURE_HOLD_SPEED_ENABLED] ?: true,
             holdToSpeedValue = normalizeHoldSpeedStep(prefs[Keys.HOLD_TO_SPEED_VALUE] ?: 2.0f),
             gestureHoldSlideSpeedEnabled = prefs[Keys.GESTURE_HOLD_SLIDE_SPEED_ENABLED] ?: true,
-            holdMuteAbove4x = prefs[Keys.HOLD_MUTE_ABOVE_4X] ?: true
+            holdMuteAbove4x = prefs[Keys.HOLD_MUTE_ABOVE_4X] ?: true,
+            videoStartMode = prefs[Keys.VIDEO_START_MODE]?.let {
+                runCatching { VideoStartMode.valueOf(it) }.getOrNull()
+            } ?: VideoStartMode.PORTRAIT,
+            backMinimizesVideoToMiniPlayer = prefs[Keys.BACK_MINIMIZES_VIDEO_MINI] ?: true,
+            videoMiniPlayerStyle = prefs[Keys.VIDEO_MINI_PLAYER_STYLE]?.let {
+                runCatching { VideoMiniPlayerStyle.valueOf(it) }.getOrNull()
+            } ?: VideoMiniPlayerStyle.DOCKED
         )
     }
 
@@ -766,6 +781,18 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setHoldMuteAbove4x(mute: Boolean) {
         context.pixashDataStore.edit { it[Keys.HOLD_MUTE_ABOVE_4X] = mute }
+    }
+
+    suspend fun setVideoStartMode(mode: VideoStartMode) {
+        context.pixashDataStore.edit { it[Keys.VIDEO_START_MODE] = mode.name }
+    }
+
+    suspend fun setBackMinimizesVideoToMiniPlayer(enabled: Boolean) {
+        context.pixashDataStore.edit { it[Keys.BACK_MINIMIZES_VIDEO_MINI] = enabled }
+    }
+
+    suspend fun setVideoMiniPlayerStyle(style: VideoMiniPlayerStyle) {
+        context.pixashDataStore.edit { it[Keys.VIDEO_MINI_PLAYER_STYLE] = style.name }
     }
 }
 

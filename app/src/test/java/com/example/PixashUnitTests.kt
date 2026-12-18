@@ -2151,4 +2151,77 @@ class PixashUnitTests {
         assertTrue(defaults.holdMuteAbove4x)
         assertFalse(defaults.videoEffectsApplyGlobally)
     }
+
+    @Test
+    fun portraitAndMiniPlayerDefaults_and_upNextCandidates_workCorrectly() {
+        val prefs = UserPreferences()
+        assertEquals(com.example.data.model.VideoStartMode.PORTRAIT, prefs.videoStartMode)
+        assertEquals(com.example.data.model.VideoMiniPlayerStyle.DOCKED, prefs.videoMiniPlayerStyle)
+        assertTrue(prefs.backMinimizesVideoToMiniPlayer)
+
+        val uiState = com.example.ui.viewmodel.VideoPlayerUiState()
+        assertEquals(com.example.data.model.VideoStartMode.PORTRAIT, uiState.videoStartMode)
+        assertEquals(com.example.data.model.VideoMiniPlayerStyle.DOCKED, uiState.videoMiniPlayerStyle)
+        assertTrue(uiState.backMinimizesToMiniPlayer)
+        assertFalse(uiState.isFullscreen)
+        assertFalse(uiState.isMiniPlayerActive)
+
+        // System PiP allowed only when video is actively playing (never audio-only or paused)
+        assertTrue(shouldAllowVideoPip(autoPipEnabled = true, isPlaying = true, backgroundAudioOnly = false))
+        assertFalse(shouldAllowVideoPip(autoPipEnabled = true, isPlaying = true, backgroundAudioOnly = true))
+        assertFalse(shouldAllowVideoPip(autoPipEnabled = true, isPlaying = false, backgroundAudioOnly = false))
+        assertFalse(shouldAllowVideoPip(autoPipEnabled = false, isPlaying = true, backgroundAudioOnly = false))
+
+        fun mkVideo(id: Long, title: String, folder: String) = MediaItemModel(
+            id = id,
+            uri = "content://video/$id",
+            title = title,
+            artist = "",
+            album = folder.substringAfterLast('/'),
+            albumArtUri = null,
+            durationMs = 1_800_000L,
+            sizeBytes = 500_000_000L,
+            dateAddedSec = 1_740_000_000L - id,
+            folderName = folder.substringAfterLast('/'),
+            folderPath = folder,
+            mimeType = "video/mp4",
+            width = 1920,
+            height = 1080,
+            isVideo = true,
+            formatLabel = "MP4"
+        )
+
+        val ep1 = mkVideo(1L, "Fallout.S01E01.1080p.mp4", "/Series/Fallout")
+        val ep2 = mkVideo(2L, "Fallout.S01E02.1080p.mp4", "/Series/Fallout")
+        val ep3 = mkVideo(3L, "Fallout.S01E03.1080p.mp4", "/Series/Fallout")
+        val sameFolderMovie = mkVideo(4L, "Dune.2021.1080p.mp4", "/Movies")
+        val sameFolderBonus = mkVideo(5L, "Dune.Part.Two.2024.1080p.mp4", "/Movies")
+        val otherFolderClip = mkVideo(6L, "Vacation.Clip.mp4", "/Camera")
+
+        val all = listOf(ep3, otherFolderClip, ep1, sameFolderMovie, ep2, sameFolderBonus)
+
+        val seriesUpNext = com.example.ui.viewmodel.buildUpNextCandidates(
+            currentItem = ep1,
+            allVideos = all,
+            playlist = all,
+            videoMetaMap = emptyMap(),
+            tmdbCacheMap = emptyMap(),
+            trackMetaMap = emptyMap(),
+            historyList = emptyList()
+        )
+        assertEquals(listOf(ep2.uri, ep3.uri), seriesUpNext.take(2).map { it.mediaItem.uri })
+        assertTrue(seriesUpNext.none { it.mediaItem.uri == ep1.uri })
+
+        val folderUpNext = com.example.ui.viewmodel.buildUpNextCandidates(
+            currentItem = sameFolderMovie,
+            allVideos = all,
+            playlist = all,
+            videoMetaMap = emptyMap(),
+            tmdbCacheMap = emptyMap(),
+            trackMetaMap = emptyMap(),
+            historyList = emptyList()
+        )
+        assertEquals(sameFolderBonus.uri, folderUpNext.first().mediaItem.uri)
+        assertTrue(folderUpNext.none { it.mediaItem.uri == sameFolderMovie.uri })
+    }
 }

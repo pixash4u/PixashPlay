@@ -46,8 +46,10 @@ import com.example.data.model.VideoEnrichedItem
 import com.example.data.model.VideoFilterOption
 import com.example.data.model.VideoFilterPreset
 import com.example.data.model.VideoItemTitleOverride
+import com.example.data.model.VideoMiniPlayerStyle
 import com.example.data.model.VideoNavTab
 import com.example.data.model.VideoPlayerControlsMode
+import com.example.data.model.VideoStartMode
 import com.example.data.model.VideoThumbnailPositionOption
 import com.example.data.model.VideoTitleDisplayMode
 import com.example.data.model.VideoViewMode
@@ -272,7 +274,10 @@ data class LibraryUiState(
     val gestureHoldSpeedEnabled: Boolean = true,
     val holdToSpeedValue: Float = 2.0f,
     val gestureHoldSlideSpeedEnabled: Boolean = true,
-    val holdMuteAbove4x: Boolean = true
+    val holdMuteAbove4x: Boolean = true,
+    val videoStartMode: VideoStartMode = VideoStartMode.PORTRAIT,
+    val backMinimizesVideoToMiniPlayer: Boolean = true,
+    val videoMiniPlayerStyle: VideoMiniPlayerStyle = VideoMiniPlayerStyle.DOCKED
 )
 
 @OptIn(FlowPreview::class)
@@ -939,7 +944,10 @@ class LibraryViewModel(
             gestureHoldSpeedEnabled = prefs.gestureHoldSpeedEnabled,
             holdToSpeedValue = prefs.holdToSpeedValue,
             gestureHoldSlideSpeedEnabled = prefs.gestureHoldSlideSpeedEnabled,
-            holdMuteAbove4x = prefs.holdMuteAbove4x
+            holdMuteAbove4x = prefs.holdMuteAbove4x,
+            videoStartMode = prefs.videoStartMode,
+            backMinimizesVideoToMiniPlayer = prefs.backMinimizesVideoToMiniPlayer,
+            videoMiniPlayerStyle = prefs.videoMiniPlayerStyle
         )
     }
         .flowOn(defaultDispatcher)
@@ -1880,6 +1888,18 @@ class LibraryViewModel(
 
     fun setHoldMuteAbove4x(mute: Boolean) {
         viewModelScope.launch { preferencesRepository.setHoldMuteAbove4x(mute) }
+    }
+
+    fun setVideoStartMode(mode: VideoStartMode) {
+        viewModelScope.launch { preferencesRepository.setVideoStartMode(mode) }
+    }
+
+    fun setBackMinimizesVideoToMiniPlayer(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setBackMinimizesVideoToMiniPlayer(enabled) }
+    }
+
+    fun setVideoMiniPlayerStyle(style: VideoMiniPlayerStyle) {
+        viewModelScope.launch { preferencesRepository.setVideoMiniPlayerStyle(style) }
     }
 
     // Video Queue Operations

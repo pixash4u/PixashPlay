@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LockOpen
@@ -76,8 +77,10 @@ import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -321,6 +324,10 @@ fun VideoCompactControlsOverlay(
     onOpenToolsSheet: () -> Unit,
     onOpenJumpDialog: () -> Unit,
     onEnterPip: () -> Unit,
+    isPortraitCompact: Boolean = false,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: () -> Unit = {},
+    onMinimizeToMiniPlayer: (() -> Unit)? = null,
     onShowTooltip: (String) -> Unit,
     onInteraction: () -> Unit = {}
 ) {
@@ -339,11 +346,11 @@ fun VideoCompactControlsOverlay(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .height(92.dp)
+                .height(if (isPortraitCompact) 62.dp else 92.dp)
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color.Black.copy(alpha = 0.42f),
+                            Color.Black.copy(alpha = 0.46f),
                             Color.Transparent
                         )
                     )
@@ -353,25 +360,25 @@ fun VideoCompactControlsOverlay(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(132.dp)
+                .height(if (isPortraitCompact) 96.dp else 132.dp)
                 .background(
                     Brush.verticalGradient(
                         listOf(
                             Color.Transparent,
-                            Color.Black.copy(alpha = 0.48f)
+                            Color.Black.copy(alpha = 0.52f)
                         )
                     )
                 )
         )
 
-        // 1. SLIM SINGLE-ROW TOP BAR (Back + Title only + 3 icons: Tracks, PiP, More)
+        // 1. SLIM SINGLE-ROW TOP BAR (Back + Title only + 3 icons: Tracks, Minimize/PiP, More)
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 4.dp)
-                .height(46.dp),
+                .then(if (isPortraitCompact) Modifier else Modifier.statusBarsPadding())
+                .padding(horizontal = 8.dp, vertical = if (isPortraitCompact) 2.dp else 4.dp)
+                .height(if (isPortraitCompact) 42.dp else 46.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             VideoOverlayIconButton(
@@ -425,16 +432,22 @@ fun VideoCompactControlsOverlay(
                     modifier = Modifier.testTag("video_tracks_button")
                 )
 
+                val minimizeAction = onMinimizeToMiniPlayer ?: onEnterPip
+                val minimizeLabel = if (onMinimizeToMiniPlayer != null) {
+                    stringResource(R.string.minimize_to_mini_player)
+                } else {
+                    stringResource(R.string.pip_mode)
+                }
                 VideoOverlayIconButton(
                     icon = Icons.Rounded.PictureInPictureAlt,
-                    contentDescription = stringResource(R.string.pip_mode),
+                    contentDescription = minimizeLabel,
                     onClick = {
                         onInteraction()
-                        onEnterPip()
+                        minimizeAction()
                     },
                     onLongClick = {
                         onInteraction()
-                        onShowTooltip(context.getString(R.string.pip_mode))
+                        onShowTooltip(minimizeLabel)
                     },
                     modifier = Modifier.testTag("video_pip_button")
                 )
@@ -459,12 +472,14 @@ fun VideoCompactControlsOverlay(
         // 2. COMPACT CENTER TRANSPORT CONTROLS
         if (!uiState.backgroundAudioOnly) {
             Column(
-                modifier = Modifier.align(Alignment.Center),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(bottom = if (isPortraitCompact) 24.dp else 0.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(if (isPortraitCompact) 6.dp else 10.dp)
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (isPortraitCompact) 14.dp else 18.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     VideoClearGlassIconButton(
@@ -472,14 +487,14 @@ fun VideoCompactControlsOverlay(
                             onInteraction()
                             onPreviousVideo()
                         },
-                        size = 42.dp,
+                        size = if (isPortraitCompact) 38.dp else 42.dp,
                         modifier = Modifier.testTag("video_prev_button")
                     ) {
                         Icon(
                             Icons.Rounded.SkipPrevious,
                             contentDescription = "Previous video",
                             tint = if (uiState.hasPreviousVideo) Color.White else Color.White.copy(alpha = 0.45f),
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(if (isPortraitCompact) 20.dp else 22.dp)
                         )
                     }
 
@@ -492,7 +507,7 @@ fun VideoCompactControlsOverlay(
                     )
                     Box(
                         modifier = Modifier
-                            .size(58.dp)
+                            .size(if (isPortraitCompact) 48.dp else 58.dp)
                             .graphicsLayer {
                                 scaleX = playScale
                                 scaleY = playScale
@@ -525,7 +540,7 @@ fun VideoCompactControlsOverlay(
                             imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (uiState.isPlaying) "Pause" else "Play",
                             tint = Color.White,
-                            modifier = Modifier.size(30.dp)
+                            modifier = Modifier.size(if (isPortraitCompact) 26.dp else 30.dp)
                         )
                     }
 
@@ -534,20 +549,20 @@ fun VideoCompactControlsOverlay(
                             onInteraction()
                             onNextVideo()
                         },
-                        size = 42.dp,
+                        size = if (isPortraitCompact) 38.dp else 42.dp,
                         modifier = Modifier.testTag("video_next_button")
                     ) {
                         Icon(
                             Icons.Rounded.SkipNext,
                             contentDescription = "Next video",
                             tint = if (uiState.hasNextVideo) Color.White else Color.White.copy(alpha = 0.45f),
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(if (isPortraitCompact) 20.dp else 22.dp)
                         )
                     }
                 }
 
                 AnimatedVisibility(
-                    visible = !uiState.isPlaying,
+                    visible = !uiState.isPlaying && !isPortraitCompact,
                     enter = fadeIn(tween(150)),
                     exit = fadeOut(tween(150))
                 ) {
@@ -600,20 +615,26 @@ fun VideoCompactControlsOverlay(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .then(if (isPortraitCompact) Modifier else Modifier.navigationBarsPadding())
+                .padding(horizontal = 10.dp, vertical = if (isPortraitCompact) 0.dp else 4.dp)
         ) {
             VideoSeekScrubberPanel(
                 uiState = uiState,
                 positionMsFlow = positionMsFlow,
                 isSeekingFromGesture = isSeekingFromGesture,
                 gestureSeekPreviewMs = gestureSeekPreviewMs,
+                isFullscreen = isFullscreen,
+                isPortraitCompact = isPortraitCompact,
                 onScrubbingChanged = onScrubbingChanged,
                 onSeekTo = onSeekTo,
                 onSetPositionUpdatesPaused = onSetPositionUpdatesPaused,
                 onOpenJumpDialog = {
                     onInteraction()
                     onOpenJumpDialog()
+                },
+                onToggleFullscreen = {
+                    onInteraction()
+                    onToggleFullscreen()
                 },
                 onInteraction = onInteraction,
                 bottomActionRow = {
@@ -841,10 +862,13 @@ private fun VideoSeekScrubberPanel(
     positionMsFlow: StateFlow<Long>?,
     isSeekingFromGesture: Boolean,
     gestureSeekPreviewMs: Long,
+    isFullscreen: Boolean,
+    isPortraitCompact: Boolean,
     onScrubbingChanged: (Boolean) -> Unit,
     onSeekTo: (Long) -> Unit,
     onSetPositionUpdatesPaused: (Boolean) -> Unit,
     onOpenJumpDialog: () -> Unit,
+    onToggleFullscreen: () -> Unit,
     onInteraction: () -> Unit,
     bottomActionRow: @Composable () -> Unit
 ) {
@@ -1008,9 +1032,7 @@ private fun VideoSeekScrubberPanel(
         }
 
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(28.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -1100,8 +1122,40 @@ private fun VideoSeekScrubberPanel(
                     .clickable(onClick = onOpenJumpDialog)
                     .padding(horizontal = 4.dp, vertical = 2.dp)
             )
+
+            IconButton(
+                onClick = onToggleFullscreen,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("video_fullscreen_toggle_button")
+            ) {
+                Icon(
+                    imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                    contentDescription = if (isFullscreen) {
+                        stringResource(R.string.exit_fullscreen)
+                    } else {
+                        stringResource(R.string.fullscreen)
+                    },
+                    tint = Color.White,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
         }
 
-        bottomActionRow()
+        if (!isPortraitCompact) {
+            bottomActionRow()
+        } else {
+            // Compact portrait bottom action row: Aspect ratio, Speed, Effects, More
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .testTag("video_portrait_bottom_action_row"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                bottomActionRow()
+            }
+        }
     }
 }

@@ -19,6 +19,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -68,6 +69,7 @@ import com.example.data.model.MediaItemModel
 import com.example.data.model.MediaTab
 import com.example.data.model.ScrollTabKeys
 import com.example.data.model.TabScrollPosition
+import com.example.data.model.VideoMiniPlayerStyle
 import com.example.data.repository.MediaDetailsInfo
 import com.example.playback.AudioPlaybackState
 import com.example.playback.EqualizerUiState
@@ -94,10 +96,12 @@ import com.example.ui.components.RenameFileDialog
 import com.example.ui.components.RenameFolderDialog
 import com.example.ui.components.SetVideoClassificationDialog
 import com.example.ui.components.SortBottomSheet
+import com.example.ui.components.SystemPipVideoOverlay
 import com.example.ui.components.ThumbnailSourceDialog
 import com.example.ui.components.TmdbFixMatchDialog
 import com.example.ui.components.TrimAudioDialog
 import com.example.ui.components.VideoFramePickerDialog
+import com.example.ui.components.VideoMiniPlayer
 import com.example.ui.components.VideoQueueBottomSheet
 import com.example.ui.components.VideoTitleOverrideDialog
 import com.example.ui.screens.CrashReportDialog
@@ -107,6 +111,8 @@ import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.PlaylistDetailScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VideoPlayerScreen
+import com.example.ui.screens.buildPipParams
+import com.example.ui.screens.shouldAllowVideoPip
 import com.example.ui.theme.LocalPixashColors
 import com.example.ui.theme.PixashTheme
 import com.example.ui.viewmodel.AudioPlayerViewModel
@@ -206,18 +212,6 @@ class MainActivity : ComponentActivity() {
 
             var isVideoRouteActive by remember { mutableStateOf(false) }
 
-            LaunchedEffect(isVideoRouteActive) {
-                if (!isVideoRouteActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    runCatching {
-                        setPictureInPictureParams(
-                            android.app.PictureInPictureParams.Builder()
-                                .setAutoEnterEnabled(false)
-                                .build()
-                        )
-                    }
-                }
-            }
-
             var splashTimedOut by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) {
                 if (externalUriState.value == null) {
@@ -261,6 +255,7 @@ class MainActivity : ComponentActivity() {
                         videoViewModel = videoViewModel,
                         libraryState = libraryState,
                         audioState = audioState,
+                        inPipMode = inPipModeState.value,
                         incomingExternalUri = externalUriState.value,
                         onConsumeExternalUri = { externalUriState.value = null },
                         openNowPlaying = openNowPlayingTrigger.value,
@@ -330,6 +325,7 @@ private fun PixashRoot(
     videoViewModel: VideoPlayerViewModel,
     libraryState: LibraryUiState,
     audioState: AudioPlaybackState,
+    inPipMode: Boolean,
     incomingExternalUri: Uri?,
     onConsumeExternalUri: () -> Unit,
     openNowPlaying: Boolean,
@@ -339,14 +335,72 @@ private fun PixashRoot(
     onVideoRouteActiveChange: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
+    val activity = remember(context) { context as? ComponentActivity }
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val videoState by videoViewModel.uiState.collectAsStateWithLifecycle()
 
     var isVideoRouteActive by remember { mutableStateOf(false) }
+    var isLibraryRouteActive by remember { mutableStateOf(true) }
     var isNowPlayingRouteActive by remember { mutableStateOf(false) }
     var isAppForeground by remember { mutableStateOf(true) }
     var pendingCrashReport by remember { mutableStateOf<String?>(null) }
+
+    val showVideoMiniPlayer = !isVideoRouteActive &&
+        videoState.isMiniPlayerActive &&
+        videoState.mediaItem != null &&
+        !inPipMode
+    val hasDockedVideoMiniPlayer = showVideoMiniPlayer &&
+        videoState.videoMiniPlayerStyle == VideoMiniPlayerStyle.DOCKED
+
+    // Playing any audio replaces the active video mini player with the audio mini player
+    LaunchedEffect(audioState.isPlaying) {
+        if (audioState.isPlaying && videoViewModel.uiState.value.isMiniPlayerActive) {
+            videoViewModel.closeMiniPlayer()
+        }
+    }
+
+    // System Picture-in-Picture works only for playing video (from player or mini player), never audio
+    val allowSystemVideoPip = videoState.mediaItem != null &&
+        (isVideoRouteActive || videoState.isMiniPlayerActive) &&
+        shouldAllowVideoPip(
+            autoPipEnabled = videoState.autoPipEnabled,
+            isPlaying = videoState.isPlaying,
+            backgroundAudioOnly = videoState.backgroundAudioOnly
+        )
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && activity != null) {
+        DisposableEffect(activity, allowSystemVideoPip, videoState.videoWidth, videoState.videoHeight) {
+            runCatching {
+                activity.setPictureInPictureParams(
+                    buildPipParams(
+                        videoWidth = videoState.videoWidth,
+                        videoHeight = videoState.videoHeight,
+                        sourceRect = null,
+                        autoEnter = allowSystemVideoPip
+                    )
+                )
+            }
+            onDispose { }
+        }
+    }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && activity != null) {
+        DisposableEffect(activity, allowSystemVideoPip, videoState.videoWidth, videoState.videoHeight) {
+            val listener = Runnable {
+                if (allowSystemVideoPip) {
+                    val params = buildPipParams(
+                        videoWidth = videoState.videoWidth,
+                        videoHeight = videoState.videoHeight,
+                        sourceRect = null,
+                        autoEnter = false
+                    )
+                    runCatching { activity.enterPictureInPictureMode(params) }
+                }
+            }
+            activity.addOnUserLeaveHintListener(listener)
+            onDispose { activity.removeOnUserLeaveHintListener(listener) }
+        }
+    }
 
     LaunchedEffect(Unit) {
         val app = context.applicationContext as? PixashApplication
@@ -381,6 +435,7 @@ private fun PixashRoot(
             }
             val videoActive = route.contains("VideoPlayerRoute")
             isVideoRouteActive = videoActive
+            isLibraryRouteActive = route.contains("LibraryRoute")
             isNowPlayingRouteActive = route.contains("NowPlayingRoute")
             onVideoRouteActiveChange(videoActive)
         }
@@ -682,6 +737,7 @@ private fun PixashRoot(
 
     LaunchedEffect(openVideoPlayer) {
         if (openVideoPlayer && videoViewModel.uiState.value.mediaItem != null) {
+            videoViewModel.expandFromMiniPlayer()
             navController.navigate(VideoPlayerRoute) { launchSingleTop = true }
             onConsumeOpenVideoPlayer()
         }
@@ -718,9 +774,10 @@ private fun PixashRoot(
 
     LiquidGlassBackground(
         animateAurora = isNowPlayingRouteActive && audioState.isPlaying && isAppForeground && !isVideoRouteActive,
-        suppressBackgroundCanvas = isVideoRouteActive
+        suppressBackgroundCanvas = isVideoRouteActive || (inPipMode && videoState.mediaItem != null)
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isWideScreen = maxWidth >= 700.dp
             NavHost(
                 navController = navController,
                 startDestination = LibraryRoute
@@ -756,6 +813,8 @@ private fun PixashRoot(
                         uiState = libraryState,
                         audioState = audioState,
                         audioPositionMsFlow = audioViewModel.positionMs,
+                        isVideoMiniPlayerActive = showVideoMiniPlayer,
+                        hasDockedVideoMiniPlayer = hasDockedVideoMiniPlayer,
                         hasExternalModalOpen = hasExternalModalOpen,
                         onSelectAppMode = libraryViewModel::selectAppMode,
                         onSelectAudioNavTab = libraryViewModel::selectAudioNavTab,
@@ -1035,7 +1094,6 @@ private fun PixashRoot(
                 }
 
                 composable<VideoPlayerRoute> {
-                    val videoState by videoViewModel.uiState.collectAsStateWithLifecycle()
                     VideoPlayerScreen(
                         viewModel = videoViewModel,
                         uiState = videoState,
@@ -1107,7 +1165,10 @@ private fun PixashRoot(
                         onSetGestureHoldSpeedEnabled = libraryViewModel::setGestureHoldSpeedEnabled,
                         onSelectHoldToSpeedValue = libraryViewModel::setHoldToSpeedValue,
                         onSetGestureHoldSlideSpeedEnabled = libraryViewModel::setGestureHoldSlideSpeedEnabled,
-                        onSetHoldMuteAbove4x = libraryViewModel::setHoldMuteAbove4x
+                        onSetHoldMuteAbove4x = libraryViewModel::setHoldMuteAbove4x,
+                        onSelectVideoStartMode = libraryViewModel::setVideoStartMode,
+                        onSetBackMinimizesVideo = libraryViewModel::setBackMinimizesVideoToMiniPlayer,
+                        onSelectVideoMiniPlayerStyle = libraryViewModel::setVideoMiniPlayerStyle
                     )
                 }
 
@@ -1162,6 +1223,30 @@ private fun PixashRoot(
                     )
                 }
 
+            }
+
+            if (showVideoMiniPlayer) {
+                VideoMiniPlayer(
+                    uiState = videoState,
+                    exoPlayer = videoViewModel.exoPlayer,
+                    positionMsFlow = videoViewModel.positionMsFlow,
+                    customizeConfig = libraryState.playerCustomize,
+                    isLibraryRouteActive = isLibraryRouteActive,
+                    isWideScreen = isWideScreen,
+                    onExpand = {
+                        videoViewModel.expandFromMiniPlayer()
+                        navController.navigate(VideoPlayerRoute) { launchSingleTop = true }
+                    },
+                    onTogglePlayPause = { videoViewModel.togglePlayPause() },
+                    onClose = { videoViewModel.closeMiniPlayer() }
+                )
+            }
+
+            if (inPipMode && !isVideoRouteActive && videoState.mediaItem != null) {
+                SystemPipVideoOverlay(
+                    uiState = videoState,
+                    exoPlayer = videoViewModel.exoPlayer
+                )
             }
 
             SnackbarHost(
