@@ -641,6 +641,11 @@ fun PlaylistOptionsSheet(
 fun MediaDetailsDialog(
     item: MediaItemModel,
     details: MediaDetailsInfo?,
+    decoderLabel: String = "",
+    aspectRatioLabel: String = "",
+    audioTracksSummary: String = "",
+    subtitleTracksSummary: String = "",
+    queuePositionLabel: String = "",
     onDismiss: () -> Unit
 ) {
     val glass = LocalPixashColors.current
@@ -677,11 +682,17 @@ fun MediaDetailsDialog(
                     val w = details?.width ?: item.width
                     val h = details?.height ?: item.height
                     if (w > 0 && h > 0) DetailRow("Resolution", "$w × $h")
+                    if (aspectRatioLabel.isNotBlank()) {
+                        DetailRow("Aspect Ratio", aspectRatioLabel)
+                    }
                     val fps = details?.frameRate ?: 0f
                     if (fps > 0f) {
                         DetailRow("Frame Rate", String.format(java.util.Locale.US, "%.2f fps", fps))
                     }
                     DetailRow("Bitrate", bitrateText)
+                    if (decoderLabel.isNotBlank()) {
+                        DetailRow("Decoder", decoderLabel)
+                    }
                     val audioParts = buildList {
                         details?.audioCodec?.takeIf { it.isNotBlank() }?.let { add(it) }
                         details?.audioChannels?.takeIf { it > 0 }?.let { ch ->
@@ -690,8 +701,15 @@ fun MediaDetailsDialog(
                         details?.sampleRateHz?.takeIf { it > 0 }?.let { add("$it Hz") }
                         details?.audioLanguage?.takeIf { it.isNotBlank() }?.let { add(it) }
                     }
-                    if (audioParts.isNotEmpty()) {
-                        DetailRow("Audio Stream", audioParts.joinToString(" • "))
+                    val resolvedAudioText = audioTracksSummary.ifBlank { audioParts.joinToString(" • ") }
+                    if (resolvedAudioText.isNotBlank()) {
+                        DetailRow("Audio Tracks", resolvedAudioText)
+                    }
+                    if (subtitleTracksSummary.isNotBlank()) {
+                        DetailRow("Subtitles", subtitleTracksSummary)
+                    }
+                    if (queuePositionLabel.isNotBlank()) {
+                        DetailRow("Queue", queuePositionLabel)
                     }
                 } else {
                     if (!details?.audioCodec.isNullOrBlank()) {

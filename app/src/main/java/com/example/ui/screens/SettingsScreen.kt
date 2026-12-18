@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.BugReport
@@ -56,11 +57,13 @@ import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.ZoomOutMap
@@ -100,17 +103,20 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.FolderPreferencesEntity
 import com.example.data.model.DamagedVideoAction
+import com.example.data.model.HOLD_TO_SPEED_STEPS
 import com.example.data.model.SongsHomeRowType
 import com.example.data.model.SubtitleSizeOption
 import com.example.data.model.ThemeMode
 import com.example.data.model.VideoCardShape
 import com.example.data.model.VideoClassificationThresholds
 import com.example.data.model.VideoDecoderMode
+import com.example.data.model.VideoFilterPreset
 import com.example.data.model.VideoPlayerControlsMode
 import com.example.data.model.VideoThumbnailPositionOption
 import com.example.data.model.VideoTitleDisplayMode
 import com.example.data.model.VideosChip
 import com.example.data.model.VolumeBoostOption
+import com.example.data.model.formatHoldSpeedLabel
 import com.example.data.model.normalizeSongsHomeRowOrder
 import com.example.ui.components.LiquidGlassDialog
 import com.example.ui.components.LiquidGlassIconButton
@@ -186,6 +192,13 @@ fun SettingsScreen(
     onSetTmdbWifiOnly: (Boolean) -> Unit = {},
     onSaveTmdbApiKey: (String) -> Unit = {},
     onSelectVideoPlayerControlsMode: (VideoPlayerControlsMode) -> Unit = {},
+    onSelectDefaultVideoEffectsPreset: (VideoFilterPreset) -> Unit = {},
+    onSetVideoEffectsApplyGlobally: (Boolean) -> Unit = {},
+    onResetGlobalVideoEffects: () -> Unit = {},
+    onSetGestureHoldSpeedEnabled: (Boolean) -> Unit = {},
+    onSelectHoldToSpeedValue: (Float) -> Unit = {},
+    onSetGestureHoldSlideSpeedEnabled: (Boolean) -> Unit = {},
+    onSetHoldMuteAbove4x: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -276,6 +289,13 @@ fun SettingsScreen(
             onSetTmdbWifiOnly = onSetTmdbWifiOnly,
             onSaveTmdbApiKey = onSaveTmdbApiKey,
             onSelectVideoPlayerControlsMode = onSelectVideoPlayerControlsMode,
+            onSelectDefaultVideoEffectsPreset = onSelectDefaultVideoEffectsPreset,
+            onSetVideoEffectsApplyGlobally = onSetVideoEffectsApplyGlobally,
+            onResetGlobalVideoEffects = onResetGlobalVideoEffects,
+            onSetGestureHoldSpeedEnabled = onSetGestureHoldSpeedEnabled,
+            onSelectHoldToSpeedValue = onSelectHoldToSpeedValue,
+            onSetGestureHoldSlideSpeedEnabled = onSetGestureHoldSlideSpeedEnabled,
+            onSetHoldMuteAbove4x = onSetHoldMuteAbove4x,
             bottomPadding = 24.dp,
             modifier = Modifier
                 .weight(1f)
@@ -327,6 +347,13 @@ fun SettingsContent(
     onSetTmdbWifiOnly: (Boolean) -> Unit = {},
     onSaveTmdbApiKey: (String) -> Unit = {},
     onSelectVideoPlayerControlsMode: (VideoPlayerControlsMode) -> Unit = {},
+    onSelectDefaultVideoEffectsPreset: (VideoFilterPreset) -> Unit = {},
+    onSetVideoEffectsApplyGlobally: (Boolean) -> Unit = {},
+    onResetGlobalVideoEffects: () -> Unit = {},
+    onSetGestureHoldSpeedEnabled: (Boolean) -> Unit = {},
+    onSelectHoldToSpeedValue: (Float) -> Unit = {},
+    onSetGestureHoldSlideSpeedEnabled: (Boolean) -> Unit = {},
+    onSetHoldMuteAbove4x: (Boolean) -> Unit = {},
     bottomPadding: Dp = 24.dp,
     headerContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -1156,6 +1183,62 @@ fun SettingsContent(
                         style = MaterialTheme.typography.bodySmall,
                         color = glass.textSecondary
                     )
+
+                    HorizontalDivider(color = glass.dividerColor)
+
+                    Text(
+                        text = "Default video effect preset",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = glass.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VideoFilterPreset.entries.filter { it != VideoFilterPreset.CUSTOM }.forEach { preset ->
+                            val selected = uiState.defaultVideoEffectsPreset == preset
+                            LiquidGlassPill(
+                                selected = selected,
+                                onClick = { onSelectDefaultVideoEffectsPreset(preset) },
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .testTag("settings_default_video_effect_${preset.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = preset.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) glass.onSelectedContainer else glass.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = "Apply video effects to all videos",
+                        subtitle = "Save and reuse one shared effects & transform profile across videos",
+                        checked = uiState.videoEffectsApplyGlobally,
+                        onCheckedChange = onSetVideoEffectsApplyGlobally,
+                        testTag = "settings_video_effects_apply_all"
+                    )
+
+                    LiquidGlassPill(
+                        selected = false,
+                        onClick = onResetGlobalVideoEffects,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .testTag("settings_reset_global_video_effects")
+                    ) {
+                        Text(
+                            text = "Reset saved global video effects",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = glass.textPrimary
+                        )
+                    }
                 }
             }
         }
@@ -1240,7 +1323,7 @@ fun SettingsContent(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf(5, 10, 30).forEach { secs ->
+                        listOf(5, 10, 15, 30).forEach { secs ->
                             val selected = uiState.seekStepSeconds == secs
                             LiquidGlassPill(
                                 selected = selected,
@@ -1573,6 +1656,68 @@ fun SettingsContent(
                         checked = uiState.gesturePinchZoomEnabled,
                         onCheckedChange = onSetGesturePinchZoom,
                         testTag = "settings_gesture_pinch_zoom"
+                    )
+                    HorizontalDivider(color = glass.dividerColor)
+
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.FastForward,
+                        title = "Press and hold to speed up",
+                        subtitle = "Hold anywhere on playing video to speed up until you release",
+                        checked = uiState.gestureHoldSpeedEnabled,
+                        onCheckedChange = onSetGestureHoldSpeedEnabled,
+                        testTag = "settings_gesture_hold_speed"
+                    )
+
+                    Text(
+                        text = "Press and hold speed",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = glass.textSecondary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HOLD_TO_SPEED_STEPS.forEach { step ->
+                            val selected = kotlin.math.abs(uiState.holdToSpeedValue - step) < 0.05f
+                            val label = formatHoldSpeedLabel(step)
+                            LiquidGlassPill(
+                                selected = selected,
+                                onClick = { onSelectHoldToSpeedValue(step) },
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .testTag("settings_hold_speed_$label")
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) glass.onSelectedContainer else glass.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = glass.dividerColor)
+
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.Speed,
+                        title = "Slide up/down while holding to change speed",
+                        subtitle = "Drag vertically during press-and-hold to cycle 1.5x to 8x",
+                        checked = uiState.gestureHoldSlideSpeedEnabled,
+                        onCheckedChange = onSetGestureHoldSlideSpeedEnabled,
+                        testTag = "settings_gesture_hold_slide_speed"
+                    )
+                    HorizontalDivider(color = glass.dividerColor)
+
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.VolumeOff,
+                        title = "Mute audio above 4x",
+                        subtitle = "Automatically silence high-speed pitch distortion at 5x and 8x",
+                        checked = uiState.holdMuteAbove4x,
+                        onCheckedChange = onSetHoldMuteAbove4x,
+                        testTag = "settings_hold_mute_above_4x"
                     )
                 }
             }

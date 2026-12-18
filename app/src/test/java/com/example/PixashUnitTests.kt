@@ -2097,4 +2097,58 @@ class PixashUnitTests {
         assertNull(libState.videoQualityFilter)
         assertNull(libState.videoLanguageFilter)
     }
+
+    @Test
+    fun videoEffectsAndHoldSpeed_presetsSerializationAndStepsWorkCorrectly() {
+        assertEquals(12, VideoFilterPreset.entries.size)
+        assertEquals("Original", VideoFilterPreset.NORMAL.label)
+
+        // All non-NORMAL presets except CUSTOM must yield active shader or filter adjustments
+        VideoFilterPreset.entries.forEach { preset ->
+            val cfg = VideoEffectsConfig.fromPreset(preset)
+            assertEquals(preset, cfg.preset)
+            if (preset != VideoFilterPreset.NORMAL && preset != VideoFilterPreset.CUSTOM) {
+                assertTrue("Expected ${preset.name} to be active", cfg.isActive)
+                assertTrue("Expected ${preset.name} to report shader effects", cfg.hasColorShaderEffects)
+            }
+        }
+
+        // JSON round-trip preserves all sliders and transform flags
+        val custom = VideoEffectsConfig(
+            preset = VideoFilterPreset.CUSTOM,
+            brightness = 0.15f,
+            contrast = 1.25f,
+            saturation = 1.1f,
+            hueDegrees = -12f,
+            gamma = 1.18f,
+            sharpness = 0.45f,
+            colorTemperature = -0.3f,
+            vignette = 0.35f,
+            darkSceneBoost = true,
+            flipHorizontal = true,
+            rotationDegrees = 270,
+            backgroundFillEnabled = true
+        )
+        val encoded = VideoEffectsConfig.encodeToJson(custom)
+        val decoded = VideoEffectsConfig.decodeFromJson(encoded)
+        assertEquals(custom, decoded)
+        assertNull(VideoEffectsConfig.decodeFromJson(""))
+
+        // Hold-to-speed steps and labels
+        assertEquals(listOf(1.5f, 2.0f, 3.0f, 4.0f, 5.0f, 8.0f), com.example.data.model.HOLD_TO_SPEED_STEPS)
+        assertEquals(2.0f, com.example.data.model.normalizeHoldSpeedStep(2.1f), 0.001f)
+        assertEquals(8.0f, com.example.data.model.normalizeHoldSpeedStep(7.2f), 0.001f)
+        assertEquals("2x", com.example.data.model.formatHoldSpeedLabel(2.0f))
+        assertEquals("1.5x", com.example.data.model.formatHoldSpeedLabel(1.5f))
+
+        // Room MIGRATION_18_19 metadata check + default user preferences check
+        assertEquals(18, com.example.data.local.PixashDatabase.MIGRATION_18_19.startVersion)
+        assertEquals(19, com.example.data.local.PixashDatabase.MIGRATION_18_19.endVersion)
+        val defaults = UserPreferences()
+        assertTrue(defaults.gestureHoldSpeedEnabled)
+        assertEquals(2.0f, defaults.holdToSpeedValue, 0.001f)
+        assertTrue(defaults.gestureHoldSlideSpeedEnabled)
+        assertTrue(defaults.holdMuteAbove4x)
+        assertFalse(defaults.videoEffectsApplyGlobally)
+    }
 }

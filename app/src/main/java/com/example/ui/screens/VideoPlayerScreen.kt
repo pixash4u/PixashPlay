@@ -23,6 +23,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -47,6 +48,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -54,6 +56,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
@@ -61,6 +64,7 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.ZoomOutMap
 import androidx.compose.material3.CircularProgressIndicator
@@ -82,6 +86,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
@@ -89,6 +94,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toAndroidRectF
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -99,6 +105,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -129,9 +136,12 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.R
 import com.example.data.model.AspectRatioMode
+import com.example.data.model.HOLD_TO_SPEED_STEPS
 import com.example.data.model.MediaItemModel
 import com.example.data.model.VideoDecoderMode
 import com.example.data.model.formatDuration
+import com.example.data.model.formatHoldSpeedLabel
+import com.example.data.model.normalizeHoldSpeedStep
 import com.example.ui.components.AudioWaveformIndicator
 import com.example.ui.components.JumpToTimeDialog
 import com.example.ui.components.LiquidGlassPill
@@ -262,7 +272,33 @@ fun VideoPlayerScreen(
     var seekPreviewMs by remember { mutableLongStateOf(0L) }
     var seekDeltaMs by remember { mutableLongStateOf(0L) }
     var doubleTapFeedback by remember { mutableStateOf<String?>(null) }
+    var doubleTapSide by remember { mutableIntStateOf(0) }
+    var doubleTapAccumulatedSec by remember { mutableIntStateOf(0) }
     var quickTooltipText by remember { mutableStateOf<String?>(null) }
+    var bgFillBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+
+    LaunchedEffect(uiState.videoEffects.backgroundFillEnabled, uiState.mediaItem?.uri, uiState.isPlaying) {
+        val uri = uiState.mediaItem?.uri
+        if (!uiState.videoEffects.backgroundFillEnabled || uiState.backgroundAudioOnly || uri.isNullOrBlank()) {
+            bgFillBitmap = null
+            return@LaunchedEffect
+        }
+        val initialPos = viewModel.positionMsFlow.value.coerceAtLeast(1_000L)
+        bgFillBitmap = VideoFramePreviewExtractor.extractThumbnail(
+            context = context,
+            mediaUri = uri,
+            positionMs = initialPos
+        )
+        while (uiState.isPlaying && uiState.videoEffects.backgroundFillEnabled && !uiState.backgroundAudioOnly) {
+            delay(3_500L)
+            val pos = viewModel.positionMsFlow.value.coerceAtLeast(1_000L)
+            bgFillBitmap = VideoFramePreviewExtractor.extractThumbnail(
+                context = context,
+                mediaUri = uri,
+                positionMs = pos
+            )
+        }
+    }
 
     LaunchedEffect(quickTooltipText) {
         if (quickTooltipText != null) {
@@ -398,6 +434,9 @@ fun VideoPlayerScreen(
     val gesturePinchZoomOn by rememberUpdatedState(uiState.gesturePinchZoomEnabled)
     val currentSeekStepSeconds by rememberUpdatedState(uiState.seekStepSeconds)
     val currentVolumeBoostOption by rememberUpdatedState(uiState.volumeBoostOption)
+    val currentGestureHoldSpeedOn by rememberUpdatedState(uiState.gestureHoldSpeedEnabled)
+    val currentDefaultHoldSpeed by rememberUpdatedState(uiState.defaultHoldSpeedValue)
+    val currentGestureHoldSlideSpeedOn by rememberUpdatedState(uiState.gestureHoldSlideSpeedEnabled)
 
     DisposableEffect(viewModel) {
         viewModel.syncVolumeFromSystem()
@@ -411,7 +450,7 @@ fun VideoPlayerScreen(
         isLocked = uiState.isLocked,
         isPlaying = uiState.isPlaying,
         backgroundAudioOnly = uiState.backgroundAudioOnly,
-        hasActiveGestureHud = activeHud != null,
+        hasActiveGestureHud = activeHud != null || uiState.isHoldSpeedActive,
         isSeekBarScrubbing = isSeekBarScrubbing,
         hasOpenMenuOrSheetOrDialog = showMoreMenu ||
             showTracksSheet ||
@@ -438,10 +477,12 @@ fun VideoPlayerScreen(
         }
     }
 
-    LaunchedEffect(doubleTapFeedback) {
+    LaunchedEffect(doubleTapFeedback, doubleTapSide, doubleTapAccumulatedSec) {
         if (doubleTapFeedback != null) {
-            delay(700L)
+            delay(900L)
             doubleTapFeedback = null
+            doubleTapSide = 0
+            doubleTapAccumulatedSec = 0
         }
     }
 
@@ -531,6 +572,36 @@ fun VideoPlayerScreen(
                         origHeightDp = origHeightDp
                     )
 
+                    val bgBmp = bgFillBitmap
+                    if (uiState.videoEffects.backgroundFillEnabled &&
+                        bgBmp != null &&
+                        !bgBmp.isRecycled &&
+                        (targetW < maxWValue - 2f || targetH < maxHValue - 2f)
+                    ) {
+                        val bgMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            Modifier.fillMaxSize().blur(26.dp)
+                        } else {
+                            Modifier.fillMaxSize()
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("video_background_fill_layer")
+                        ) {
+                            Image(
+                                bitmap = bgBmp.asImageBitmap(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = bgMod
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.44f))
+                            )
+                        }
+                    }
+
                     val animW by animateDpAsState(targetW.dp, animationSpec = tween(220), label = "aspect_w")
                     val animH by animateDpAsState(targetH.dp, animationSpec = tween(220), label = "aspect_h")
 
@@ -570,7 +641,6 @@ fun VideoPlayerScreen(
                             }
                     ) {
                         val player = viewModel.exoPlayer
-                        val videoEffects = uiState.videoEffects
                         if (uiState.isUsingCompatibilityEngine) {
                             AndroidView(
                                 factory = { ctx ->
@@ -592,7 +662,7 @@ fun VideoPlayerScreen(
                                         viewModel.updateCompatibilitySurfaceSize(tv.width, tv.height)
                                     }
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                        tv.setRenderEffect(VideoEffectsUtils.buildPlatformRenderEffect(videoEffects))
+                                        tv.setRenderEffect(null)
                                     }
                                 },
                                 onRelease = { tv ->
@@ -623,7 +693,7 @@ fun VideoPlayerScreen(
                                     pv.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
                                     textureViewRef = pv.videoSurfaceView as? TextureView
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                        pv.setRenderEffect(VideoEffectsUtils.buildPlatformRenderEffect(videoEffects))
+                                        pv.setRenderEffect(null)
                                     }
                                 },
                                 onRelease = { pv ->
@@ -704,20 +774,7 @@ fun VideoPlayerScreen(
                 }
             }
 
-            // Pre-Android 12 brightness filter fallback
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !uiState.backgroundAudioOnly) {
-                val br = uiState.videoEffects.brightness
-                if (abs(br) > 0.02f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                if (br < 0f) Color.Black.copy(alpha = (-br).coerceIn(0f, 0.7f))
-                                else Color.White.copy(alpha = (br * 0.45f).coerceIn(0f, 0.3f))
-                            )
-                    )
-                }
-            }
+            // Thermal / shader fallback note: Media3 GL shader handles brightness across all API levels
 
             // Night Mode Warm Dimmer Overlay
             if (uiState.isNightModeEnabled && !uiState.backgroundAudioOnly) {
@@ -730,7 +787,7 @@ fun VideoPlayerScreen(
             }
         } // end Video Stage
 
-        // ONE Unified Gesture Detector (direction locked per touch: Horizontal Seek, Left Brightness, Right Volume/200%, Pinch 1x-3x, Single/Double Tap)
+        // ONE Unified Gesture Detector (Hold-to-Speed + Vertical Slide, Horizontal Seek, Left Brightness, Right Volume/200%, Pinch 1x-3x, Single/Accumulating Double Tap)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -738,10 +795,12 @@ fun VideoPlayerScreen(
                 .pointerInput(Unit) {
                     val horizontalEdgeGuardPx = 22.dp.toPx()
                     val verticalEdgeGuardPx = 18.dp.toPx()
+                    val holdSlideStepPx = 54.dp.toPx()
                     coroutineScope {
                         var pendingSingleTapJob: Job? = null
                         var lastTapUpTimeMs = 0L
                         var lastTapUpPos = Offset.Zero
+                        var lastDoubleTapFeedbackAtMs = 0L
 
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
@@ -758,12 +817,33 @@ fun VideoPlayerScreen(
                             var dragMode: GestureHudType? = null
                             var isPinching = false
                             var movedBeyondSlop = false
+                            var isHoldSpeedTriggered = false
+                            var holdStartY = down.position.y
+                            var holdBaseStepIdx = HOLD_TO_SPEED_STEPS.indexOf(normalizeHoldSpeedStep(currentDefaultHoldSpeed)).coerceAtLeast(0)
                             var totalDx = 0f
                             var totalDy = 0f
                             var startPosMs = currentPositionMsProvider()
                             var activePointerId: PointerId? = down.id
                             val startX = down.position.x
                             var lastUpPos = down.position
+
+                            val holdTimerJob = launch {
+                                delay(400L)
+                                if (!movedBeyondSlop &&
+                                    !isPinching &&
+                                    !currentIsLocked &&
+                                    currentGestureHoldSpeedOn &&
+                                    currentIsPlaying
+                                ) {
+                                    isHoldSpeedTriggered = true
+                                    holdStartY = lastUpPos.y
+                                    holdBaseStepIdx = HOLD_TO_SPEED_STEPS.indexOf(
+                                        normalizeHoldSpeedStep(currentDefaultHoldSpeed)
+                                    ).coerceAtLeast(0)
+                                    pendingSingleTapJob?.cancel()
+                                    viewModel.beginHoldSpeed()
+                                }
+                            }
 
                             try {
                                 while (true) {
@@ -777,7 +857,11 @@ fun VideoPlayerScreen(
                                     }
 
                                     if (pressedChanges.isEmpty()) {
-                                        if (dragMode == GestureHudType.SEEK && !isPinching) {
+                                        holdTimerJob.cancel()
+                                        if (isHoldSpeedTriggered) {
+                                            isHoldSpeedTriggered = false
+                                            viewModel.endHoldSpeed()
+                                        } else if (dragMode == GestureHudType.SEEK && !isPinching) {
                                             viewModel.seekTo(seekPreviewMs)
                                         } else if (!movedBeyondSlop && !isPinching && dragMode == null) {
                                             val now = System.currentTimeMillis()
@@ -786,8 +870,14 @@ fun VideoPlayerScreen(
                                                 val withinDoubleTapWindow = pendingSingleTapJob?.isActive == true &&
                                                     (now - lastTapUpTimeMs) <= viewConfiguration.doubleTapTimeoutMillis &&
                                                     (lastUpPos - lastTapUpPos).getDistance() <= (touchSlop * 5f)
+                                                val withinComboTapWindow = !currentIsLocked &&
+                                                    gestureDoubleTapOn &&
+                                                    doubleTapSide != 0 &&
+                                                    (now - lastDoubleTapFeedbackAtMs) <= 1_150L &&
+                                                    ((doubleTapSide == -1 && lastUpPos.x / liveWidth < 0.35f) ||
+                                                        (doubleTapSide == 1 && lastUpPos.x / liveWidth > 0.65f))
 
-                                                if (withinDoubleTapWindow) {
+                                                if (withinDoubleTapWindow || withinComboTapWindow) {
                                                     pendingSingleTapJob?.cancel()
                                                     pendingSingleTapJob = null
                                                     lastTapUpTimeMs = 0L
@@ -798,14 +888,28 @@ fun VideoPlayerScreen(
                                                         val xRatio = lastUpPos.x / liveWidth
                                                         when {
                                                             xRatio < 0.35f -> {
+                                                                val accum = if (doubleTapSide == -1 && (now - lastDoubleTapFeedbackAtMs) <= 1_250L) {
+                                                                    doubleTapAccumulatedSec + stepSec
+                                                                } else stepSec
+                                                                doubleTapSide = -1
+                                                                doubleTapAccumulatedSec = accum
+                                                                lastDoubleTapFeedbackAtMs = now
                                                                 viewModel.seekBy(-stepMs)
-                                                                doubleTapFeedback = "-${stepSec}s"
+                                                                doubleTapFeedback = "-${accum}s"
                                                             }
                                                             xRatio > 0.65f -> {
+                                                                val accum = if (doubleTapSide == 1 && (now - lastDoubleTapFeedbackAtMs) <= 1_250L) {
+                                                                    doubleTapAccumulatedSec + stepSec
+                                                                } else stepSec
+                                                                doubleTapSide = 1
+                                                                doubleTapAccumulatedSec = accum
+                                                                lastDoubleTapFeedbackAtMs = now
                                                                 viewModel.seekBy(stepMs)
-                                                                doubleTapFeedback = "+${stepSec}s"
+                                                                doubleTapFeedback = "+${accum}s"
                                                             }
                                                             else -> {
+                                                                doubleTapSide = 0
+                                                                doubleTapAccumulatedSec = 0
                                                                 viewModel.togglePlayPause()
                                                                 doubleTapFeedback = if (currentIsPlaying) "Pause" else "Play"
                                                             }
@@ -832,6 +936,11 @@ fun VideoPlayerScreen(
                                     }
 
                                     if (pressedChanges.size >= 2) {
+                                        holdTimerJob.cancel()
+                                        if (isHoldSpeedTriggered) {
+                                            isHoldSpeedTriggered = false
+                                            viewModel.endHoldSpeed()
+                                        }
                                         if (currentIsLocked || !gesturePinchZoomOn) {
                                             event.changes.forEach { it.consume() }
                                             continue
@@ -863,6 +972,15 @@ fun VideoPlayerScreen(
                                         }
                                     } else if (pressedChanges.size == 1 && !isPinching && !currentIsLocked) {
                                         val change = pressedChanges.first()
+                                        if (isHoldSpeedTriggered) {
+                                            if (currentGestureHoldSlideSpeedOn) {
+                                                val stepDelta = ((holdStartY - change.position.y) / holdSlideStepPx).roundToInt()
+                                                val targetIdx = (holdBaseStepIdx + stepDelta).coerceIn(0, HOLD_TO_SPEED_STEPS.lastIndex)
+                                                viewModel.stepHoldSpeed(HOLD_TO_SPEED_STEPS[targetIdx])
+                                            }
+                                            change.consume()
+                                            continue
+                                        }
                                         val stepDelta = if (activePointerId == null || activePointerId == change.id) {
                                             change.position - change.previousPosition
                                         } else {
@@ -873,6 +991,7 @@ fun VideoPlayerScreen(
                                         totalDy += stepDelta.y
 
                                         if (!movedBeyondSlop && (abs(totalDx) > touchSlop || abs(totalDy) > touchSlop)) {
+                                            holdTimerJob.cancel()
                                             movedBeyondSlop = true
                                             pendingSingleTapJob?.cancel()
                                             if (abs(totalDx) > abs(totalDy)) {
@@ -937,6 +1056,10 @@ fun VideoPlayerScreen(
                                     }
                                 }
                             } finally {
+                                holdTimerJob.cancel()
+                                if (isHoldSpeedTriggered) {
+                                    viewModel.endHoldSpeed()
+                                }
                                 viewModel.setPositionUpdatesPaused(false)
                                 activeHud = null
                             }
@@ -1019,23 +1142,93 @@ fun VideoPlayerScreen(
                 }
 
                 if (doubleTapFeedback != null) {
+                    if (doubleTapSide == -1 || doubleTapSide == 1) {
+                        val isLeft = doubleTapSide == -1
+                        Box(
+                            modifier = Modifier
+                                .align(if (isLeft) Alignment.CenterStart else Alignment.CenterEnd)
+                                .fillMaxHeight(0.68f)
+                                .fillMaxWidth(0.38f)
+                                .clip(
+                                    if (isLeft) {
+                                        RoundedCornerShape(topEnd = 160.dp, bottomEnd = 160.dp)
+                                    } else {
+                                        RoundedCornerShape(topStart = 160.dp, bottomStart = 160.dp)
+                                    }
+                                )
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .testTag("video_double_tap_ripple"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isLeft) Icons.Rounded.FastRewind else Icons.Rounded.FastForward,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                                Text(
+                                    text = doubleTapFeedback!!,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    } else {
+                        VideoClearGlassSurface(
+                            shape = RoundedCornerShape(50),
+                            highlighted = true,
+                            modifier = Modifier.align(Alignment.Center)
+                        ) {
+                            Text(
+                                text = doubleTapFeedback!!,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Press-and-hold speed top-center glass pill (e.g. "2x >>")
+                if (uiState.isHoldSpeedActive) {
                     VideoClearGlassSurface(
                         shape = RoundedCornerShape(50),
                         highlighted = true,
-                        modifier = Modifier.align(Alignment.Center)
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(top = 56.dp)
+                            .testTag("video_hold_speed_pill")
                     ) {
-                        Text(
-                            text = doubleTapFeedback!!,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "${formatHoldSpeedLabel(uiState.holdSpeedCurrent)} >>",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = glass.accentGlow
+                            )
+                            if (uiState.holdMuteAbove4x && uiState.holdSpeedCurrent > 4.0f) {
+                                Icon(
+                                    imageVector = Icons.Rounded.VolumeOff,
+                                    contentDescription = "Audio muted above 4x",
+                                    tint = Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
                 // Top-Center 1-Second Clear-Glass Toast (Aspect ratio changes, tooltips, status messages)
                 val topToastText = quickTooltipText ?: uiState.statusBannerText
-                if (topToastText != null && activeHud == null && doubleTapFeedback == null) {
+                if (topToastText != null && activeHud == null && doubleTapFeedback == null && !uiState.isHoldSpeedActive) {
                     VideoClearGlassSurface(
                         shape = RoundedCornerShape(50),
                         highlighted = true,
@@ -1491,8 +1684,12 @@ fun VideoPlayerScreen(
                     onOpenJumpDialog = { showJumpDialog = true },
                     onOpenSleepDialog = { showSleepDialog = true },
                     onCycleRepeat = { viewModel.cycleRepeatMode() },
+                    onSetAbPointA = { viewModel.setAbPointA() },
+                    onSetAbPointB = { viewModel.setAbPointB() },
+                    onClearAbRepeat = { viewModel.clearAbRepeat() },
                     onToggleShuffle = { viewModel.toggleShuffle() },
                     onToggleStopAfterVideo = { viewModel.toggleStopAfterThisVideo() },
+                    onToggleBackgroundFill = { viewModel.setBackgroundFillEnabled(!uiState.videoEffects.backgroundFillEnabled) },
                     onStepFrameBack = { viewModel.stepFrame(forward = false) },
                     onStepFrameForward = { viewModel.stepFrame(forward = true) },
                     onOpenMediaInfoDialog = { showMediaInfoDialog = true },
@@ -1578,11 +1775,21 @@ fun VideoPlayerScreen(
             if (showVideoEffectsSheet) {
                 VideoEffectsSheet(
                     effects = uiState.videoEffects,
+                    aspectRatioMode = uiState.aspectRatioMode,
+                    mediaUri = uiState.mediaItem?.uri,
+                    positionMs = viewModel.positionMsFlow.value,
+                    applyGlobally = uiState.applyEffectsGlobally,
+                    thermalEffectsDisabled = uiState.thermalEffectsDisabled,
+                    thermalDisableReason = uiState.thermalDisableReason,
                     onUpdateEffects = viewModel::updateVideoEffects,
                     onApplyPreset = viewModel::applyVideoFilterPreset,
                     onRotate90 = viewModel::rotateVideo90,
+                    onSetRotation = viewModel::setVideoRotation,
                     onToggleFlipH = viewModel::toggleFlipHorizontal,
                     onToggleFlipV = viewModel::toggleFlipVertical,
+                    onToggleZoomToFill = viewModel::toggleZoomToFill,
+                    onSetBackgroundFill = viewModel::setBackgroundFillEnabled,
+                    onSetApplyGlobally = viewModel::setApplyEffectsGlobally,
                     onTakeScreenshot = { viewModel.saveVideoScreenshot(textureViewRef) },
                     onReset = viewModel::resetVideoEffects,
                     onDismiss = { showVideoEffectsSheet = false }
@@ -1684,6 +1891,11 @@ fun VideoPlayerScreen(
             MediaDetailsDialog(
                 item = item,
                 details = uiState.liveMediaDetails,
+                decoderLabel = uiState.decoderDetailLabel,
+                aspectRatioLabel = uiState.activeAspectRatioLabel,
+                audioTracksSummary = uiState.audioTrackSummary,
+                subtitleTracksSummary = uiState.subtitleTrackSummary,
+                queuePositionLabel = uiState.queuePositionLabel,
                 onDismiss = { showMediaInfoDialog = false }
             )
         }

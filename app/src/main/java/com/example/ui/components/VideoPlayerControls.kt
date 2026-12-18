@@ -55,7 +55,6 @@ import androidx.compose.material.icons.rounded.CropOriginal
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
-import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
@@ -67,8 +66,6 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Shuffle
@@ -120,7 +117,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.model.AspectRatioMode
-import com.example.data.model.VideoDecoderMode
 import com.example.data.model.VideoPlayerControlsMode
 import com.example.data.model.formatDuration
 import com.example.playback.SleepTimerOption
@@ -368,7 +364,7 @@ fun VideoCompactControlsOverlay(
                 )
         )
 
-        // 1. SLIM SINGLE-ROW TOP BAR (Back + Title/Info + max 3 icons: Tracks, PiP, More)
+        // 1. SLIM SINGLE-ROW TOP BAR (Back + Title only + 3 icons: Tracks, PiP, More)
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -390,51 +386,23 @@ fun VideoCompactControlsOverlay(
 
             Spacer(Modifier.width(6.dp))
 
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = uiState.mediaItem?.title ?: "Video",
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        shadow = Shadow(
-                            color = Color.Black.copy(alpha = 0.72f),
-                            offset = Offset(0f, 1f),
-                            blurRadius = 4f
-                        )
-                    ),
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val resText = if (uiState.videoWidth > 16 && uiState.videoHeight > 16) {
-                    "${uiState.videoWidth}×${uiState.videoHeight}"
-                } else null
-                val decBadge = when {
-                    uiState.isUsingCompatibilityEngine -> "VLC"
-                    uiState.decoderMode == VideoDecoderMode.SOFTWARE -> "SW"
-                    else -> "HW"
-                }
-                val queueBadge = if (uiState.playlist.size > 1) "${uiState.currentIndex + 1}/${uiState.playlist.size}" else null
-                val infoLine = listOfNotNull(
-                    resText,
-                    uiState.mediaItem?.formatLabel?.takeIf { it.isNotBlank() },
-                    decBadge,
-                    queueBadge
-                ).joinToString(" • ")
-                Text(
-                    text = infoLine,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.5.sp,
-                        shadow = Shadow(
-                            color = Color.Black.copy(alpha = 0.65f),
-                            offset = Offset(0f, 1f),
-                            blurRadius = 3f
-                        )
-                    ),
-                    color = Color.White.copy(alpha = 0.82f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                text = uiState.mediaItem?.title ?: "Video",
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    shadow = Shadow(
+                        color = Color.Black.copy(alpha = 0.72f),
+                        offset = Offset(0f, 1f),
+                        blurRadius = 4f
+                    )
+                ),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("video_top_title")
+            )
 
             Spacer(Modifier.width(4.dp))
 
@@ -496,7 +464,7 @@ fun VideoCompactControlsOverlay(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     VideoClearGlassIconButton(
@@ -504,28 +472,13 @@ fun VideoCompactControlsOverlay(
                             onInteraction()
                             onPreviousVideo()
                         },
-                        size = 40.dp,
+                        size = 42.dp,
                         modifier = Modifier.testTag("video_prev_button")
                     ) {
                         Icon(
                             Icons.Rounded.SkipPrevious,
                             contentDescription = "Previous video",
                             tint = if (uiState.hasPreviousVideo) Color.White else Color.White.copy(alpha = 0.45f),
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    VideoClearGlassIconButton(
-                        onClick = {
-                            onInteraction()
-                            onSeekBy(-10_000L)
-                        },
-                        size = 40.dp
-                    ) {
-                        Icon(
-                            Icons.Rounded.Replay10,
-                            contentDescription = "Rewind 10s",
-                            tint = Color.White,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -539,7 +492,7 @@ fun VideoCompactControlsOverlay(
                     )
                     Box(
                         modifier = Modifier
-                            .size(56.dp)
+                            .size(58.dp)
                             .graphicsLayer {
                                 scaleX = playScale
                                 scaleY = playScale
@@ -579,24 +532,9 @@ fun VideoCompactControlsOverlay(
                     VideoClearGlassIconButton(
                         onClick = {
                             onInteraction()
-                            onSeekBy(10_000L)
-                        },
-                        size = 40.dp
-                    ) {
-                        Icon(
-                            Icons.Rounded.Forward10,
-                            contentDescription = "Forward 10s",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    VideoClearGlassIconButton(
-                        onClick = {
-                            onInteraction()
                             onNextVideo()
                         },
-                        size = 40.dp,
+                        size = 42.dp,
                         modifier = Modifier.testTag("video_next_button")
                     ) {
                         Icon(
@@ -786,7 +724,7 @@ private fun VideoBottomActionRow(
             horizontalArrangement = if (useScroll) Arrangement.spacedBy(4.dp) else Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Common 5 icons: Lock, Aspect, Speed, A-B Repeat, Rotate Screen
+            // Common 5 icons: Lock, Aspect, Speed, Video Effects, Rotate Screen
             VideoOverlayIconButton(
                 icon = Icons.Rounded.LockOpen,
                 contentDescription = stringResource(R.string.lock_screen),
@@ -817,19 +755,12 @@ private fun VideoBottomActionRow(
             )
 
             VideoOverlayIconButton(
-                icon = Icons.Rounded.Repeat,
-                contentDescription = stringResource(R.string.ab_repeat),
-                highlighted = uiState.abRepeatAMs != null,
-                onClick = onCycleAbRepeat,
-                onLongClick = {
-                    val abTip = when {
-                        uiState.abRepeatAMs == null -> "A-B Repeat (tap to set A)"
-                        uiState.abRepeatBMs == null -> "Tap to set B point"
-                        else -> "A-B Loop active (tap to clear)"
-                    }
-                    onShowTooltip(abTip)
-                },
-                modifier = Modifier.testTag("video_ab_quick_button")
+                icon = Icons.Rounded.AutoAwesome,
+                contentDescription = stringResource(R.string.video_effects),
+                highlighted = uiState.videoEffects.isActive && !uiState.thermalEffectsDisabled,
+                onClick = onOpenEffectsSheet,
+                onLongClick = { onShowTooltip(context.getString(R.string.video_effects)) },
+                modifier = Modifier.testTag("video_effects_pill")
             )
 
             VideoOverlayIconButton(
@@ -865,7 +796,7 @@ private fun VideoBottomActionRow(
                     )
                 }
                 VideoPlayerControlsMode.FULL -> {
-                    // Adds Audio, Subtitles, Video Effects, Sleep timer before More (total 10)
+                    // Adds Audio, Subtitles, Sleep timer before More (total 9)
                     VideoOverlayIconButton(
                         icon = Icons.Rounded.Audiotrack,
                         contentDescription = stringResource(R.string.audio_tracks),
@@ -881,14 +812,6 @@ private fun VideoBottomActionRow(
                         onClick = onOpenSubtitlesSheet,
                         onLongClick = { onShowTooltip(context.getString(R.string.subtitles)) },
                         modifier = Modifier.testTag("video_subtitles_pill")
-                    )
-                    VideoOverlayIconButton(
-                        icon = Icons.Rounded.AutoAwesome,
-                        contentDescription = stringResource(R.string.video_effects),
-                        highlighted = uiState.videoEffects.isActive,
-                        onClick = onOpenEffectsSheet,
-                        onLongClick = { onShowTooltip(context.getString(R.string.video_effects)) },
-                        modifier = Modifier.testTag("video_effects_pill")
                     )
                     VideoOverlayIconButton(
                         icon = Icons.Rounded.Bedtime,

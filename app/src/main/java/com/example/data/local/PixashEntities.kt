@@ -118,6 +118,7 @@ data class VideoPreferencesEntity(
     val subtitlesDisabled: Boolean = false,
     val useCompatibilityEngine: Boolean = false,
     val useTolerantExtractor: Boolean = false,
+    val videoEffectsJson: String = "",
     val updatedAt: Long = System.currentTimeMillis()
 )
 

@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -260,8 +261,12 @@ fun VideoMoreMenuOverlay(
     onOpenJumpDialog: () -> Unit,
     onOpenSleepDialog: () -> Unit,
     onCycleRepeat: () -> Unit,
+    onSetAbPointA: () -> Unit = {},
+    onSetAbPointB: () -> Unit = {},
+    onClearAbRepeat: () -> Unit = {},
     onToggleShuffle: () -> Unit,
     onToggleStopAfterVideo: () -> Unit = {},
+    onToggleBackgroundFill: () -> Unit = {},
     onStepFrameBack: () -> Unit = {},
     onStepFrameForward: () -> Unit = {},
     onOpenMediaInfoDialog: () -> Unit,
@@ -308,6 +313,72 @@ fun VideoMoreMenuOverlay(
                 testTag = "video_more_repeat_button",
                 onClick = onCycleRepeat
             )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(VideoPanelItemBg)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .testTag("video_more_ab_repeat_row"),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val abStatus = when {
+                    uiState.abRepeatAMs != null && uiState.abRepeatBMs != null ->
+                        "A ${com.example.data.model.formatDuration(uiState.abRepeatAMs)} • B ${com.example.data.model.formatDuration(uiState.abRepeatBMs)}"
+                    uiState.abRepeatAMs != null ->
+                        "A ${com.example.data.model.formatDuration(uiState.abRepeatAMs)} • B not set"
+                    else -> "Off"
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Repeat, contentDescription = null, tint = glass.accentGlow, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.ab_repeat),
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = abStatus,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (uiState.abRepeatAMs != null) glass.accentGlow else Color.White.copy(alpha = 0.6f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    LiquidGlassPill(
+                        selected = uiState.abRepeatAMs != null,
+                        onClick = onSetAbPointA,
+                        modifier = Modifier.weight(1f).height(32.dp).testTag("video_more_ab_set_a")
+                    ) {
+                        Text(
+                            text = "Set A",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (uiState.abRepeatAMs != null) glass.onSelectedContainer else Color.White
+                        )
+                    }
+                    LiquidGlassPill(
+                        selected = uiState.abRepeatBMs != null,
+                        onClick = onSetAbPointB,
+                        modifier = Modifier.weight(1f).height(32.dp).testTag("video_more_ab_set_b")
+                    ) {
+                        Text(
+                            text = "Set B",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (uiState.abRepeatBMs != null) glass.onSelectedContainer else Color.White
+                        )
+                    }
+                    LiquidGlassPill(
+                        selected = false,
+                        onClick = onClearAbRepeat,
+                        modifier = Modifier.weight(1f).height(32.dp).testTag("video_more_ab_clear")
+                    ) {
+                        Text("Clear", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                    }
+                }
+            }
             VideoMoreActionRow(
                 icon = Icons.Rounded.Shuffle,
                 label = if (uiState.shuffleEnabled) "Shuffle • On" else "Shuffle",
@@ -473,9 +544,10 @@ fun VideoMoreMenuOverlay(
 
             // 4. VIDEO GROUP
             MoreMenuGroupHeader("Video")
-            androidx.compose.foundation.layout.Row(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -485,15 +557,15 @@ fun VideoMoreMenuOverlay(
                         selected = selected,
                         onClick = { onApplyFilterPreset(preset) },
                         modifier = Modifier
-                            .weight(1f)
-                            .height(32.dp)
+                            .height(34.dp)
                             .testTag("video_more_preset_${preset.name.lowercase()}")
                     ) {
                         Text(
                             text = preset.label,
                             style = MaterialTheme.typography.labelSmall,
                             color = if (selected) glass.onSelectedContainer else Color.White,
-                            maxLines = 1
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 12.dp)
                         )
                     }
                 }
@@ -507,6 +579,13 @@ fun VideoMoreMenuOverlay(
                     onDismiss()
                     onOpenEffectsSheet()
                 }
+            )
+            VideoMoreActionRow(
+                icon = Icons.Rounded.AspectRatio,
+                label = "Background fill (blur letterbox)",
+                checked = uiState.videoEffects.backgroundFillEnabled,
+                testTag = "video_more_background_fill_button",
+                onClick = onToggleBackgroundFill
             )
             Row(
                 modifier = Modifier

@@ -40,6 +40,9 @@ object VideoEffectsUtils {
         uniform float hueRad;
         uniform float gammaVal;
         uniform float sharpness;
+        uniform float colorTemp;
+        uniform float darkBoost;
+        uniform float sepia;
 
         vec3 applyHue(vec3 col, float angle) {
             const vec3 k = vec3(0.57735, 0.57735, 0.57735);
@@ -57,7 +60,13 @@ object VideoEffectsUtils {
                 vec3 lft = vec3(content.eval(coord + float2(-1.0, 0.0)).rgb);
                 vec3 rgt = vec3(content.eval(coord + float2(1.0, 0.0)).rgb);
                 vec3 blur = (top + bot + lft + rgt) * 0.25;
-                rgb = clamp(rgb + (rgb - blur) * (sharpness * 1.65), 0.0, 1.0);
+                rgb = clamp(rgb + (rgb - blur) * (sharpness * 1.45), 0.0, 1.0);
+            }
+
+            if (darkBoost > 0.5) {
+                float lumaB = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+                float mask = 1.0 - smoothstep(0.0, 0.52, lumaB);
+                rgb = clamp(rgb + mask * (0.18 + rgb * 0.35), 0.0, 1.0);
             }
 
             // Gamma curve
@@ -66,6 +75,23 @@ object VideoEffectsUtils {
 
             // Contrast & Brightness
             rgb = (rgb - 0.5) * contrast + 0.5 + brightness;
+
+            // Color temperature
+            if (abs(colorTemp) > 0.001) {
+                rgb.r += colorTemp * 0.14;
+                rgb.g += colorTemp * 0.03;
+                rgb.b -= colorTemp * 0.14;
+            }
+
+            // Sepia
+            if (sepia > 0.001) {
+                vec3 sepiaRgb = vec3(
+                    dot(rgb, vec3(0.393, 0.769, 0.189)),
+                    dot(rgb, vec3(0.349, 0.686, 0.168)),
+                    dot(rgb, vec3(0.272, 0.534, 0.131))
+                );
+                rgb = mix(rgb, sepiaRgb, sepia);
+            }
 
             // Saturation
             float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
@@ -96,10 +122,41 @@ object VideoEffectsUtils {
             result.postConcat(buildHueRotationMatrix(config.hueDegrees))
         }
 
-        // 3. Contrast & Brightness (+ mild gamma approximation on pre-API-33 matrix path)
-        val c = config.contrast.coerceIn(0.2f, 2.5f)
-        val gammaShift = ((config.gamma - 1f) * 28f)
-        val b = (config.brightness * 255f) + gammaShift
+        // 3. Color temperature (warm/cool)
+        if (kotlin.math.abs(config.colorTemperature) > 0.005f) {
+            val t = config.colorTemperature.coerceIn(-1f, 1f)
+            val tempMatrix = ColorMatrix(
+                floatArrayOf(
+                    1f + t * 0.14f, 0f, 0f, 0f, t * 18f,
+                    0f, 1f + t * 0.02f, 0f, 0f, t * 4f,
+                    0f, 0f, 1f - t * 0.14f, 0f, -t * 18f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            result.postConcat(tempMatrix)
+        }
+
+        // 4. Sepia (Vintage)
+        if (config.sepiaAmount > 0.005f) {
+            val s = config.sepiaAmount.coerceIn(0f, 1f)
+            val inv = 1f - s
+            val sepiaMatrix = ColorMatrix(
+                floatArrayOf(
+                    inv + s * 0.393f, s * 0.769f, s * 0.189f, 0f, 0f,
+                    s * 0.349f, inv + s * 0.686f, s * 0.168f, 0f, 0f,
+                    s * 0.272f, s * 0.534f, inv + s * 0.131f, 0f, 0f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            result.postConcat(sepiaMatrix)
+        }
+
+        // 5. Contrast, Brightness, Dark Scene Boost & Gamma approximation
+        val c = (config.contrast + (if (config.softGlow > 0.05f) -0.06f * config.softGlow else 0f)).coerceIn(0.2f, 2.5f)
+        val gammaShift = (1f - config.gamma) * 34f
+        val darkShift = if (config.darkSceneBoost) 28f else 0f
+        val glowShift = config.softGlow * 14f
+        val b = (config.brightness * 255f) + gammaShift + darkShift + glowShift
         val translate = (1f - c) * 128f + b
         val bcMatrix = ColorMatrix(
             floatArrayOf(
@@ -111,6 +168,14 @@ object VideoEffectsUtils {
         )
         result.postConcat(bcMatrix)
         return result
+    }
+
+    fun buildComposeColorFilter(config: VideoEffectsConfig): androidx.compose.ui.graphics.ColorFilter? {
+        if (!config.hasColorShaderEffects) return null
+        val cm = buildColorMatrix(config)
+        return androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+            androidx.compose.ui.graphics.ColorMatrix(cm.array)
+        )
     }
 
     private fun buildHueRotationMatrix(degrees: Float): ColorMatrix {
@@ -144,13 +209,7 @@ object VideoEffectsUtils {
 
     fun buildPlatformRenderEffect(config: VideoEffectsConfig): RenderEffect? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
-        val colorChanged = config.brightness != 0f ||
-            config.contrast != 1f ||
-            config.saturation != 1f ||
-            config.hueDegrees != 0f ||
-            config.gamma != 1f ||
-            config.sharpness != 0f
-        if (!colorChanged) return null
+        if (!config.hasColorShaderEffects) return null
 
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             buildAgslRenderEffect(config)
@@ -169,6 +228,9 @@ object VideoEffectsUtils {
             setFloatUniform("hueRad", (config.hueDegrees / 180f) * PI.toFloat())
             setFloatUniform("gammaVal", config.gamma.coerceIn(0.3f, 2.5f))
             setFloatUniform("sharpness", config.sharpness.coerceIn(0f, 1f))
+            setFloatUniform("colorTemp", config.colorTemperature.coerceIn(-1f, 1f))
+            setFloatUniform("darkBoost", if (config.darkSceneBoost) 1f else 0f)
+            setFloatUniform("sepia", config.sepiaAmount.coerceIn(0f, 1f))
         }
         return RenderEffect.createRuntimeShaderEffect(shader, "content")
     }
@@ -247,12 +309,7 @@ object VideoEffectsUtils {
             postTranslate(outW / 2f, outH / 2f)
         }
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        val colorChanged = effects.brightness != 0f ||
-            effects.contrast != 1f ||
-            effects.saturation != 1f ||
-            effects.hueDegrees != 0f ||
-            effects.gamma != 1f
-        if (colorChanged) {
+        if (effects.hasColorShaderEffects) {
             paint.colorFilter = ColorMatrixColorFilter(buildColorMatrix(effects))
         }
         canvas.drawBitmap(source, matrix, paint)

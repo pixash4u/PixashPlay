@@ -41,8 +41,10 @@ import com.example.data.model.VideoCardShape
 import com.example.data.model.VideoClassification
 import com.example.data.model.VideoClassificationThresholds
 import com.example.data.model.VideoDecoderMode
+import com.example.data.model.VideoEffectsConfig
 import com.example.data.model.VideoEnrichedItem
 import com.example.data.model.VideoFilterOption
+import com.example.data.model.VideoFilterPreset
 import com.example.data.model.VideoItemTitleOverride
 import com.example.data.model.VideoNavTab
 import com.example.data.model.VideoPlayerControlsMode
@@ -264,7 +266,13 @@ data class LibraryUiState(
     val watchLaterVideos: List<VideoEnrichedItem> = emptyList(),
     val videoQualityFilter: String? = null,
     val videoLanguageFilter: String? = null,
-    val videoPlayerControlsMode: VideoPlayerControlsMode = VideoPlayerControlsMode.MINIMAL
+    val videoPlayerControlsMode: VideoPlayerControlsMode = VideoPlayerControlsMode.MINIMAL,
+    val defaultVideoEffectsPreset: VideoFilterPreset = VideoFilterPreset.NORMAL,
+    val videoEffectsApplyGlobally: Boolean = false,
+    val gestureHoldSpeedEnabled: Boolean = true,
+    val holdToSpeedValue: Float = 2.0f,
+    val gestureHoldSlideSpeedEnabled: Boolean = true,
+    val holdMuteAbove4x: Boolean = true
 )
 
 @OptIn(FlowPreview::class)
@@ -925,7 +933,13 @@ class LibraryViewModel(
             watchLaterVideos = filteredWatchLaterVideos,
             videoQualityFilter = params.videoQualityFilter,
             videoLanguageFilter = params.videoLanguageFilter,
-            videoPlayerControlsMode = prefs.videoPlayerControlsMode
+            videoPlayerControlsMode = prefs.videoPlayerControlsMode,
+            defaultVideoEffectsPreset = prefs.defaultVideoEffectsPreset,
+            videoEffectsApplyGlobally = prefs.videoEffectsApplyGlobally,
+            gestureHoldSpeedEnabled = prefs.gestureHoldSpeedEnabled,
+            holdToSpeedValue = prefs.holdToSpeedValue,
+            gestureHoldSlideSpeedEnabled = prefs.gestureHoldSlideSpeedEnabled,
+            holdMuteAbove4x = prefs.holdMuteAbove4x
         )
     }
         .flowOn(defaultDispatcher)
@@ -1826,6 +1840,46 @@ class LibraryViewModel(
 
     fun setAutoPlayNextEnabled(enabled: Boolean) {
         viewModelScope.launch { preferencesRepository.setAutoPlayNextEnabled(enabled) }
+    }
+
+    fun setDefaultVideoEffectsPreset(preset: VideoFilterPreset) {
+        viewModelScope.launch {
+            preferencesRepository.setDefaultVideoEffectsPreset(preset)
+            if (preferencesRepository.preferencesFlow.first().videoEffectsApplyGlobally) {
+                preferencesRepository.setGlobalVideoEffectsJson(
+                    VideoEffectsConfig.encodeToJson(VideoEffectsConfig.fromPreset(preset))
+                )
+            }
+            statusMessage.value = "Default video effect: ${preset.label}"
+        }
+    }
+
+    fun setVideoEffectsApplyGlobally(applyGlobally: Boolean) {
+        viewModelScope.launch { preferencesRepository.setVideoEffectsApplyGlobally(applyGlobally) }
+    }
+
+    fun resetGlobalVideoEffects() {
+        viewModelScope.launch {
+            preferencesRepository.setGlobalVideoEffectsJson("")
+            preferencesRepository.setDefaultVideoEffectsPreset(VideoFilterPreset.NORMAL)
+            statusMessage.value = "Video effects defaults reset to Original"
+        }
+    }
+
+    fun setGestureHoldSpeedEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setGestureHoldSpeedEnabled(enabled) }
+    }
+
+    fun setHoldToSpeedValue(speed: Float) {
+        viewModelScope.launch { preferencesRepository.setHoldToSpeedValue(speed) }
+    }
+
+    fun setGestureHoldSlideSpeedEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setGestureHoldSlideSpeedEnabled(enabled) }
+    }
+
+    fun setHoldMuteAbove4x(mute: Boolean) {
+        viewModelScope.launch { preferencesRepository.setHoldMuteAbove4x(mute) }
     }
 
     // Video Queue Operations

@@ -1100,7 +1100,14 @@ private fun PixashRoot(
                         onUpdateVideoClassificationThresholds = libraryViewModel::setVideoClassificationThresholds,
                         onSetFetchTmdbPosters = libraryViewModel::setFetchTmdbPosters,
                         onSetTmdbWifiOnly = libraryViewModel::setTmdbWifiOnly,
-                        onSaveTmdbApiKey = libraryViewModel::setTmdbApiKey
+                        onSaveTmdbApiKey = libraryViewModel::setTmdbApiKey,
+                        onSelectDefaultVideoEffectsPreset = libraryViewModel::setDefaultVideoEffectsPreset,
+                        onSetVideoEffectsApplyGlobally = libraryViewModel::setVideoEffectsApplyGlobally,
+                        onResetGlobalVideoEffects = libraryViewModel::resetGlobalVideoEffects,
+                        onSetGestureHoldSpeedEnabled = libraryViewModel::setGestureHoldSpeedEnabled,
+                        onSelectHoldToSpeedValue = libraryViewModel::setHoldToSpeedValue,
+                        onSetGestureHoldSlideSpeedEnabled = libraryViewModel::setGestureHoldSlideSpeedEnabled,
+                        onSetHoldMuteAbove4x = libraryViewModel::setHoldMuteAbove4x
                     )
                 }
 

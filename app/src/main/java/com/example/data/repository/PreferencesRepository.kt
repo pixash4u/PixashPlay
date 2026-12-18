@@ -34,6 +34,8 @@ import com.example.data.model.ThemeMode
 import com.example.data.model.VideoCardShape
 import com.example.data.model.VideoClassificationThresholds
 import com.example.data.model.VideoDecoderMode
+import com.example.data.model.VideoEffectsConfig
+import com.example.data.model.VideoFilterPreset
 import com.example.data.model.VideoNavTab
 import com.example.data.model.VideoPlayerControlsMode
 import com.example.data.model.VideoThumbnailPositionOption
@@ -55,6 +57,7 @@ import com.example.data.model.encodeVideoCardShapes
 import com.example.data.model.encodeVideoCardsPerRow
 import com.example.data.model.encodeVideoViewModes
 import com.example.data.model.inferAppModeFromLegacyTab
+import com.example.data.model.normalizeHoldSpeedStep
 import com.example.data.model.normalizeSongsHomeRowOrder
 import com.example.data.model.sanitizeVideoCardsPerRow
 import kotlinx.coroutines.flow.Flow
@@ -117,7 +120,14 @@ data class UserPreferences(
     val audioSearchHistory: List<String> = emptyList(),
     val videoSearchHistory: List<String> = emptyList(),
     val videoWatchLaterUris: Set<String> = emptySet(),
-    val videoPlayerControlsMode: VideoPlayerControlsMode = VideoPlayerControlsMode.MINIMAL
+    val videoPlayerControlsMode: VideoPlayerControlsMode = VideoPlayerControlsMode.MINIMAL,
+    val videoEffectsApplyGlobally: Boolean = false,
+    val globalVideoEffectsJson: String = "",
+    val defaultVideoEffectsPreset: VideoFilterPreset = VideoFilterPreset.NORMAL,
+    val gestureHoldSpeedEnabled: Boolean = true,
+    val holdToSpeedValue: Float = 2.0f,
+    val gestureHoldSlideSpeedEnabled: Boolean = true,
+    val holdMuteAbove4x: Boolean = true
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -195,6 +205,13 @@ class PreferencesRepository(private val context: Context) {
         val VIDEO_SEARCH_HISTORY = stringPreferencesKey("video_search_history")
         val VIDEO_WATCH_LATER_URIS = stringSetPreferencesKey("video_watch_later_uris")
         val VIDEO_PLAYER_CONTROLS_MODE = stringPreferencesKey("video_player_controls_mode")
+        val VIDEO_EFFECTS_APPLY_GLOBALLY = booleanPreferencesKey("video_effects_apply_globally")
+        val GLOBAL_VIDEO_EFFECTS_JSON = stringPreferencesKey("global_video_effects_json")
+        val DEFAULT_VIDEO_EFFECTS_PRESET = stringPreferencesKey("default_video_effects_preset")
+        val GESTURE_HOLD_SPEED_ENABLED = booleanPreferencesKey("gesture_hold_speed_enabled")
+        val HOLD_TO_SPEED_VALUE = floatPreferencesKey("hold_to_speed_value")
+        val GESTURE_HOLD_SLIDE_SPEED_ENABLED = booleanPreferencesKey("gesture_hold_slide_speed_enabled")
+        val HOLD_MUTE_ABOVE_4X = booleanPreferencesKey("hold_mute_above_4x")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.pixashDataStore.data.map { prefs ->
@@ -263,7 +280,7 @@ class PreferencesRepository(private val context: Context) {
             autoPipEnabled = prefs[Keys.AUTO_PIP_ENABLED] ?: true,
             defaultAudioLanguage = prefs[Keys.DEFAULT_AUDIO_LANG] ?: "auto",
             defaultSubtitleLanguage = prefs[Keys.DEFAULT_SUB_LANG] ?: "auto",
-            seekStepSeconds = (prefs[Keys.SEEK_STEP_SECONDS] ?: 10).let { if (it in setOf(5, 10, 30)) it else 10 },
+            seekStepSeconds = (prefs[Keys.SEEK_STEP_SECONDS] ?: 10).let { if (it in setOf(5, 10, 15, 30)) it else 10 },
             gestureSeekEnabled = prefs[Keys.GESTURE_SEEK] ?: true,
             gestureBrightnessEnabled = prefs[Keys.GESTURE_BRIGHTNESS] ?: true,
             gestureVolumeEnabled = prefs[Keys.GESTURE_VOLUME] ?: true,
@@ -326,7 +343,16 @@ class PreferencesRepository(private val context: Context) {
             videoWatchLaterUris = prefs[Keys.VIDEO_WATCH_LATER_URIS] ?: emptySet(),
             videoPlayerControlsMode = prefs[Keys.VIDEO_PLAYER_CONTROLS_MODE]?.let {
                 runCatching { VideoPlayerControlsMode.valueOf(it) }.getOrNull()
-            } ?: VideoPlayerControlsMode.MINIMAL
+            } ?: VideoPlayerControlsMode.MINIMAL,
+            videoEffectsApplyGlobally = prefs[Keys.VIDEO_EFFECTS_APPLY_GLOBALLY] ?: false,
+            globalVideoEffectsJson = prefs[Keys.GLOBAL_VIDEO_EFFECTS_JSON].orEmpty(),
+            defaultVideoEffectsPreset = prefs[Keys.DEFAULT_VIDEO_EFFECTS_PRESET]?.let {
+                runCatching { VideoFilterPreset.valueOf(it) }.getOrNull()
+            } ?: VideoFilterPreset.NORMAL,
+            gestureHoldSpeedEnabled = prefs[Keys.GESTURE_HOLD_SPEED_ENABLED] ?: true,
+            holdToSpeedValue = normalizeHoldSpeedStep(prefs[Keys.HOLD_TO_SPEED_VALUE] ?: 2.0f),
+            gestureHoldSlideSpeedEnabled = prefs[Keys.GESTURE_HOLD_SLIDE_SPEED_ENABLED] ?: true,
+            holdMuteAbove4x = prefs[Keys.HOLD_MUTE_ABOVE_4X] ?: true
         )
     }
 
@@ -395,7 +421,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setSeekStepSeconds(seconds: Int) {
-        val valid = if (seconds in setOf(5, 10, 30)) seconds else 10
+        val valid = if (seconds in setOf(5, 10, 15, 30)) seconds else 10
         context.pixashDataStore.edit { it[Keys.SEEK_STEP_SECONDS] = valid }
     }
 
@@ -700,6 +726,46 @@ class PreferencesRepository(private val context: Context) {
         context.pixashDataStore.edit {
             it[Keys.VIDEO_PLAYER_CONTROLS_MODE] = mode.name
         }
+    }
+
+    suspend fun setVideoEffectsApplyGlobally(applyGlobally: Boolean) {
+        context.pixashDataStore.edit {
+            it[Keys.VIDEO_EFFECTS_APPLY_GLOBALLY] = applyGlobally
+        }
+    }
+
+    suspend fun setGlobalVideoEffectsJson(json: String) {
+        context.pixashDataStore.edit {
+            it[Keys.GLOBAL_VIDEO_EFFECTS_JSON] = json
+        }
+    }
+
+    suspend fun setDefaultVideoEffectsPreset(preset: VideoFilterPreset) {
+        context.pixashDataStore.edit {
+            it[Keys.DEFAULT_VIDEO_EFFECTS_PRESET] = preset.name
+            if (it[Keys.GLOBAL_VIDEO_EFFECTS_JSON].isNullOrBlank()) {
+                it[Keys.GLOBAL_VIDEO_EFFECTS_JSON] = VideoEffectsConfig.encodeToJson(
+                    VideoEffectsConfig.fromPreset(preset)
+                )
+            }
+        }
+    }
+
+    suspend fun setGestureHoldSpeedEnabled(enabled: Boolean) {
+        context.pixashDataStore.edit { it[Keys.GESTURE_HOLD_SPEED_ENABLED] = enabled }
+    }
+
+    suspend fun setHoldToSpeedValue(speed: Float) {
+        val snapped = normalizeHoldSpeedStep(speed)
+        context.pixashDataStore.edit { it[Keys.HOLD_TO_SPEED_VALUE] = snapped }
+    }
+
+    suspend fun setGestureHoldSlideSpeedEnabled(enabled: Boolean) {
+        context.pixashDataStore.edit { it[Keys.GESTURE_HOLD_SLIDE_SPEED_ENABLED] = enabled }
+    }
+
+    suspend fun setHoldMuteAbove4x(mute: Boolean) {
+        context.pixashDataStore.edit { it[Keys.HOLD_MUTE_ABOVE_4X] = mute }
     }
 }
 

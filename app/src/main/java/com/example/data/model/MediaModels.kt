@@ -174,39 +174,88 @@ data class SubtitleStyleConfig(
     val bottomMarginFraction: Float = 0.08f
 )
 
+@Serializable
 enum class VideoFilterPreset(val label: String) {
-    NORMAL("Normal"),
+    NORMAL("Original"),
     CINEMA("Cinema"),
     VIVID("Vivid"),
-    BLACK_AND_WHITE("B&W")
+    WARM("Warm"),
+    COOL("Cool"),
+    VINTAGE("Vintage"),
+    BLACK_AND_WHITE("Black & White"),
+    HIGH_CONTRAST("High Contrast"),
+    NIGHT_BOOST("Night Boost"),
+    SOFT_GLOW("Soft Glow"),
+    SHARP("Sharp"),
+    CUSTOM("Custom")
+}
+
+val HOLD_TO_SPEED_STEPS: List<Float> = listOf(1.5f, 2.0f, 3.0f, 4.0f, 5.0f, 8.0f)
+
+fun normalizeHoldSpeedStep(value: Float): Float {
+    return HOLD_TO_SPEED_STEPS.minByOrNull { kotlin.math.abs(it - value) } ?: 2.0f
+}
+
+fun formatHoldSpeedLabel(speed: Float): String {
+    val snapped = normalizeHoldSpeedStep(speed)
+    return if (snapped % 1f == 0f) "${snapped.toInt()}x" else "${snapped}x"
 }
 
 @Immutable
+@Serializable
 data class VideoEffectsConfig(
-    val brightness: Float = 0f,         // -0.5f..0.5f
-    val contrast: Float = 1f,           // 0.5f..2.0f
-    val saturation: Float = 1f,         // 0.0f..2.5f
-    val hueDegrees: Float = 0f,         // -180f..180f
-    val gamma: Float = 1f,              // 0.4f..2.2f
-    val sharpness: Float = 0f,          // 0.0f..1.0f
-    val rotationDegrees: Int = 0,       // 0, 90, 180, 270
+    val brightness: Float = 0f,               // -0.5f..0.5f
+    val contrast: Float = 1f,                 // 0.5f..2.0f
+    val saturation: Float = 1f,               // 0.0f..2.5f
+    val hueDegrees: Float = 0f,               // -180f..180f
+    val gamma: Float = 1f,                    // 0.4f..2.2f
+    val sharpness: Float = 0f,                // 0.0f..1.0f
+    val colorTemperature: Float = 0f,         // -1.0f (Cool) .. 1.0f (Warm)
+    val vignette: Float = 0f,                 // 0.0f..1.0f
+    val darkSceneBoost: Boolean = false,
+    val softGlow: Float = 0f,                 // 0.0f..1.0f
+    val sepiaAmount: Float = 0f,              // 0.0f..1.0f
+    val backgroundFillEnabled: Boolean = false,
+    val rotationDegrees: Int = 0,             // 0, 90, 180, 270
     val flipHorizontal: Boolean = false,
     val flipVertical: Boolean = false,
     val preset: VideoFilterPreset = VideoFilterPreset.NORMAL
 ) {
-    val isActive: Boolean
+    val hasColorShaderEffects: Boolean
         get() = brightness != 0f ||
             contrast != 1f ||
             saturation != 1f ||
             hueDegrees != 0f ||
             gamma != 1f ||
             sharpness != 0f ||
+            colorTemperature != 0f ||
+            vignette != 0f ||
+            darkSceneBoost ||
+            softGlow != 0f ||
+            sepiaAmount != 0f ||
+            (preset != VideoFilterPreset.NORMAL && preset != VideoFilterPreset.CUSTOM)
+
+    val isActive: Boolean
+        get() = hasColorShaderEffects ||
+            backgroundFillEnabled ||
             rotationDegrees != 0 ||
             flipHorizontal ||
-            flipVertical ||
-            preset != VideoFilterPreset.NORMAL
+            flipVertical
 
     companion object {
+        private val effectsJson = kotlinx.serialization.json.Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+
+        fun encodeToJson(config: VideoEffectsConfig): String =
+            runCatching { effectsJson.encodeToString(serializer(), config) }.getOrDefault("")
+
+        fun decodeFromJson(raw: String?): VideoEffectsConfig? {
+            if (raw.isNullOrBlank()) return null
+            return runCatching { effectsJson.decodeFromString(serializer(), raw) }.getOrNull()
+        }
+
         fun fromPreset(preset: VideoFilterPreset, current: VideoEffectsConfig = VideoEffectsConfig()): VideoEffectsConfig {
             val base = when (preset) {
                 VideoFilterPreset.NORMAL -> VideoEffectsConfig(preset = VideoFilterPreset.NORMAL)
@@ -214,19 +263,45 @@ data class VideoEffectsConfig(
                     brightness = -0.04f,
                     contrast = 1.18f,
                     saturation = 0.88f,
-                    hueDegrees = -6f,
+                    hueDegrees = -4f,
                     gamma = 1.12f,
                     sharpness = 0.15f,
+                    colorTemperature = 0.16f,
+                    vignette = 0.28f,
                     preset = VideoFilterPreset.CINEMA
                 )
                 VideoFilterPreset.VIVID -> VideoEffectsConfig(
                     brightness = 0.04f,
                     contrast = 1.24f,
-                    saturation = 1.48f,
+                    saturation = 1.52f,
                     hueDegrees = 0f,
                     gamma = 0.94f,
                     sharpness = 0.35f,
                     preset = VideoFilterPreset.VIVID
+                )
+                VideoFilterPreset.WARM -> VideoEffectsConfig(
+                    brightness = 0.02f,
+                    contrast = 1.06f,
+                    saturation = 1.14f,
+                    colorTemperature = 0.62f,
+                    preset = VideoFilterPreset.WARM
+                )
+                VideoFilterPreset.COOL -> VideoEffectsConfig(
+                    brightness = 0.0f,
+                    contrast = 1.08f,
+                    saturation = 1.04f,
+                    colorTemperature = -0.62f,
+                    preset = VideoFilterPreset.COOL
+                )
+                VideoFilterPreset.VINTAGE -> VideoEffectsConfig(
+                    brightness = 0.02f,
+                    contrast = 1.10f,
+                    saturation = 0.58f,
+                    gamma = 1.08f,
+                    colorTemperature = 0.34f,
+                    vignette = 0.34f,
+                    sepiaAmount = 0.72f,
+                    preset = VideoFilterPreset.VINTAGE
                 )
                 VideoFilterPreset.BLACK_AND_WHITE -> VideoEffectsConfig(
                     brightness = 0.02f,
@@ -237,11 +312,44 @@ data class VideoEffectsConfig(
                     sharpness = 0.25f,
                     preset = VideoFilterPreset.BLACK_AND_WHITE
                 )
+                VideoFilterPreset.HIGH_CONTRAST -> VideoEffectsConfig(
+                    brightness = -0.02f,
+                    contrast = 1.52f,
+                    saturation = 1.18f,
+                    gamma = 1.12f,
+                    sharpness = 0.20f,
+                    preset = VideoFilterPreset.HIGH_CONTRAST
+                )
+                VideoFilterPreset.NIGHT_BOOST -> VideoEffectsConfig(
+                    brightness = 0.14f,
+                    contrast = 1.10f,
+                    saturation = 1.08f,
+                    gamma = 0.74f,
+                    darkSceneBoost = true,
+                    preset = VideoFilterPreset.NIGHT_BOOST
+                )
+                VideoFilterPreset.SOFT_GLOW -> VideoEffectsConfig(
+                    brightness = 0.06f,
+                    contrast = 0.94f,
+                    saturation = 1.12f,
+                    gamma = 0.95f,
+                    softGlow = 0.58f,
+                    preset = VideoFilterPreset.SOFT_GLOW
+                )
+                VideoFilterPreset.SHARP -> VideoEffectsConfig(
+                    brightness = 0f,
+                    contrast = 1.12f,
+                    saturation = 1.06f,
+                    sharpness = 0.72f,
+                    preset = VideoFilterPreset.SHARP
+                )
+                VideoFilterPreset.CUSTOM -> current.copy(preset = VideoFilterPreset.CUSTOM)
             }
             return base.copy(
                 rotationDegrees = current.rotationDegrees,
                 flipHorizontal = current.flipHorizontal,
-                flipVertical = current.flipVertical
+                flipVertical = current.flipVertical,
+                backgroundFillEnabled = current.backgroundFillEnabled
             )
         }
     }

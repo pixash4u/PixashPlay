@@ -27,7 +27,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         VideoMetadataEntity::class,
         TmdbCacheEntity::class
     ],
-    version = 18,
+    version = 19,
     exportSchema = false
 )
 abstract class PixashDatabase : RoomDatabase() {
@@ -499,6 +499,12 @@ abstract class PixashDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `video_preferences` ADD COLUMN `videoEffectsJson` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): PixashDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -523,7 +529,8 @@ abstract class PixashDatabase : RoomDatabase() {
                         MIGRATION_14_15,
                         MIGRATION_15_16,
                         MIGRATION_16_17,
-                        MIGRATION_17_18
+                        MIGRATION_17_18,
+                        MIGRATION_18_19
                     )
                     .build()
                     .also { INSTANCE = it }

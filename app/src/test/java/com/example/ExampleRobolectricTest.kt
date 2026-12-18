@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -126,7 +127,8 @@ class ExampleRobolectricTest {
         PixashDatabase.MIGRATION_14_15,
         PixashDatabase.MIGRATION_15_16,
         PixashDatabase.MIGRATION_16_17,
-        PixashDatabase.MIGRATION_17_18
+        PixashDatabase.MIGRATION_17_18,
+        PixashDatabase.MIGRATION_18_19
       )
       .allowMainThreadQueries()
       .build()
@@ -684,7 +686,8 @@ class ExampleRobolectricTest {
         PixashDatabase.MIGRATION_14_15,
         PixashDatabase.MIGRATION_15_16,
         PixashDatabase.MIGRATION_16_17,
-        PixashDatabase.MIGRATION_17_18
+        PixashDatabase.MIGRATION_17_18,
+        PixashDatabase.MIGRATION_18_19
       )
       .allowMainThreadQueries()
       .build()
@@ -779,7 +782,8 @@ class ExampleRobolectricTest {
       .addMigrations(
         PixashDatabase.MIGRATION_15_16,
         PixashDatabase.MIGRATION_16_17,
-        PixashDatabase.MIGRATION_17_18
+        PixashDatabase.MIGRATION_17_18,
+        PixashDatabase.MIGRATION_18_19
       )
       .allowMainThreadQueries()
       .build()
@@ -874,7 +878,7 @@ class ExampleRobolectricTest {
     }
 
     val migratedDb = Room.databaseBuilder(context, PixashDatabase::class.java, dbName)
-      .addMigrations(PixashDatabase.MIGRATION_16_17, PixashDatabase.MIGRATION_17_18)
+      .addMigrations(PixashDatabase.MIGRATION_16_17, PixashDatabase.MIGRATION_17_18, PixashDatabase.MIGRATION_18_19)
       .allowMainThreadQueries()
       .build()
     try {
@@ -948,7 +952,7 @@ class ExampleRobolectricTest {
     }
 
     val migratedDb = Room.databaseBuilder(context, PixashDatabase::class.java, dbName)
-      .addMigrations(PixashDatabase.MIGRATION_17_18)
+      .addMigrations(PixashDatabase.MIGRATION_17_18, PixashDatabase.MIGRATION_18_19)
       .allowMainThreadQueries()
       .build()
     try {
@@ -1492,19 +1496,26 @@ class ExampleRobolectricTest {
     }
     composeTestRule.waitForIdle()
 
-    // Slim top bar: max 3 action icons (Tracks, PiP, More)
+    // Slim top bar: Back + single-line title (no info metadata line) + 3 action icons (Tracks, PiP, More)
     composeTestRule.onNodeWithTag("video_back_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_top_title").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_top_info_line").assertDoesNotExist()
     composeTestRule.onNodeWithTag("video_tracks_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("video_pip_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("video_more_menu_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("video_top_audio_button").assertDoesNotExist()
 
-    // Default MINIMAL bottom row (6 icons: Lock, Aspect, Speed, A-B, Rotate, More)
+    // Center controls must not contain +10 / -10 skip buttons
+    composeTestRule.onNodeWithContentDescription("Rewind 10s").assertDoesNotExist()
+    composeTestRule.onNodeWithContentDescription("Forward 10s").assertDoesNotExist()
+
+    // Default MINIMAL bottom row (6 icons: Lock, Aspect, Speed, Video Effects, Rotate, More)
     composeTestRule.onNodeWithTag("video_bottom_action_row_minimal").assertIsDisplayed()
     composeTestRule.onNodeWithTag("video_lock_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("video_aspect_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("video_speed_button").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("video_ab_quick_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_effects_pill").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_ab_quick_button").assertDoesNotExist()
     composeTestRule.onNodeWithTag("video_rotate_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("video_bottom_more_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("video_bottom_sleep_button").assertDoesNotExist()
@@ -1517,7 +1528,7 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("video_bottom_tracks_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("video_bottom_sleep_button").assertIsDisplayed()
 
-    // FULL bottom row shows all 10 icons (scrolls when viewport is narrow)
+    // FULL bottom row shows Audio, Subtitles, Sleep timer (scrolls when viewport is narrow)
     controlsModeState = com.example.data.model.VideoPlayerControlsMode.FULL
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("video_bottom_action_row_full").assertIsDisplayed()
@@ -1534,10 +1545,12 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("video_overlay_close_button").performClick()
     composeTestRule.waitForIdle()
 
-    // Grouped More menu overlay
+    // Grouped More menu overlay keeps A-B repeat, Sleep, and Video Effects accessible
     composeTestRule.onNodeWithTag("video_more_menu_button").performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("video_more_menu_sheet").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_more_ab_set_a").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_more_ab_repeat_row", useUnmergedTree = true).assertExists()
     composeTestRule.onNodeWithTag("video_more_sleep_button").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("video_more_effects_button").performScrollTo().assertIsDisplayed()
   }

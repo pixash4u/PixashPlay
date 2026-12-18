@@ -1,8 +1,12 @@
 package com.example.ui.viewmodel
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -10,6 +14,7 @@ import android.view.TextureView
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Immutable
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -57,6 +62,8 @@ import com.example.data.model.VideoFilterPreset
 import com.example.data.model.VideoPlayerControlsMode
 import com.example.data.model.VideoRepeatMode
 import com.example.data.model.VolumeBoostOption
+import com.example.data.model.formatHoldSpeedLabel
+import com.example.data.model.normalizeHoldSpeedStep
 import com.example.data.network.LocalStreamProxyServer
 import com.example.data.network.StreamType
 import com.example.data.network.classifyStreamType
@@ -69,6 +76,7 @@ import com.example.data.subtitle.OnlineSubtitleResult
 import com.example.data.subtitle.SubtitleParser
 import com.example.data.subtitle.SubtitleSearchRepository
 import com.example.playback.CompatVlcPlayerController
+import com.example.playback.PixashMedia3VideoEffect
 import com.example.playback.PixashVideoSessionBridge
 import com.example.playback.PlaybackContentionGuard
 import com.example.playback.SleepTimerOption
@@ -577,7 +585,21 @@ data class VideoPlayerUiState(
     val errorMessage: String? = null,
     val errorDetails: String? = null,
     val isMissingOrUnreadableError: Boolean = false,
-    val playerControlsMode: VideoPlayerControlsMode = VideoPlayerControlsMode.MINIMAL
+    val playerControlsMode: VideoPlayerControlsMode = VideoPlayerControlsMode.MINIMAL,
+    val applyEffectsGlobally: Boolean = false,
+    val thermalEffectsDisabled: Boolean = false,
+    val thermalDisableReason: String? = null,
+    val isHoldSpeedActive: Boolean = false,
+    val holdSpeedCurrent: Float = 2.0f,
+    val gestureHoldSpeedEnabled: Boolean = true,
+    val defaultHoldSpeedValue: Float = 2.0f,
+    val gestureHoldSlideSpeedEnabled: Boolean = true,
+    val holdMuteAbove4x: Boolean = true,
+    val audioTrackSummary: String = "",
+    val subtitleTrackSummary: String = "",
+    val decoderDetailLabel: String = "HW",
+    val activeAspectRatioLabel: String = "",
+    val queuePositionLabel: String = ""
 )
 
 @OptIn(UnstableApi::class)
@@ -606,6 +628,15 @@ class VideoPlayerViewModel(
     private var activePlayerListener: Player.Listener? = null
     private var compatController: CompatVlcPlayerController? = null
     private var compatTextureView: TextureView? = null
+    private val media3VideoEffect = PixashMedia3VideoEffect { _uiState.value.videoEffects }
+    private var exoShaderEffectAttached: Boolean = false
+    private var compatEffectsSyncJob: Job? = null
+    private var defaultVideoEffectsPreset: VideoFilterPreset = VideoFilterPreset.NORMAL
+    private var globalVideoEffectsJson: String = ""
+    private var preHoldPlaybackSpeed: Float? = null
+    private var holdAudioMutedByHighSpeed: Boolean = false
+    private var powerSaveReceiver: BroadcastReceiver? = null
+    private var thermalStatusListener: Any? = null
 
     private val audioDspProcessor = VideoAudioDspProcessor()
     private val audioEffectsController = VideoSessionEffectsController(audioDspProcessor)
@@ -668,6 +699,8 @@ class VideoPlayerViewModel(
     }
 
     init {
+        registerPowerAndThermalMonitors()
+        evaluatePowerAndThermalEffects(showNotice = false)
         viewModelScope.launch {
             preferencesRepository.preferencesFlow.collectLatest { prefs ->
                 val prevDecoder = _uiState.value.decoderMode
@@ -675,6 +708,9 @@ class VideoPlayerViewModel(
                 val currentVol = _uiState.value.volumePercent
                 val clampedVol = currentVol.coerceIn(0, maxVol)
                 volumeBeforeMute = volumeBeforeMute.coerceIn(0, maxVol)
+                defaultVideoEffectsPreset = prefs.defaultVideoEffectsPreset
+                globalVideoEffectsJson = prefs.globalVideoEffectsJson
+                val normalizedHoldSpeed = normalizeHoldSpeedStep(prefs.holdToSpeedValue)
                 _uiState.update {
                     it.copy(
                         subtitleSize = prefs.subtitleSize,
@@ -693,7 +729,17 @@ class VideoPlayerViewModel(
                         volumePercent = clampedVol,
                         defaultAudioLanguage = prefs.defaultAudioLanguage,
                         defaultSubtitleLanguage = prefs.defaultSubtitleLanguage,
-                        playerControlsMode = prefs.videoPlayerControlsMode
+                        playerControlsMode = prefs.videoPlayerControlsMode,
+                        applyEffectsGlobally = prefs.videoEffectsApplyGlobally,
+                        gestureHoldSpeedEnabled = prefs.gestureHoldSpeedEnabled,
+                        defaultHoldSpeedValue = normalizedHoldSpeed,
+                        holdSpeedCurrent = if (it.isHoldSpeedActive) it.holdSpeedCurrent else normalizedHoldSpeed,
+                        gestureHoldSlideSpeedEnabled = prefs.gestureHoldSlideSpeedEnabled,
+                        holdMuteAbove4x = prefs.holdMuteAbove4x,
+                        decoderDetailLabel = computeDecoderDetailLabel(
+                            isCompat = it.isUsingCompatibilityEngine,
+                            mode = sessionDecoderOverride ?: prefs.videoDecoderMode
+                        )
                     )
                 }
                 if (clampedVol != currentVol) {
@@ -876,18 +922,22 @@ class VideoPlayerViewModel(
             }
 
             val prefs = preferencesRepository.preferencesFlow.first()
+            defaultVideoEffectsPreset = prefs.defaultVideoEffectsPreset
+            globalVideoEffectsJson = prefs.globalVideoEffectsJson
             val savedPrefs = mediaRepository.getVideoPreferences(item.uri)
             activeDamagedRanges = mediaRepository.getDamagedRanges(item.uri)
             val savedAspect = savedPrefs?.aspectRatioMode?.let {
                 runCatching { AspectRatioMode.valueOf(it) }.getOrNull()
             } ?: AspectRatioMode.FIT
             val savedSpeed = savedPrefs?.playbackSpeed?.coerceIn(0.25f, 4.0f) ?: 1.0f
+            val resolvedEffects = resolveEffectsForLoadedVideo(prefs, savedPrefs)
 
             val savedPosition = overrideStartPosMs ?: mediaRepository.getLastPosition(item.uri)
             val shouldResume = overrideStartPosMs == null &&
                 savedPosition > 5000L &&
                 (item.durationMs <= 0L || savedPosition < item.durationMs - 4000L)
 
+            endHoldSpeedInternal(restorePlayback = false)
             pendingTrackRestore = savedPrefs
             embeddedCueText = null
             embeddedCueHistory.clear()
@@ -937,6 +987,7 @@ class VideoPlayerViewModel(
             lastSeekOrResumeAtMs = if (startPos > 0L) System.currentTimeMillis() else 0L
 
             val useCompatForVideo = savedPrefs?.useCompatibilityEngine == true
+            val aspectLabel = computeAspectRatioString(item.width, item.height)
 
             _positionMs.value = startPos
             _uiState.update {
@@ -947,6 +998,7 @@ class VideoPlayerViewModel(
                     durationMs = item.durationMs,
                     playbackSpeed = savedSpeed,
                     aspectRatioMode = savedAspect,
+                    videoEffects = resolvedEffects,
                     resumedFromMs = if (shouldResume) savedPosition else 0L,
                     showResumeBanner = shouldResume && proactiveSkipTarget == null,
                     externalSubtitlesEnabled = false,
@@ -958,6 +1010,10 @@ class VideoPlayerViewModel(
                     abRepeatBMs = null,
                     chapters = emptyList(),
                     liveMediaDetails = null,
+                    audioTrackSummary = "",
+                    subtitleTrackSummary = "",
+                    decoderDetailLabel = computeDecoderDetailLabel(useCompatForVideo, prefs.videoDecoderMode),
+                    activeAspectRatioLabel = aspectLabel,
                     isRecoveringPlayback = false,
                     recoveryAttempt = 0,
                     isUsingCompatibilityEngine = useCompatForVideo,
@@ -968,6 +1024,7 @@ class VideoPlayerViewModel(
                 )
             }
             updateQueueNavFlags()
+            evaluatePowerAndThermalEffects(showNotice = resolvedEffects.hasColorShaderEffects)
 
             if (useCompatForVideo) {
                 lastRecoveryStepUsed = "Started directly with remembered compatibility engine (libVLC) at ${formatSeekTimestamp(startPos)}"
@@ -1003,6 +1060,7 @@ class VideoPlayerViewModel(
                     .buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, _uiState.value.backgroundAudioOnly)
                     .build()
+                applyExoVideoEffectsList(player, forceApply = true)
 
                 val mediaItem = buildFreshMediaItem(item)
                 CrashLogManager.logEvent(
@@ -1151,14 +1209,22 @@ class VideoPlayerViewModel(
                     _uiState.update {
                         it.copy(
                             audioTracks = audioTracks,
-                            embeddedSubtitleTracks = subtitleTracks
+                            embeddedSubtitleTracks = subtitleTracks,
+                            audioTrackSummary = formatAudioTrackSummary(audioTracks),
+                            subtitleTrackSummary = formatSubtitleTrackSummary(subtitleTracks, it.externalSubtitleName)
                         )
                     }
                 }
 
                 override fun onVideoSizeChanged(width: Int, height: Int) {
                     if (width > 0 && height > 0) {
-                        _uiState.update { it.copy(videoWidth = width, videoHeight = height) }
+                        _uiState.update {
+                            it.copy(
+                                videoWidth = width,
+                                videoHeight = height,
+                                activeAspectRatioLabel = computeAspectRatioString(width, height)
+                            )
+                        }
                     }
                 }
 
@@ -1302,6 +1368,7 @@ class VideoPlayerViewModel(
         _uiState.update {
             it.copy(
                 isUsingCompatibilityEngine = true,
+                decoderDetailLabel = "libVLC",
                 isRecoveringPlayback = true,
                 errorMessage = null,
                 errorDetails = null,
@@ -1309,15 +1376,26 @@ class VideoPlayerViewModel(
             )
         }
         runCatching {
+            val effectiveCompatEffects = if (state.thermalEffectsDisabled) {
+                VideoEffectsConfig(
+                    rotationDegrees = state.videoEffects.rotationDegrees,
+                    flipHorizontal = state.videoEffects.flipHorizontal,
+                    flipVertical = state.videoEffects.flipVertical,
+                    backgroundFillEnabled = state.videoEffects.backgroundFillEnabled
+                )
+            } else {
+                state.videoEffects
+            }
             ctrl.prepareAndPlay(
                 rawUri = targetUri,
                 startPositionMs = startPosMs.coerceAtLeast(0L),
                 decoderMode = decoderMode,
-                speed = state.playbackSpeed,
-                volumePercent = state.volumePercent,
+                speed = if (state.isHoldSpeedActive) state.holdSpeedCurrent else state.playbackSpeed,
+                volumePercent = if (holdAudioMutedByHighSpeed) 0 else state.volumePercent,
                 audioDelayMs = state.audioEffects.audioDelayMs,
                 subtitleDelayMs = state.subtitleDelayMs,
-                audioOnlyMode = state.backgroundAudioOnly
+                audioOnlyMode = state.backgroundAudioOnly,
+                videoEffects = effectiveCompatEffects
             )
             applyCompatAspectRatio(state.aspectRatioMode)
             refreshBackgroundServiceNotification()
@@ -1428,6 +1506,7 @@ class VideoPlayerViewModel(
         activePlayerListener = null
         currentPlayer.release()
         _exoPlayer = null
+        exoShaderEffectAttached = false
         currentPlayerBufferBytes = 0
         currentPlayerTolerantExtractors = false
         CrashLogManager.logEvent(appContext, "VideoPlayer", "Released ExoPlayer ($reason)")
@@ -1463,12 +1542,23 @@ class VideoPlayerViewModel(
                 loadConfig = loadConfig,
                 useTolerantExtractors = useTolerant
             )
+            val curState = _uiState.value
+            val targetSpeed = if (curState.isHoldSpeedActive) curState.holdSpeedCurrent else curState.playbackSpeed
             newPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
-            newPlayer.setPlaybackParameters(PlaybackParameters(_uiState.value.playbackSpeed, 1.0f))
+            newPlayer.setPlaybackParameters(PlaybackParameters(targetSpeed, 1.0f))
             newPlayer.trackSelectionParameters = newPlayer.trackSelectionParameters
                 .buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, _uiState.value.backgroundAudioOnly)
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, curState.backgroundAudioOnly)
                 .build()
+            applyExoVideoEffectsList(newPlayer, forceApply = true)
+            _uiState.update {
+                it.copy(
+                    decoderDetailLabel = computeDecoderDetailLabel(
+                        isCompat = false,
+                        mode = mode
+                    )
+                )
+            }
             pendingTrackRestore = mediaRepository.getVideoPreferences(currentItem.uri)
             val freshItem = buildFreshMediaItem(currentItem)
             PlaybackContentionGuard.setVideoPlaybackActive(true)
@@ -1479,7 +1569,11 @@ class VideoPlayerViewModel(
             if (isForegroundVisible || _uiState.value.backgroundAudioOnly) {
                 startTicker()
             }
-            applyVolumeBoost(_uiState.value.volumePercent)
+            if (holdAudioMutedByHighSpeed) {
+                runCatching { newPlayer.volume = 0f }
+            } else {
+                applyVolumeBoost(_uiState.value.volumePercent)
+            }
             refreshBackgroundServiceNotification()
             showStatusBanner("${mode.label} decoder active")
         }
@@ -2086,6 +2180,8 @@ class VideoPlayerViewModel(
         val cur = state.liveMediaDetails
         val bitrateBps = ((vFmt?.bitrate?.takeIf { it > 0 } ?: 0) + (aFmt?.bitrate?.takeIf { it > 0 } ?: 0))
         val bitrateKbps = if (bitrateBps > 0) bitrateBps / 1000 else (cur?.bitrateKbps ?: item.bitrateKbps)
+        val resolvedW = vFmt?.width?.takeIf { it > 0 } ?: cur?.width ?: item.width
+        val resolvedH = vFmt?.height?.takeIf { it > 0 } ?: cur?.height ?: item.height
         val merged = MediaDetailsInfo(
             format = cur?.format?.ifBlank { item.formatLabel } ?: item.formatLabel,
             mimeType = vFmt?.containerMimeType ?: vFmt?.sampleMimeType ?: cur?.mimeType ?: item.mimeType,
@@ -2098,15 +2194,24 @@ class VideoPlayerViewModel(
             album = item.album,
             genre = cur?.genre ?: item.genre,
             year = cur?.year ?: item.year,
-            width = vFmt?.width?.takeIf { it > 0 } ?: cur?.width ?: item.width,
-            height = vFmt?.height?.takeIf { it > 0 } ?: cur?.height ?: item.height,
+            width = resolvedW,
+            height = resolvedH,
             videoCodec = MediaEditHelper.friendlyCodecLabel(vFmt?.sampleMimeType).ifBlank { cur?.videoCodec.orEmpty() },
             frameRate = vFmt?.frameRate?.takeIf { it > 0f } ?: cur?.frameRate ?: 0f,
             audioCodec = MediaEditHelper.friendlyCodecLabel(aFmt?.sampleMimeType).ifBlank { cur?.audioCodec.orEmpty() },
             audioChannels = aFmt?.channelCount?.takeIf { it > 0 } ?: cur?.audioChannels ?: 0,
             audioLanguage = aFmt?.language?.uppercase(Locale.US)?.takeIf { it.isNotBlank() } ?: cur?.audioLanguage.orEmpty()
         )
-        _uiState.update { it.copy(liveMediaDetails = merged) }
+        _uiState.update {
+            it.copy(
+                liveMediaDetails = merged,
+                activeAspectRatioLabel = computeAspectRatioString(resolvedW, resolvedH),
+                decoderDetailLabel = computeDecoderDetailLabel(
+                    isCompat = it.isUsingCompatibilityEngine,
+                    mode = sessionDecoderOverride ?: it.decoderMode
+                )
+            )
+        }
     }
 
     private fun handleVideoEnded() {
@@ -2197,7 +2302,9 @@ class VideoPlayerViewModel(
         _uiState.update {
             it.copy(
                 audioTracks = audioList,
-                embeddedSubtitleTracks = textList
+                embeddedSubtitleTracks = textList,
+                audioTrackSummary = formatAudioTrackSummary(audioList),
+                subtitleTrackSummary = formatSubtitleTrackSummary(textList, it.externalSubtitleName)
             )
         }
     }
@@ -2302,7 +2409,8 @@ class VideoPlayerViewModel(
         _uiState.update {
             it.copy(
                 externalSubtitlesEnabled = false,
-                activeSubtitleText = null
+                activeSubtitleText = null,
+                subtitleTrackSummary = formatSubtitleTrackSummary(it.embeddedSubtitleTracks, null)
             )
         }
         if (_uiState.value.isUsingCompatibilityEngine) {
@@ -2352,6 +2460,7 @@ class VideoPlayerViewModel(
                         externalSubtitlesEnabled = true,
                         externalSubtitleName = displayName,
                         externalSubtitleCues = cues,
+                        subtitleTrackSummary = formatSubtitleTrackSummary(it.embeddedSubtitleTracks, displayName),
                         errorMessage = null
                     )
                 }
@@ -2539,13 +2648,20 @@ class VideoPlayerViewModel(
 
     // Video Visual Effects & Screenshot
     fun updateVideoEffects(transform: (VideoEffectsConfig) -> VideoEffectsConfig) {
-        _uiState.update { it.copy(videoEffects = transform(it.videoEffects)) }
+        _uiState.update { state ->
+            val next = transform(state.videoEffects)
+            state.copy(videoEffects = next)
+        }
+        syncVideoEffectsToEngine(immediateCompat = false)
+        saveCurrentVideoEffects()
     }
 
     fun applyVideoFilterPreset(preset: VideoFilterPreset) {
         _uiState.update {
             it.copy(videoEffects = VideoEffectsConfig.fromPreset(preset, it.videoEffects))
         }
+        syncVideoEffectsToEngine(immediateCompat = true)
+        saveCurrentVideoEffects()
         showStatusBanner("Filter: ${preset.label}")
     }
 
@@ -2554,7 +2670,17 @@ class VideoPlayerViewModel(
             val nextRot = (state.videoEffects.rotationDegrees + 90) % 360
             state.copy(videoEffects = state.videoEffects.copy(rotationDegrees = nextRot))
         }
+        saveCurrentVideoEffects()
         showStatusBanner("Rotated ${_uiState.value.videoEffects.rotationDegrees}°")
+    }
+
+    fun setVideoRotation(degrees: Int) {
+        val normalized = ((degrees % 360) + 360) % 360
+        _uiState.update { state ->
+            state.copy(videoEffects = state.videoEffects.copy(rotationDegrees = normalized))
+        }
+        saveCurrentVideoEffects()
+        showStatusBanner("Rotated ${normalized}°")
     }
 
     fun toggleFlipHorizontal() {
@@ -2562,6 +2688,7 @@ class VideoPlayerViewModel(
             val next = !it.videoEffects.flipHorizontal
             it.copy(videoEffects = it.videoEffects.copy(flipHorizontal = next))
         }
+        saveCurrentVideoEffects()
     }
 
     fun toggleFlipVertical() {
@@ -2569,11 +2696,342 @@ class VideoPlayerViewModel(
             val next = !it.videoEffects.flipVertical
             it.copy(videoEffects = it.videoEffects.copy(flipVertical = next))
         }
+        saveCurrentVideoEffects()
+    }
+
+    fun setBackgroundFillEnabled(enabled: Boolean) {
+        _uiState.update {
+            it.copy(videoEffects = it.videoEffects.copy(backgroundFillEnabled = enabled))
+        }
+        saveCurrentVideoEffects()
+        showStatusBanner(if (enabled) "Background fill on" else "Background fill off")
+    }
+
+    fun toggleZoomToFill() {
+        val next = if (_uiState.value.aspectRatioMode == AspectRatioMode.FILL) {
+            AspectRatioMode.FIT
+        } else {
+            AspectRatioMode.FILL
+        }
+        setAspectRatio(next)
+    }
+
+    fun setApplyEffectsGlobally(enabled: Boolean) {
+        _uiState.update { it.copy(applyEffectsGlobally = enabled) }
+        val encoded = VideoEffectsConfig.encodeToJson(_uiState.value.videoEffects)
+        globalVideoEffectsJson = encoded
+        viewModelScope.launch {
+            preferencesRepository.setVideoEffectsApplyGlobally(enabled)
+            if (enabled) {
+                preferencesRepository.setGlobalVideoEffectsJson(encoded)
+            }
+        }
+        showStatusBanner(
+            if (enabled) "Applying effects to all videos" else "Effects saved per video"
+        )
     }
 
     fun resetVideoEffects() {
         _uiState.update { it.copy(videoEffects = VideoEffectsConfig()) }
+        syncVideoEffectsToEngine(immediateCompat = true)
+        saveCurrentVideoEffects()
         showStatusBanner("Video effects reset")
+    }
+
+    private fun resolveEffectsForLoadedVideo(
+        prefs: com.example.data.repository.UserPreferences,
+        savedPrefs: VideoPreferencesEntity?
+    ): VideoEffectsConfig {
+        val rawJson = if (prefs.videoEffectsApplyGlobally) {
+            prefs.globalVideoEffectsJson
+        } else {
+            savedPrefs?.videoEffectsJson.orEmpty()
+        }
+        return VideoEffectsConfig.decodeFromJson(rawJson)
+            ?: VideoEffectsConfig.fromPreset(prefs.defaultVideoEffectsPreset)
+    }
+
+    private fun saveCurrentVideoEffects() {
+        val state = _uiState.value
+        val encoded = VideoEffectsConfig.encodeToJson(state.videoEffects)
+        if (state.applyEffectsGlobally) {
+            globalVideoEffectsJson = encoded
+            viewModelScope.launch {
+                preferencesRepository.setGlobalVideoEffectsJson(encoded)
+            }
+            return
+        }
+        val uri = state.mediaItem?.uri ?: return
+        viewModelScope.launch {
+            val existing = mediaRepository.getVideoPreferences(uri)
+            val entity = (existing ?: VideoPreferencesEntity(mediaUri = uri)).copy(
+                videoEffectsJson = encoded,
+                updatedAt = System.currentTimeMillis()
+            )
+            mediaRepository.saveVideoPreferences(entity)
+        }
+    }
+
+    private fun applyExoVideoEffectsList(player: ExoPlayer?, forceApply: Boolean = false) {
+        val p = player ?: return
+        val state = _uiState.value
+        val shouldAttach = !state.thermalEffectsDisabled && state.videoEffects.hasColorShaderEffects
+        if (!forceApply && shouldAttach == exoShaderEffectAttached) return
+        exoShaderEffectAttached = shouldAttach
+        val effectsList = PixashMedia3VideoEffect.buildEffectsList(
+            config = state.videoEffects,
+            thermalOrBatteryDisabled = state.thermalEffectsDisabled,
+            effectInstance = media3VideoEffect
+        )
+        runCatching { p.setVideoEffects(effectsList) }
+            .onFailure { err ->
+                CrashLogManager.logError(appContext, "VideoEffects", "setVideoEffects failed", err)
+            }
+    }
+
+    private fun syncVideoEffectsToEngine(immediateCompat: Boolean) {
+        val state = _uiState.value
+        if (state.isUsingCompatibilityEngine) {
+            compatEffectsSyncJob?.cancel()
+            val delayMs = if (immediateCompat) 0L else 280L
+            compatEffectsSyncJob = viewModelScope.launch {
+                if (delayMs > 0L) delay(delayMs)
+                val latest = _uiState.value
+                if (!latest.isUsingCompatibilityEngine) return@launch
+                val cfg = if (latest.thermalEffectsDisabled) {
+                    VideoEffectsConfig(
+                        rotationDegrees = latest.videoEffects.rotationDegrees,
+                        flipHorizontal = latest.videoEffects.flipHorizontal,
+                        flipVertical = latest.videoEffects.flipVertical,
+                        backgroundFillEnabled = latest.videoEffects.backgroundFillEnabled
+                    )
+                } else {
+                    latest.videoEffects
+                }
+                compatController?.updateVideoEffects(cfg)
+            }
+        } else {
+            applyExoVideoEffectsList(_exoPlayer, forceApply = false)
+        }
+    }
+
+    private fun registerPowerAndThermalMonitors() {
+        val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                evaluatePowerAndThermalEffects(showNotice = true)
+            }
+        }
+        powerSaveReceiver = receiver
+        runCatching {
+            ContextCompat.registerReceiver(
+                appContext,
+                receiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val listener = PowerManager.OnThermalStatusChangedListener { _ ->
+                Handler(Looper.getMainLooper()).post {
+                    evaluatePowerAndThermalEffects(showNotice = true)
+                }
+            }
+            thermalStatusListener = listener
+            runCatching { powerManager.addThermalStatusListener(listener) }
+        }
+    }
+
+    private fun unregisterPowerAndThermalMonitors() {
+        powerSaveReceiver?.let { receiver ->
+            runCatching { appContext.unregisterReceiver(receiver) }
+        }
+        powerSaveReceiver = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            (thermalStatusListener as? PowerManager.OnThermalStatusChangedListener)?.let { listener ->
+                runCatching { powerManager.removeThermalStatusListener(listener) }
+            }
+        }
+        thermalStatusListener = null
+    }
+
+    private fun evaluatePowerAndThermalEffects(showNotice: Boolean) {
+        val isPowerSave = runCatching { powerManager.isPowerSaveMode }.getOrDefault(false)
+        val isThermalThrottled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching { powerManager.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE }
+                .getOrDefault(false)
+        } else {
+            false
+        }
+        val shouldDisable = isPowerSave || isThermalThrottled
+        val reason = when {
+            isThermalThrottled -> "Device is warm — video shader effects paused"
+            isPowerSave -> "Battery Saver active — video shader effects paused"
+            else -> null
+        }
+        val prevState = _uiState.value
+        val wasDisabled = prevState.thermalEffectsDisabled
+        _uiState.update {
+            it.copy(
+                thermalEffectsDisabled = shouldDisable,
+                thermalDisableReason = reason
+            )
+        }
+        if (shouldDisable != wasDisabled) {
+            syncVideoEffectsToEngine(immediateCompat = true)
+            if (shouldDisable && showNotice && prevState.videoEffects.hasColorShaderEffects && reason != null) {
+                showStatusBanner(reason, durationMs = 3000L)
+                Handler(Looper.getMainLooper()).post {
+                    runCatching { Toast.makeText(appContext, reason, Toast.LENGTH_SHORT).show() }
+                }
+            } else if (!shouldDisable && wasDisabled && prevState.videoEffects.hasColorShaderEffects) {
+                showStatusBanner("Video effects restored", durationMs = 1800L)
+            }
+        }
+    }
+
+    fun beginHoldSpeed() {
+        val state = _uiState.value
+        if (!state.gestureHoldSpeedEnabled || state.isLocked || !state.isPlaying) return
+        if (state.isHoldSpeedActive) return
+        preHoldPlaybackSpeed = state.playbackSpeed
+        val targetSpeed = normalizeHoldSpeedStep(state.defaultHoldSpeedValue)
+        _uiState.update {
+            it.copy(
+                isHoldSpeedActive = true,
+                holdSpeedCurrent = targetSpeed
+            )
+        }
+        applyTemporaryHoldSpeed(targetSpeed)
+    }
+
+    fun stepHoldSpeed(stepDirectionOrTarget: Float, isAbsoluteSpeed: Boolean = true) {
+        val state = _uiState.value
+        if (!state.isHoldSpeedActive || !state.gestureHoldSlideSpeedEnabled) return
+        val nextSpeed = normalizeHoldSpeedStep(stepDirectionOrTarget)
+        if (abs(nextSpeed - state.holdSpeedCurrent) < 0.05f && isAbsoluteSpeed) return
+        _uiState.update { it.copy(holdSpeedCurrent = nextSpeed) }
+        applyTemporaryHoldSpeed(nextSpeed)
+    }
+
+    fun endHoldSpeed() {
+        endHoldSpeedInternal(restorePlayback = true)
+    }
+
+    private fun endHoldSpeedInternal(restorePlayback: Boolean) {
+        val wasActive = _uiState.value.isHoldSpeedActive
+        val restoreSpeed = (preHoldPlaybackSpeed ?: _uiState.value.playbackSpeed).coerceIn(0.25f, 4.0f)
+        preHoldPlaybackSpeed = null
+        val hadMutedForHighSpeed = holdAudioMutedByHighSpeed
+        holdAudioMutedByHighSpeed = false
+
+        if (wasActive) {
+            _uiState.update {
+                it.copy(
+                    isHoldSpeedActive = false,
+                    holdSpeedCurrent = it.defaultHoldSpeedValue
+                )
+            }
+        }
+        if (!restorePlayback) return
+        if (wasActive) {
+            if (_uiState.value.isUsingCompatibilityEngine) {
+                compatController?.setRate(restoreSpeed)
+            } else {
+                _exoPlayer?.setPlaybackParameters(PlaybackParameters(restoreSpeed, 1.0f))
+            }
+        }
+        if (hadMutedForHighSpeed) {
+            val volPercent = _uiState.value.volumePercent
+            if (_uiState.value.isUsingCompatibilityEngine) {
+                compatController?.setVolumePercent(volPercent)
+            } else {
+                _exoPlayer?.volume = 1.0f
+                applyVolumeBoost(volPercent)
+            }
+        }
+    }
+
+    private fun applyTemporaryHoldSpeed(speed: Float) {
+        val safeSpeed = normalizeHoldSpeedStep(speed)
+        if (_uiState.value.isUsingCompatibilityEngine) {
+            compatController?.setRate(safeSpeed)
+        } else {
+            _exoPlayer?.setPlaybackParameters(PlaybackParameters(safeSpeed, 1.0f))
+        }
+        val shouldMuteAudio = _uiState.value.holdMuteAbove4x && safeSpeed > 4.0f
+        if (shouldMuteAudio != holdAudioMutedByHighSpeed) {
+            holdAudioMutedByHighSpeed = shouldMuteAudio
+            if (_uiState.value.isUsingCompatibilityEngine) {
+                compatController?.setVolumePercent(if (shouldMuteAudio) 0 else _uiState.value.volumePercent)
+            } else {
+                _exoPlayer?.volume = if (shouldMuteAudio) 0f else 1.0f
+                if (!shouldMuteAudio) {
+                    applyVolumeBoost(_uiState.value.volumePercent)
+                }
+            }
+        }
+    }
+
+    private fun computeDecoderDetailLabel(isCompat: Boolean, mode: VideoDecoderMode): String {
+        return when {
+            isCompat -> "libVLC"
+            mode == VideoDecoderMode.SOFTWARE -> "SW"
+            else -> "HW"
+        }
+    }
+
+    private fun computeAspectRatioString(width: Int, height: Int): String {
+        if (width <= 0 || height <= 0) return ""
+        val gcd = gcdInt(width, height).coerceAtLeast(1)
+        val rw = width / gcd
+        val rh = height / gcd
+        if (rw <= 32 && rh <= 32) return "$rw:$rh"
+        val ratio = width.toFloat() / height.toFloat()
+        return when {
+            abs(ratio - (16f / 9f)) < 0.05f -> "16:9"
+            abs(ratio - (4f / 3f)) < 0.05f -> "4:3"
+            abs(ratio - (21f / 9f)) < 0.08f -> "21:9"
+            else -> String.format(Locale.US, "%.2f:1", ratio)
+        }
+    }
+
+    private fun gcdInt(a: Int, b: Int): Int {
+        var x = a
+        var y = b
+        while (y != 0) {
+            val t = x % y
+            x = y
+            y = t
+        }
+        return x
+    }
+
+    private fun formatAudioTrackSummary(tracks: List<TrackOption>): String {
+        if (tracks.isEmpty()) return "None"
+        val selected = tracks.firstOrNull { it.isSelected }?.label
+        return if (tracks.size == 1) {
+            tracks.first().label
+        } else {
+            val head = selected ?: tracks.first().label
+            "$head (+${tracks.size - 1} more)"
+        }
+    }
+
+    private fun formatSubtitleTrackSummary(
+        embedded: List<TrackOption>,
+        externalName: String?
+    ): String {
+        val parts = mutableListOf<String>()
+        if (!externalName.isNullOrBlank()) {
+            parts.add("Ext: $externalName")
+        }
+        if (embedded.isNotEmpty()) {
+            val sel = embedded.firstOrNull { it.isSelected }?.label ?: embedded.first().label
+            parts.add(if (embedded.size == 1) sel else "$sel (${embedded.size} embedded)")
+        }
+        return if (parts.isEmpty()) "None" else parts.joinToString(" • ")
     }
 
     fun saveVideoScreenshot(textureView: TextureView?) {
@@ -2599,6 +3057,9 @@ class VideoPlayerViewModel(
     }
 
     fun togglePlayPause() {
+        if (_uiState.value.isHoldSpeedActive) {
+            endHoldSpeedInternal(restorePlayback = true)
+        }
         if (_uiState.value.isUsingCompatibilityEngine) {
             val ctrl = compatController ?: return
             if (ctrl.isPlaying()) ctrl.pause() else ctrl.play()
@@ -2947,10 +3408,12 @@ class VideoPlayerViewModel(
         val size = state.playlist.size
         val hasPrev = size > 1 && (state.repeatMode == VideoRepeatMode.ALL || state.shuffleEnabled || state.currentIndex > 0)
         val hasNext = size > 1 && (state.repeatMode == VideoRepeatMode.ALL || state.shuffleEnabled || state.currentIndex < size - 1)
+        val queueLabel = if (size > 0) "${(state.currentIndex + 1).coerceIn(1, size)} / $size" else ""
         _uiState.update {
             it.copy(
                 hasPreviousVideo = hasPrev,
-                hasNextVideo = hasNext
+                hasNextVideo = hasNext,
+                queuePositionLabel = queueLabel
             )
         }
     }
@@ -2999,6 +3462,9 @@ class VideoPlayerViewModel(
 
     // Playback Speed 0.25x..4.0x preserving audio pitch
     fun setPlaybackSpeed(speed: Float) {
+        if (_uiState.value.isHoldSpeedActive) {
+            endHoldSpeedInternal(restorePlayback = false)
+        }
         val clamped = ((speed * 20f).roundToInt() / 20f).coerceIn(0.25f, 4.0f)
         if (_uiState.value.isUsingCompatibilityEngine) {
             compatController?.setRate(clamped)
@@ -3574,6 +4040,11 @@ class VideoPlayerViewModel(
 
         viewModelScope.launch {
             val existing = mediaRepository.getVideoPreferences(item.uri)
+            val effectsJson = if (state.applyEffectsGlobally) {
+                existing?.videoEffectsJson.orEmpty()
+            } else {
+                VideoEffectsConfig.encodeToJson(state.videoEffects)
+            }
             val entity = VideoPreferencesEntity(
                 mediaUri = item.uri,
                 playbackSpeed = state.playbackSpeed,
@@ -3589,6 +4060,7 @@ class VideoPlayerViewModel(
                 subtitlesDisabled = subDisabled,
                 useCompatibilityEngine = state.isUsingCompatibilityEngine || (existing?.useCompatibilityEngine == true),
                 useTolerantExtractor = false,
+                videoEffectsJson = effectsJson,
                 updatedAt = System.currentTimeMillis()
             )
             mediaRepository.saveVideoPreferences(entity)
@@ -3604,7 +4076,10 @@ class VideoPlayerViewModel(
     }
 
     fun releasePlayer() {
+        endHoldSpeedInternal(restorePlayback = false)
         persistProgressNow()
+        cancelTrackedJob(compatEffectsSyncJob, "compatEffectsSyncJob")
+        compatEffectsSyncJob = null
         cancelTrackedJob(confirmDamagedRecoveryJob, "confirmDamagedRecoveryJob")
         confirmDamagedRecoveryJob = null
         cancelTrackedJob(seekVerifyJob, "seekVerifyJob")
@@ -3632,6 +4107,7 @@ class VideoPlayerViewModel(
         activePlayerListener = null
         _exoPlayer?.release()
         _exoPlayer = null
+        exoShaderEffectAttached = false
         releaseCompatEngineOnly("release_player")
         currentPlayerBufferBytes = 0
         sessionDecoderOverride = null
@@ -3644,6 +4120,7 @@ class VideoPlayerViewModel(
                 backgroundAudioOnly = false,
                 isPlaying = false,
                 isBuffering = false,
+                isHoldSpeedActive = false,
                 isRecoveringPlayback = false,
                 recoveryAttempt = 0,
                 isUsingCompatibilityEngine = false,
@@ -3657,6 +4134,7 @@ class VideoPlayerViewModel(
     }
 
     override fun onCleared() {
+        unregisterPowerAndThermalMonitors()
         bookmarkJob?.cancel()
         releasePlayer()
         super.onCleared()

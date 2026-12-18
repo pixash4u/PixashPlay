@@ -50,6 +50,10 @@ class CompatVlcPlayerController(
     private var lastUserSeekTargetMs: Long = 0L
     @Volatile
     private var recentUserSeekUntilElapsedMs: Long = 0L
+    private var lastPreparedUri: String? = null
+    private var lastDecoderMode: VideoDecoderMode = VideoDecoderMode.HARDWARE
+    private var currentVideoEffects: com.example.data.model.VideoEffectsConfig =
+        com.example.data.model.VideoEffectsConfig()
 
     private val voutCallback = object : IVLCVout.Callback {
         override fun onSurfacesCreated(vlcVout: IVLCVout) {
@@ -220,13 +224,17 @@ class CompatVlcPlayerController(
         volumePercent: Int = 100,
         audioDelayMs: Long = 0L,
         subtitleDelayMs: Long = 0L,
-        audioOnlyMode: Boolean = false
+        audioOnlyMode: Boolean = false,
+        videoEffects: com.example.data.model.VideoEffectsConfig = currentVideoEffects
     ) {
         val mp = ensurePlayer(decoderMode)
         closeActiveDescriptor()
+        lastPreparedUri = rawUri
+        lastDecoderMode = decoderMode
+        currentVideoEffects = videoEffects
         pendingSeekPositionMs = startPositionMs.coerceAtLeast(0L)
         appliedInitialSeek = false
-        currentSpeed = speed.coerceIn(0.25f, 4.0f)
+        currentSpeed = speed.coerceIn(0.25f, 8.0f)
         currentAudioDelayMs = audioDelayMs
         currentSpuDelayMs = subtitleDelayMs
         currentVolumePercent = volumePercent.coerceIn(0, 300)
@@ -256,6 +264,7 @@ class CompatVlcPlayerController(
         if (audioOnlyMode) {
             media.addOption(":no-video")
         }
+        applyVlcVideoEffectsOptions(media, videoEffects)
 
         mp.media = media
         media.release()
@@ -265,6 +274,55 @@ class CompatVlcPlayerController(
             "CompatEngine",
             "Prepared libVLC uri=$rawUri startPos=${pendingSeekPositionMs}ms decoder=${decoderMode.label}"
         )
+    }
+
+    private fun applyVlcVideoEffectsOptions(
+        media: IMedia,
+        effects: com.example.data.model.VideoEffectsConfig
+    ) {
+        if (!effects.hasColorShaderEffects) return
+        val filters = mutableListOf("adjust")
+        if (effects.sharpness > 0.05f) filters.add("sharpen")
+        media.addOption(":video-filter=${filters.joinToString(":")}")
+        val vlcBrightness = (1.0f + effects.brightness + if (effects.darkSceneBoost) 0.12f else 0f).coerceIn(0f, 2f)
+        val vlcContrast = effects.contrast.coerceIn(0f, 2f)
+        val vlcSat = effects.saturation.coerceIn(0f, 3f)
+        val vlcHue = (((effects.hueDegrees % 360f) + 360f) % 360f).roundToInt().coerceIn(0, 360)
+        val vlcGamma = (1f / effects.gamma.coerceIn(0.3f, 2.5f)).coerceIn(0.1f, 10f)
+        media.addOption(String.format(Locale.US, ":brightness=%.2f", vlcBrightness))
+        media.addOption(String.format(Locale.US, ":contrast=%.2f", vlcContrast))
+        media.addOption(String.format(Locale.US, ":saturation=%.2f", vlcSat))
+        media.addOption(":hue=$vlcHue")
+        media.addOption(String.format(Locale.US, ":gamma=%.2f", vlcGamma))
+        if (effects.sharpness > 0.05f) {
+            media.addOption(String.format(Locale.US, ":sharpen-sigma=%.2f", effects.sharpness.coerceIn(0f, 1f)))
+        }
+    }
+
+    fun updateVideoEffects(effects: com.example.data.model.VideoEffectsConfig) {
+        val hadShader = currentVideoEffects.hasColorShaderEffects
+        val hasShader = effects.hasColorShaderEffects
+        val changed = currentVideoEffects != effects
+        currentVideoEffects = effects
+        if (!changed || (!hadShader && !hasShader)) return
+        val uri = lastPreparedUri ?: return
+        val mp = mediaPlayer ?: return
+        val pos = currentPositionMs().coerceAtLeast(0L)
+        val wasPlaying = mp.isPlaying
+        prepareAndPlay(
+            rawUri = uri,
+            startPositionMs = pos,
+            decoderMode = lastDecoderMode,
+            speed = currentSpeed,
+            volumePercent = currentVolumePercent,
+            audioDelayMs = currentAudioDelayMs,
+            subtitleDelayMs = currentSpuDelayMs,
+            audioOnlyMode = audioOnlyDisabledVideo,
+            videoEffects = effects
+        )
+        if (!wasPlaying) {
+            mainHandler.postDelayed({ runCatching { mediaPlayer?.pause() } }, 250L)
+        }
     }
 
     fun play() {
@@ -325,7 +383,7 @@ class CompatVlcPlayerController(
     }
 
     fun setRate(speed: Float) {
-        currentSpeed = speed.coerceIn(0.25f, 4.0f)
+        currentSpeed = speed.coerceIn(0.25f, 8.0f)
         runCatching { mediaPlayer?.rate = currentSpeed }
     }
 
