@@ -64,6 +64,7 @@ import com.example.data.model.normalizeSongsHomeRowOrder
 import com.example.data.model.sanitizeVideoCardsPerRow
 import com.example.util.SecretKeyId
 import com.example.util.SecureApiKeyStore
+import com.example.vault.VaultAutoLockOption
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -139,7 +140,10 @@ data class UserPreferences(
     val playVideoAudioInBackground: Boolean = false,
     val floatingMiniAlignEnd: Boolean = true,
     val floatingMiniAlignBottom: Boolean = true,
-    val floatingMiniWidthFraction: Float = 0.45f
+    val floatingMiniWidthFraction: Float = 0.45f,
+    val hidePrivateFolder: Boolean = false,
+    val allowScreenshotsInPrivate: Boolean = false,
+    val vaultAutoLock: VaultAutoLockOption = VaultAutoLockOption.IMMEDIATELY
 )
 
 class PreferencesRepository(
@@ -234,6 +238,9 @@ class PreferencesRepository(
         val FLOATING_MINI_ALIGN_END = booleanPreferencesKey("floating_mini_align_end")
         val FLOATING_MINI_ALIGN_BOTTOM = booleanPreferencesKey("floating_mini_align_bottom")
         val FLOATING_MINI_WIDTH_FRAC = floatPreferencesKey("floating_mini_width_fraction")
+        val HIDE_PRIVATE_FOLDER = booleanPreferencesKey("hide_private_folder")
+        val ALLOW_SCREENSHOTS_IN_PRIVATE = booleanPreferencesKey("allow_screenshots_in_private")
+        val VAULT_AUTO_LOCK = stringPreferencesKey("vault_auto_lock")
     }
 
     val preferencesFlow: Flow<UserPreferences> = combine(
@@ -388,7 +395,10 @@ class PreferencesRepository(
             playVideoAudioInBackground = prefs[Keys.PLAY_VIDEO_AUDIO_BG] ?: false,
             floatingMiniAlignEnd = prefs[Keys.FLOATING_MINI_ALIGN_END] ?: true,
             floatingMiniAlignBottom = prefs[Keys.FLOATING_MINI_ALIGN_BOTTOM] ?: true,
-            floatingMiniWidthFraction = (prefs[Keys.FLOATING_MINI_WIDTH_FRAC] ?: 0.45f).coerceIn(0.35f, 0.65f)
+            floatingMiniWidthFraction = (prefs[Keys.FLOATING_MINI_WIDTH_FRAC] ?: 0.45f).coerceIn(0.35f, 0.65f),
+            hidePrivateFolder = prefs[Keys.HIDE_PRIVATE_FOLDER] ?: false,
+            allowScreenshotsInPrivate = prefs[Keys.ALLOW_SCREENSHOTS_IN_PRIVATE] ?: false,
+            vaultAutoLock = VaultAutoLockOption.fromStored(prefs[Keys.VAULT_AUTO_LOCK])
         )
     }
 
@@ -857,6 +867,18 @@ class PreferencesRepository(
             it[Keys.FLOATING_MINI_ALIGN_BOTTOM] = alignBottom
             it[Keys.FLOATING_MINI_WIDTH_FRAC] = widthFraction.coerceIn(0.35f, 0.65f)
         }
+    }
+
+    suspend fun setHidePrivateFolder(hide: Boolean) {
+        context.pixashDataStore.edit { it[Keys.HIDE_PRIVATE_FOLDER] = hide }
+    }
+
+    suspend fun setAllowScreenshotsInPrivate(allow: Boolean) {
+        context.pixashDataStore.edit { it[Keys.ALLOW_SCREENSHOTS_IN_PRIVATE] = allow }
+    }
+
+    suspend fun setVaultAutoLock(option: VaultAutoLockOption) {
+        context.pixashDataStore.edit { it[Keys.VAULT_AUTO_LOCK] = option.name }
     }
 }
 

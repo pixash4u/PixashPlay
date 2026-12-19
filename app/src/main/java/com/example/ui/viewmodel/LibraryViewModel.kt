@@ -10,7 +10,11 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.PixashApplication
 import com.example.data.local.FolderPreferencesEntity
+import com.example.vault.VaultAutoLockOption
+import com.example.vault.isPathInPrivateRules
+import com.example.vault.normalizeVaultFolderPath
 import com.example.data.local.NetworkSourceEntity
 import com.example.data.local.PlaybackHistoryEntity
 import com.example.data.local.PlaylistSummary
@@ -88,6 +92,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -278,7 +283,10 @@ data class LibraryUiState(
     val videoStartMode: VideoStartMode = VideoStartMode.PORTRAIT,
     val backMinimizesVideoToMiniPlayer: Boolean = true,
     val videoMiniPlayerStyle: VideoMiniPlayerStyle = VideoMiniPlayerStyle.FLOATING,
-    val playVideoAudioInBackground: Boolean = false
+    val playVideoAudioInBackground: Boolean = false,
+    val hidePrivateFolder: Boolean = false,
+    val allowScreenshotsInPrivate: Boolean = false,
+    val vaultAutoLock: VaultAutoLockOption = VaultAutoLockOption.IMMEDIATELY
 )
 
 @OptIn(FlowPreview::class)
@@ -445,6 +453,17 @@ class LibraryViewModel(
 
     private val folderPrefsFlow = mediaRepository.observeAllFolderPreferences()
 
+    private val privateExclusionFlow: Flow<Pair<Set<String>, Set<String>>> = run {
+        val vault = (appContext as? PixashApplication)?.privateVaultManager
+        if (vault != null) {
+            combine(vault.privateUrisFlow, vault.privateFolderRulePathsFlow) { uris, paths ->
+                uris to paths
+            }
+        } else {
+            kotlinx.coroutines.flow.flowOf(emptySet<String>() to emptySet())
+        }
+    }
+
     private val staticLibraryFlow = combine(
         rawSongs,
         rawVideos,
@@ -453,7 +472,8 @@ class LibraryViewModel(
         mediaRepository.observeFavoriteUris(),
         mediaRepository.observePlaylists(),
         mediaRepository.observeAllTrackMetadata(),
-        folderPrefsFlow
+        folderPrefsFlow,
+        privateExclusionFlow
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val scannedSongs = values[0] as List<MediaItemModel>
@@ -464,9 +484,15 @@ class LibraryViewModel(
         @Suppress("UNCHECKED_CAST")
         val rawFavs = values[3] as List<MediaItemModel>
         @Suppress("UNCHECKED_CAST")
+        val rawFavUris = values[4] as Set<String>
+        @Suppress("UNCHECKED_CAST")
         val metadataMap = values[6] as Map<String, TrackMetadataEntity>
         @Suppress("UNCHECKED_CAST")
         val folderPrefs = values[7] as Map<String, FolderPreferencesEntity>
+        @Suppress("UNCHECKED_CAST")
+        val privatePair = values[8] as Pair<Set<String>, Set<String>>
+        val privateUris = privatePair.first
+        val privateRulePaths = privatePair.second
 
         val hiddenPaths = folderPrefs.values.filter { it.isHidden }.map { it.folderPath }.toSet()
 
@@ -475,31 +501,39 @@ class LibraryViewModel(
 
         val allSongs = (scannedSongs + pickedAudio).distinctBy { it.uri }
         val allVideos = (scannedVideos + pickedVideo).distinctBy { it.uri }
-        val hiddenUris = (allSongs + allVideos)
-            .filter { it.folderPath in hiddenPaths }
-            .map { it.uri }
-            .toSet()
+        val isExcludedItem: (MediaItemModel) -> Boolean = { item ->
+            item.folderPath in hiddenPaths ||
+                item.uri in privateUris ||
+                isPathInPrivateRules(item.folderPath, privateRulePaths)
+        }
+        val hiddenUris = buildSet {
+            addAll(privateUris)
+            (allSongs + allVideos).forEach { item ->
+                if (isExcludedItem(item)) add(item.uri)
+            }
+        }
 
         val visibleSongs = allSongs
-            .filterNot { it.folderPath in hiddenPaths }
+            .filterNot(isExcludedItem)
             .map { applyMetadataOverride(it, metadataMap[it.uri]) }
         val visibleVideos = allVideos
-            .filterNot { it.folderPath in hiddenPaths }
+            .filterNot(isExcludedItem)
             .map { applyMetadataOverride(it, metadataMap[it.uri]) }
         val mergedFavorites = rawFavs
-            .filterNot { it.uri in hiddenUris }
+            .filterNot { it.uri in hiddenUris || isPathInPrivateRules(it.folderPath, privateRulePaths) }
             .map { fav ->
                 val live = visibleSongs.firstOrNull { it.uri == fav.uri }
                     ?: visibleVideos.firstOrNull { it.uri == fav.uri }
                 live ?: applyMetadataOverride(fav, metadataMap[fav.uri])
             }
+        val visibleFavoriteUris = rawFavUris.filterNot { it in hiddenUris }.toSet()
 
         @Suppress("UNCHECKED_CAST")
         StaticLibraryData(
             songs = visibleSongs,
             videos = visibleVideos,
             favorites = mergedFavorites,
-            favoriteUris = values[4] as Set<String>,
+            favoriteUris = visibleFavoriteUris,
             playlists = values[5] as List<PlaylistSummary>,
             metadataMap = metadataMap,
             folderPrefs = folderPrefs,
@@ -628,20 +662,25 @@ class LibraryViewModel(
         )
     }.distinctUntilChanged()
 
-    private val savedContinueQueueFlow = mediaRepository.observeSavedAudioSession()
-        .map { session ->
-            if (session == null || session.queueJson.isBlank()) {
+    private val savedContinueQueueFlow = combine(
+        mediaRepository.observeSavedAudioSession(),
+        privateExclusionFlow
+    ) { session, privatePair ->
+        val privateUris = privatePair.first
+        val privateRules = privatePair.second
+        if (session == null || session.queueJson.isBlank()) {
+            emptyList()
+        } else {
+            val queue = decodeAudioQueueJson(session.queueJson)
+                .filterNot { it.uri in privateUris || isPathInPrivateRules(it.folderPath, privateRules) }
+            if (queue.isEmpty()) {
                 emptyList()
             } else {
-                val queue = decodeAudioQueueJson(session.queueJson)
-                if (queue.isEmpty()) {
-                    emptyList()
-                } else {
-                    val idx = session.currentIndex.coerceIn(0, queue.lastIndex)
-                    queue.subList(idx, queue.size) + queue.subList(0, idx)
-                }
+                val idx = session.currentIndex.coerceIn(0, queue.lastIndex)
+                queue.subList(idx, queue.size) + queue.subList(0, idx)
             }
         }
+    }
         .flowOn(defaultDispatcher)
         .distinctUntilChanged()
 
@@ -949,7 +988,10 @@ class LibraryViewModel(
             videoStartMode = prefs.videoStartMode,
             backMinimizesVideoToMiniPlayer = prefs.backMinimizesVideoToMiniPlayer,
             videoMiniPlayerStyle = prefs.videoMiniPlayerStyle,
-            playVideoAudioInBackground = prefs.playVideoAudioInBackground
+            playVideoAudioInBackground = prefs.playVideoAudioInBackground,
+            hidePrivateFolder = prefs.hidePrivateFolder,
+            allowScreenshotsInPrivate = prefs.allowScreenshotsInPrivate,
+            vaultAutoLock = prefs.vaultAutoLock
         )
     }
         .flowOn(defaultDispatcher)
@@ -1615,10 +1657,17 @@ class LibraryViewModel(
             if (!prefs.fetchTmdbPosters || !prefs.hasTmdbApiKey) return@launch
             val apiKey = preferencesRepository.getTmdbApiKey()
             if (apiKey.isBlank()) return@launch
+            val vault = (appContext as? PixashApplication)?.privateVaultManager
+            val privateUris = vault?.privateUrisFlow?.value.orEmpty()
+            val privateRules = vault?.privateFolderRulePathsFlow?.value.orEmpty()
+            val publicVideos = videos.filterNot {
+                it.uri in privateUris || isPathInPrivateRules(it.folderPath, privateRules)
+            }
+            if (publicVideos.isEmpty()) return@launch
             isSyncingTmdb.value = true
             try {
                 repo.syncMissingPostersAndMetadata(
-                    videos = videos,
+                    videos = publicVideos,
                     apiKey = apiKey,
                     fetchEnabled = prefs.fetchTmdbPosters,
                     wifiOnly = prefs.tmdbWifiOnly
@@ -1626,6 +1675,27 @@ class LibraryViewModel(
             } finally {
                 isSyncingTmdb.value = false
             }
+        }
+    }
+
+    fun setHidePrivateFolder(hide: Boolean) {
+        viewModelScope.launch { preferencesRepository.setHidePrivateFolder(hide) }
+    }
+
+    fun setAllowScreenshotsInPrivate(allow: Boolean) {
+        viewModelScope.launch { preferencesRepository.setAllowScreenshotsInPrivate(allow) }
+    }
+
+    fun setVaultAutoLock(option: VaultAutoLockOption) {
+        viewModelScope.launch { preferencesRepository.setVaultAutoLock(option) }
+    }
+
+    fun getMediaItemsInFolder(folderPath: String, isVideo: Boolean): List<MediaItemModel> {
+        val target = normalizeVaultFolderPath(folderPath).lowercase()
+        val pool = if (isVideo) rawVideos.value else rawSongs.value
+        return pool.filter {
+            val itemFolder = normalizeVaultFolderPath(it.folderPath).lowercase()
+            itemFolder == target || itemFolder.startsWith("$target/")
         }
     }
 

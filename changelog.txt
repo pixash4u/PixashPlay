@@ -1,2 +1,3 @@
+Added a password-protected Private vault shared by Audio and Video modes, with PBKDF2-HMAC-SHA256 + Keystore protection, optional biometrics, one-time 24-character recovery code, Hide-in-app and Protected Storage modes, folder rules, hidden folder option, FLAG_SECURE screenshot blocking, masked "Private media" notifications, and auto-lock on background or screen off.
 Dual-mode Audio and Video navigation with full-screen swipe pager, dynamic 5-tab floating bottom bar, top-bar Settings button, Watch Later & My List in Video mode, mode-scoped search history, and edge-safe Back navigation.
 Streamlined local audio and video library, faster startup, and database maintenance.

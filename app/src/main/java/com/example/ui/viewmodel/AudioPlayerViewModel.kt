@@ -117,6 +117,18 @@ class AudioPlayerViewModel(
         playbackController.playAudioQueue(items, index, sourceLabel)
     }
 
+    fun playPrivateAudio(
+        items: List<MediaItemModel>,
+        index: Int,
+        privateIds: Map<String, String>
+    ) {
+        playbackController.playPrivateAudioQueue(items, index, privateIds)
+    }
+
+    fun stopAndClearIfPrivate() {
+        playbackController.stopAndClearIfPrivate()
+    }
+
     fun playAudioShuffled(items: List<MediaItemModel>, sourceLabel: String = "Songs") {
         playbackController.playAudioQueueShuffled(items, sourceLabel)
     }

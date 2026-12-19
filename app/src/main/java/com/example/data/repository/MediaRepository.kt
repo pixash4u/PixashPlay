@@ -26,6 +26,7 @@ import com.example.data.model.VideoClassification
 import com.example.data.video.VideoFilenameClassifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -190,8 +191,17 @@ class MediaRepository(
     fun observePlaylistById(playlistId: Long): Flow<PlaylistEntity?> = dao.observePlaylistById(playlistId)
 
     fun observePlaylistItems(playlistId: Long): Flow<List<MediaItemModel>> =
-        dao.observePlaylistItems(playlistId).map { items ->
-            items.map { entity ->
+        combine(
+            dao.observePlaylistItems(playlistId),
+            dao.observePrivateItems()
+        ) { items, privateItems ->
+            val privateUris = buildSet {
+                privateItems.forEach { p ->
+                    if (p.mediaUri.isNotBlank()) add(p.mediaUri)
+                    if (p.originalUri.isNotBlank()) add(p.originalUri)
+                }
+            }
+            items.filterNot { it.mediaUri in privateUris }.map { entity ->
                 MediaItemModel(
                     id = entity.mediaId,
                     uri = entity.mediaUri,

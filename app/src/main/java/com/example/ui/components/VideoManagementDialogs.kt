@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.IndeterminateCheckBox
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Share
@@ -346,6 +347,7 @@ fun MultiSelectTopBar(
     onShare: () -> Unit,
     onDelete: () -> Unit,
     onClose: () -> Unit,
+    onMakePrivate: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val glass = LocalPixashColors.current
@@ -412,6 +414,20 @@ fun MultiSelectTopBar(
                 )
             }
 
+            if (onMakePrivate != null) {
+                IconButton(
+                    onClick = onMakePrivate,
+                    enabled = selectedCount > 0,
+                    modifier = Modifier.testTag("multi_select_make_private_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = "Make private",
+                        tint = if (selectedCount > 0) MaterialTheme.colorScheme.primary else glass.textSecondary
+                    )
+                }
+            }
+
             IconButton(
                 onClick = onShare,
                 enabled = selectedCount > 0,
@@ -446,6 +462,7 @@ fun FolderOptionsSheet(
     onRenameFolder: () -> Unit,
     onHideFolder: () -> Unit,
     onDeleteFolderWithMedia: () -> Unit,
+    onMakeFolderPrivate: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val glass = LocalPixashColors.current
@@ -497,6 +514,28 @@ fun FolderOptionsSheet(
                     style = MaterialTheme.typography.titleMedium,
                     color = glass.textPrimary
                 )
+            }
+
+            if (onMakeFolderPrivate != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onDismiss()
+                            onMakeFolderPrivate()
+                        }
+                        .padding(vertical = 14.dp)
+                        .testTag("folder_action_make_private"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(14.dp))
+                    Text(
+                        text = "Make folder private",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
 
             Row(

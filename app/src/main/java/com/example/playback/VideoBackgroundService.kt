@@ -39,6 +39,8 @@ object PixashVideoSessionBridge {
     var isPlaying: Boolean = false
     @Volatile
     var isAudioOnlyMode: Boolean = false
+    @Volatile
+    var isPrivate: Boolean = false
 }
 
 enum class ForegroundDispatchAction {
@@ -212,15 +214,18 @@ class VideoBackgroundService : Service() {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val title = PixashVideoSessionBridge.currentTitle.ifBlank { "Pixash Play Video" }
+        val isPrivate = PixashVideoSessionBridge.isPrivate
+        val title = if (isPrivate) "Private media" else PixashVideoSessionBridge.currentTitle.ifBlank { "Pixash Play Video" }
+        val text = if (isPrivate) "" else "Pixash Play media playback"
+        val visibility = if (isPrivate) NotificationCompat.VISIBILITY_SECRET else NotificationCompat.VISIBILITY_PUBLIC
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_pixash_notification)
             .setContentTitle(title)
-            .setContentText("Pixash Play media playback")
+            .setContentText(text)
             .setOnlyAlertOnce(true)
             .setContentIntent(contentPending)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(visibility)
             .build()
     }
 
@@ -241,17 +246,21 @@ class VideoBackgroundService : Service() {
         val nextPending = serviceActionPending(ACTION_NEXT, 2004)
         val stopPending = serviceActionPending(ACTION_STOP, 2005)
 
+        val isPrivate = PixashVideoSessionBridge.isPrivate
         val isPlaying = PixashVideoSessionBridge.isPlaying
-        val subText = if (PixashVideoSessionBridge.isAudioOnlyMode) {
-            "Pixash Play • Audio-only background play"
-        } else {
-            "Pixash Play • Playing video"
+        val subText = when {
+            isPrivate -> ""
+            PixashVideoSessionBridge.isAudioOnlyMode -> "Pixash Play • Audio-only background play"
+            else -> "Pixash Play • Playing video"
         }
+        val title = if (isPrivate) "Private media" else PixashVideoSessionBridge.currentTitle
+        val contentText = if (isPrivate) "" else PixashVideoSessionBridge.currentSubtitle
+        val visibility = if (isPrivate) NotificationCompat.VISIBILITY_SECRET else NotificationCompat.VISIBILITY_PUBLIC
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_pixash_notification)
-            .setContentTitle(PixashVideoSessionBridge.currentTitle)
-            .setContentText(PixashVideoSessionBridge.currentSubtitle)
+            .setContentTitle(title)
+            .setContentText(contentText)
             .setSubText(subText)
             .setOngoing(isPlaying)
             .setOnlyAlertOnce(true)
@@ -265,7 +274,7 @@ class VideoBackgroundService : Service() {
             .addAction(android.R.drawable.ic_media_next, "Next", nextPending)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPending)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(visibility)
             .build()
     }
 
@@ -308,14 +317,18 @@ class VideoBackgroundService : Service() {
             subtitle: String,
             isPlaying: Boolean,
             audioOnlyMode: Boolean = false,
-            inPipMode: Boolean = false
+            inPipMode: Boolean = false,
+            isPrivate: Boolean = false
         ) {
             val appCtx = context.applicationContext
+            val safeTitle = if (isPrivate) "Private media" else title
+            val safeSubtitle = if (isPrivate) "" else subtitle
             val actionToRun = synchronized(stateLock) {
-                PixashVideoSessionBridge.currentTitle = title
-                PixashVideoSessionBridge.currentSubtitle = subtitle
+                PixashVideoSessionBridge.currentTitle = safeTitle
+                PixashVideoSessionBridge.currentSubtitle = safeSubtitle
                 PixashVideoSessionBridge.isPlaying = isPlaying
                 PixashVideoSessionBridge.isAudioOnlyMode = audioOnlyMode
+                PixashVideoSessionBridge.isPrivate = isPrivate
 
                 val dispatch = decideForegroundServiceDispatch(
                     isForegroundActive = isForegroundActive.get(),
@@ -324,7 +337,7 @@ class VideoBackgroundService : Service() {
                     inPipMode = inPipMode
                 )
 
-                val sig = "$title|$subtitle|$isPlaying|$audioOnlyMode|$inPipMode"
+                val sig = "$safeTitle|$safeSubtitle|$isPlaying|$audioOnlyMode|$inPipMode|$isPrivate"
                 when (dispatch) {
                     ForegroundDispatchAction.START_FOREGROUND -> {
                         cancelPendingStopLocked()
@@ -395,6 +408,7 @@ class VideoBackgroundService : Service() {
             val shouldStop = synchronized(stateLock) {
                 PixashVideoSessionBridge.isPlaying = false
                 PixashVideoSessionBridge.isAudioOnlyMode = false
+                PixashVideoSessionBridge.isPrivate = false
                 lastSignature = null
                 val hadPending = pendingStopRunnable != null
                 cancelPendingStopLocked()

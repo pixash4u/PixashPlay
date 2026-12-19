@@ -152,6 +152,8 @@ fun LibraryScreen(
     onBatchAddToPlaylist: (List<MediaItemModel>) -> Unit = {},
     onBatchShare: (List<MediaItemModel>) -> Unit = {},
     onBatchDelete: (List<MediaItemModel>) -> Unit = {},
+    onBatchMakePrivate: ((List<MediaItemModel>) -> Unit)? = null,
+    onOpenPrivateVault: () -> Unit = {},
     onOpenCustomize: () -> Unit = {},
     onSelectDecoderMode: (VideoDecoderMode) -> Unit = {},
     onSelectDamagedVideoAction: (DamagedVideoAction) -> Unit = {},
@@ -652,6 +654,13 @@ fun LibraryScreen(
                                     selectedMediaUris = emptySet()
                                     if (batch.isNotEmpty()) onBatchDelete(batch)
                                 },
+                                onMakePrivate = onBatchMakePrivate?.let { cb ->
+                                    {
+                                        val batch = selectedItemsList
+                                        selectedMediaUris = emptySet()
+                                        if (batch.isNotEmpty()) cb(batch)
+                                    }
+                                },
                                 onClose = { selectedMediaUris = emptySet() }
                             )
                         } else {
@@ -847,7 +856,8 @@ fun LibraryScreen(
                                             onMoreClick = onItemMoreClick,
                                             onCreatePlaylist = onCreatePlaylistClick,
                                             onOpenPlaylist = onOpenPlaylist,
-                                            onPlaylistMoreClick = onPlaylistMoreClick
+                                            onPlaylistMoreClick = onPlaylistMoreClick,
+                                            onOpenPrivateVault = onOpenPrivateVault
                                         )
 
                                         if (uiState.audioNavTab == AudioNavTab.PLAYLISTS && songsCollectionStack.isEmpty()) {
@@ -922,7 +932,8 @@ fun LibraryScreen(
                                         onMoreClick = onItemMoreClick,
                                         onToggleUseFrameOverride = onToggleUseVideoFrameOverride,
                                         onRequestAutoThumb = onRequestVisibleVideoThumb,
-                                        onRequestAutoTracks = onRequestVisibleVideoTracks
+                                        onRequestAutoTracks = onRequestVisibleVideoTracks,
+                                        onOpenPrivateVault = onOpenPrivateVault
                                     )
                                 }
                             }

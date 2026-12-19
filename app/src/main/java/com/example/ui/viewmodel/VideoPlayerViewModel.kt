@@ -622,7 +622,9 @@ data class VideoPlayerUiState(
     val isMiniPlayerActive: Boolean = false,
     val hasRenderedFirstFrame: Boolean = false,
     val videoSurfaceError: String? = null,
-    val upNextVideos: List<UpNextVideoItem> = emptyList()
+    val upNextVideos: List<UpNextVideoItem> = emptyList(),
+    val isPrivateItem: Boolean = false,
+    val privateItemId: String? = null
 )
 
 enum class VideoBackgroundDecision {
@@ -1003,12 +1005,38 @@ class VideoPlayerViewModel(
         }
     }
 
+    private var privateItemIdsByUri: Map<String, String> = emptyMap()
+
     fun loadVideo(item: MediaItemModel) {
         loadVideoQueue(listOf(item), 0)
     }
 
+    fun loadPrivateVideoQueue(
+        items: List<MediaItemModel>,
+        startIndex: Int,
+        privateIds: Map<String, String>
+    ) {
+        if (items.isEmpty()) return
+        privateItemIdsByUri = privateIds
+        val safeIndex = startIndex.coerceIn(0, items.lastIndex)
+        val firstId = privateIds[items[safeIndex].uri]
+        _uiState.update { it.copy(isPrivateItem = true, privateItemId = firstId) }
+        loadVideoQueueInternal(items, safeIndex, preserveLayout = false, isPrivate = true)
+    }
+
     fun loadVideoQueue(items: List<MediaItemModel>, startIndex: Int, preserveLayout: Boolean = false) {
         if (items.isEmpty()) return
+        privateItemIdsByUri = emptyMap()
+        _uiState.update { it.copy(isPrivateItem = false, privateItemId = null) }
+        loadVideoQueueInternal(items, startIndex, preserveLayout = preserveLayout, isPrivate = false)
+    }
+
+    private fun loadVideoQueueInternal(
+        items: List<MediaItemModel>,
+        startIndex: Int,
+        preserveLayout: Boolean,
+        isPrivate: Boolean
+    ) {
         val safeIndex = startIndex.coerceIn(0, items.lastIndex)
         shuffleOrder = buildShuffleOrder(items.size, safeIndex)
         videoQueueManager.setQueue(items, safeIndex)
@@ -1031,11 +1059,20 @@ class VideoPlayerViewModel(
                 currentIndex = safeIndex,
                 isMiniPlayerActive = false,
                 isFullscreen = startFullscreen,
-                orientationMode = startOrientation
+                orientationMode = startOrientation,
+                isPrivateItem = isPrivate,
+                privateItemId = if (isPrivate) privateItemIdsByUri[items[safeIndex].uri] else null
             )
         }
         updateQueueNavFlags()
         loadVideoAtIndex(safeIndex, preserveLayout = preserveLayout)
+    }
+
+    fun stopAndClearIfPrivate() {
+        if (!_uiState.value.isPrivateItem) return
+        privateItemIdsByUri = emptyMap()
+        releasePlayer(clearMediaItem = true)
+        _uiState.update { it.copy(isPrivateItem = false, privateItemId = null) }
     }
 
     fun playUpNextVideo(item: MediaItemModel) {
@@ -1290,7 +1327,12 @@ class VideoPlayerViewModel(
                     decoderLabel = _uiState.value.decoderMode.label,
                     attemptCount = 0
                 )
-                CrashLogManager.logError(appContext, "VideoPlayer", "Pre-check failed ($statusLabel) uri=${item.uri}")
+                if (_uiState.value.isPrivateItem) {
+                    val opaqueId = privateItemIdsByUri[item.uri] ?: _uiState.value.privateItemId ?: "item"
+                    CrashLogManager.logPrivateEvent(appContext, opaqueId, "precheck_$statusLabel")
+                } else {
+                    CrashLogManager.logError(appContext, "VideoPlayer", "Pre-check failed ($statusLabel) uri=${item.uri}")
+                }
                 PlaybackContentionGuard.setVideoPlaybackActive(false)
                 releasePlaybackWakeLock("file_unreadable")
                 _uiState.update {
@@ -1363,11 +1405,16 @@ class VideoPlayerViewModel(
             val proactiveSkipTarget = findNextSafePosition(clampedInitialPos, activeDamagedRanges, item.durationMs)
             val startPos = proactiveSkipTarget ?: clampedInitialPos
             if (proactiveSkipTarget != null) {
-                CrashLogManager.logEvent(
-                    appContext,
-                    "VideoRecovery",
-                    "Proactive skip on load past remembered damaged range: ${formatSeekTimestamp(clampedInitialPos)} -> ${formatSeekTimestamp(proactiveSkipTarget)} uri=${item.uri}"
-                )
+                if (_uiState.value.isPrivateItem) {
+                    val opaqueId = privateItemIdsByUri[item.uri] ?: _uiState.value.privateItemId ?: "item"
+                    CrashLogManager.logPrivateEvent(appContext, opaqueId, "proactive_skip")
+                } else {
+                    CrashLogManager.logEvent(
+                        appContext,
+                        "VideoRecovery",
+                        "Proactive skip on load past remembered damaged range: ${formatSeekTimestamp(clampedInitialPos)} -> ${formatSeekTimestamp(proactiveSkipTarget)} uri=${item.uri}"
+                    )
+                }
                 showDamagedSkipNotification()
             }
             lastKnownPositionMs = startPos
@@ -4138,11 +4185,12 @@ class VideoPlayerViewModel(
             PixashVideoSessionBridge.callbacks = bridgeCallbacks
             VideoBackgroundService.startOrUpdate(
                 context = appContext,
-                title = item.title,
-                subtitle = item.folderName.ifBlank { item.formatLabel },
+                title = if (state.isPrivateItem) "Private media" else item.title,
+                subtitle = if (state.isPrivateItem) "" else item.folderName.ifBlank { item.formatLabel },
                 isPlaying = state.isPlaying,
                 audioOnlyMode = state.backgroundAudioOnly,
-                inPipMode = state.isInPipMode
+                inPipMode = state.isInPipMode,
+                isPrivate = state.isPrivateItem
             )
         } else {
             if (PixashVideoSessionBridge.callbacks === bridgeCallbacks && !state.backgroundAudioOnly) {
@@ -4539,8 +4587,20 @@ class VideoPlayerViewModel(
     }
 
     fun persistProgressNow(forceZero: Boolean = false) {
-        val item = _uiState.value.mediaItem ?: return
+        val state = _uiState.value
+        val item = state.mediaItem ?: return
         val pos = if (forceZero) 0L else currentPlayerPositionMs()
+        if (state.isPrivateItem) {
+            val privId = privateItemIdsByUri[item.uri] ?: state.privateItemId ?: return
+            viewModelScope.launch {
+                runCatching {
+                    (appContext as? com.example.PixashApplication)
+                        ?.privateVaultManager
+                        ?.updatePrivatePlaybackPosition(privId, pos)
+                }
+            }
+            return
+        }
         viewModelScope.launch {
             mediaRepository.savePlaybackProgress(item, pos)
         }
@@ -4607,7 +4667,9 @@ class VideoPlayerViewModel(
                 stopAfterThisVideo = false,
                 sleepTimerOption = SleepTimerOption.OFF,
                 sleepRemainingSeconds = 0,
-                upNextVideos = if (clearMediaItem) emptyList() else it.upNextVideos
+                upNextVideos = if (clearMediaItem) emptyList() else it.upNextVideos,
+                isPrivateItem = if (clearMediaItem) false else it.isPrivateItem,
+                privateItemId = if (clearMediaItem) null else it.privateItemId
             )
         }
     }

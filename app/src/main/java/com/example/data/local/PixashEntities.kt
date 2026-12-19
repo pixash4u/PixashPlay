@@ -309,3 +309,50 @@ data class PlaylistSummary(
     val itemCount: Int,
     val coverArtUri: String?
 )
+
+@Immutable
+@Entity(
+    tableName = "private_items",
+    indices = [
+        Index(value = ["mediaUri"], unique = true),
+        Index(value = ["folderPath"]),
+        Index(value = ["originalUri"])
+    ]
+)
+data class PrivateItemEntity(
+    @PrimaryKey val id: String,
+    val mediaUri: String,
+    val originalUri: String,
+    val originalRelativePath: String = "",
+    val originalFilePath: String = "",
+    val storageMode: String = "HIDE_IN_APP",
+    val isVideo: Boolean,
+    val mediaId: Long = 0L,
+    val title: String,
+    val artist: String = "",
+    val album: String = "",
+    val displayName: String = "",
+    val mimeType: String = "",
+    val formatLabel: String = "",
+    val durationMs: Long = 0L,
+    val sizeBytes: Long = 0L,
+    val width: Int = 0,
+    val height: Int = 0,
+    val dateAddedSec: Long = 0L,
+    val folderName: String = "",
+    val folderPath: String = "",
+    val privateThumbPath: String? = null,
+    val lastPositionMs: Long = 0L,
+    val addedAt: Long = System.currentTimeMillis()
+)
+
+@Immutable
+@Entity(tableName = "private_folder_rules")
+data class PrivateFolderRuleEntity(
+    @PrimaryKey val folderPath: String,
+    val id: String,
+    val folderName: String,
+    val storageMode: String = "HIDE_IN_APP",
+    val createdAt: Long = System.currentTimeMillis()
+)
+

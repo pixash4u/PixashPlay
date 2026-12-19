@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Search
@@ -45,6 +47,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -59,6 +62,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -144,7 +148,8 @@ fun VideosTabHub(
     onMoreClick: (MediaItemModel) -> Unit,
     onToggleUseFrameOverride: (MediaItemModel) -> Unit,
     onRequestAutoThumb: (MediaItemModel) -> Unit,
-    onRequestAutoTracks: (MediaItemModel) -> Unit = {}
+    onRequestAutoTracks: (MediaItemModel) -> Unit = {},
+    onOpenPrivateVault: () -> Unit = {}
 ) {
     val collections = uiState.videosCollections
     val activeNavTab = uiState.videoNavTab
@@ -438,6 +443,8 @@ fun VideosTabHub(
                         onRequestPermissions = onRequestPermissions,
                         onOpenSettings = onOpenSettings,
                         onOpenExternalFile = onOpenExternalFile,
+                        showPrivateFolder = !uiState.hidePrivateFolder,
+                        onOpenPrivateVault = onOpenPrivateVault,
                         onFolderClick = { folder ->
                             onPushDetail(VideoCollectionDetail.Folder(folder.path))
                         },
@@ -1195,7 +1202,9 @@ private fun VideoFoldersOttGrid(
     onOpenExternalFile: () -> Unit,
     onFolderClick: (VideoFolderCollection) -> Unit,
     onFolderMoreClick: (VideoFolderCollection) -> Unit,
-    onRequestAutoThumb: (MediaItemModel) -> Unit
+    onRequestAutoThumb: (MediaItemModel) -> Unit,
+    showPrivateFolder: Boolean = true,
+    onOpenPrivateVault: () -> Unit = {}
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isLandscapeContainer = maxWidth > maxHeight
@@ -1237,6 +1246,60 @@ private fun VideoFoldersOttGrid(
                             onOpenSettings = onOpenSettings,
                             onPickFile = onOpenExternalFile
                         )
+                    }
+                }
+
+                if (showPrivateFolder) {
+                    item(key = "private_vault_folder_video", span = { GridItemSpan(maxLineSpan) }) {
+                        val glass = LocalPixashColors.current
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = onOpenPrivateVault,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("video_private_folder_card")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = "Private vault",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Private",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = glass.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = "Locked vault • Audio, video & folders",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = glass.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 

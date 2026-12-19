@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.example.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -140,7 +143,8 @@ fun SongsTabHub(
     onMoreClick: (MediaItemModel) -> Unit,
     onCreatePlaylist: () -> Unit,
     onOpenPlaylist: (Long) -> Unit,
-    onPlaylistMoreClick: (PlaylistSummary) -> Unit
+    onPlaylistMoreClick: (PlaylistSummary) -> Unit,
+    onOpenPrivateVault: () -> Unit = {}
 ) {
     val glass = LocalPixashColors.current
     val audioDenied = !uiState.hasAudioAccess && uiState.permissionState != PermissionState.UNKNOWN
@@ -363,7 +367,14 @@ fun SongsTabHub(
                                     color = if (selected) glass.onSelectedContainer else glass.textPrimary,
                                     maxLines = 1,
                                     softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                    modifier = (if (chip == AudioLibraryChip.FOLDERS) {
+                                        Modifier.combinedClickable(
+                                            onClick = { onSelectLibraryChip(chip) },
+                                            onLongClick = onOpenPrivateVault
+                                        )
+                                    } else {
+                                        Modifier
+                                    }).padding(horizontal = 14.dp)
                                 )
                             }
                         }
@@ -430,6 +441,8 @@ fun SongsTabHub(
                                 folders = filteredFolders,
                                 folderListState = folderListState,
                                 bottomPadding = bottomPadding,
+                                showPrivateFolder = !uiState.hidePrivateFolder,
+                                onOpenPrivateVault = onOpenPrivateVault,
                                 onFolderClick = { folder -> onPushDetail(folder.toCollectionDetail()) },
                                 onFolderMoreClick = { folder -> onFolderMoreClick(folder.toFolderGroup()) },
                                 onOpenExternalFile = onOpenExternalFile
@@ -1268,24 +1281,13 @@ private fun SongsFoldersContent(
     folders: List<SongsFolderCollection>,
     folderListState: LazyListState,
     bottomPadding: Dp,
+    showPrivateFolder: Boolean,
+    onOpenPrivateVault: () -> Unit,
     onFolderClick: (SongsFolderCollection) -> Unit,
     onFolderMoreClick: (SongsFolderCollection) -> Unit,
     onOpenExternalFile: () -> Unit
 ) {
     val glass = LocalPixashColors.current
-
-    if (folders.isEmpty()) {
-        Box(modifier = Modifier.padding(horizontal = 14.dp)) {
-            EmptyLibraryGlassCard(
-                icon = Icons.Rounded.Folder,
-                title = stringResource(R.string.empty_songs_title),
-                subtitle = stringResource(R.string.empty_songs_subtitle),
-                actionLabel = stringResource(R.string.permission_open_file_fallback),
-                onAction = onOpenExternalFile
-            )
-        }
-        return
-    }
 
     CompositionLocalProvider(LocalIsListScrolling provides folderListState.isScrollInProgress) {
         LazyColumn(
@@ -1296,6 +1298,69 @@ private fun SongsFoldersContent(
                 .fillMaxSize()
                 .testTag("songs_folders_list")
         ) {
+            if (showPrivateFolder) {
+                item(key = "private_vault_folder_audio", contentType = "private_vault_card") {
+                    LiquidGlassSurface(
+                        shape = RoundedCornerShape(22.dp),
+                        lightweight = true,
+                        onClick = onOpenPrivateVault,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("audio_private_folder_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(60.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = "Private vault",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Private",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = glass.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = "Locked vault • Audio, video & folders",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = glass.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (folders.isEmpty()) {
+                item(key = "songs_folders_empty") {
+                    EmptyLibraryGlassCard(
+                        icon = Icons.Rounded.Folder,
+                        title = stringResource(R.string.empty_songs_title),
+                        subtitle = stringResource(R.string.empty_songs_subtitle),
+                        actionLabel = stringResource(R.string.permission_open_file_fallback),
+                        onAction = onOpenExternalFile
+                    )
+                }
+            }
             items(
                 items = folders,
                 key = { it.path },

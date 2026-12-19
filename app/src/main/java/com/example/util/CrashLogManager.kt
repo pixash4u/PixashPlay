@@ -128,6 +128,16 @@ object CrashLogManager {
         logEvent(context, "$tag/ERR", "$safeMessage$extra")
     }
 
+    /**
+     * Logs a Private vault event using strictly an opaque item ID and action token.
+     * Never pass titles, file paths, URIs, passwords, PINs, or recovery codes.
+     */
+    fun logPrivateEvent(context: Context, opaqueId: String, action: String) {
+        val safeId = opaqueId.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(24).ifBlank { "item" }
+        val safeAction = action.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(32).ifBlank { "event" }
+        logEvent(context, "Private", "id=$safeId action=$safeAction")
+    }
+
     fun getPendingCrashReport(context: Context): String? {
         val hasPending = runCatching {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

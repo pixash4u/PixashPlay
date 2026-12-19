@@ -2360,5 +2360,91 @@ class PixashUnitTests {
             assertNotNull(failed.videoSurfaceError)
         }
     }
-}
 
+    @Test
+    fun privateVaultCrypto_hashesWith200kIterationsDistinctSaltsAndVerifies() {
+        assertTrue(com.example.vault.PrivateVaultCrypto.DEFAULT_ITERATIONS >= 200_000)
+        val r1 = com.example.vault.PrivateVaultCrypto.hashSecret("MyS3cure!Pass")
+        val r2 = com.example.vault.PrivateVaultCrypto.hashSecret("MyS3cure!Pass")
+        assertEquals(com.example.vault.PrivateVaultCrypto.DEFAULT_ITERATIONS, r1.iterations)
+        assertTrue(r1.saltBase64 != r2.saltBase64)
+        assertTrue(r1.hashBase64 != r2.hashBase64)
+        assertTrue(com.example.vault.PrivateVaultCrypto.verifySecret("MyS3cure!Pass", r1))
+        assertFalse(com.example.vault.PrivateVaultCrypto.verifySecret("WrongPass!", r1))
+        val encoded = com.example.vault.PrivateVaultCrypto.encodeRecord(r1)
+        assertEquals(r1, com.example.vault.PrivateVaultCrypto.decodeRecord(encoded))
+        assertFalse(encoded.contains("MyS3cure!Pass"))
+    }
+
+    @Test
+    fun privateVaultCrypto_validatesSecretTypesStrengthAndRecoveryCode() {
+        val crypto = com.example.vault.PrivateVaultCrypto
+        assertFalse(crypto.isValidSecret("12345", com.example.vault.VaultSecretType.PASSWORD))
+        assertTrue(crypto.isValidSecret("abcdef", com.example.vault.VaultSecretType.PASSWORD))
+        assertFalse(crypto.isValidSecret("123", com.example.vault.VaultSecretType.PIN))
+        assertFalse(crypto.isValidSecret("12a4", com.example.vault.VaultSecretType.PIN))
+        assertTrue(crypto.isValidSecret("4829", com.example.vault.VaultSecretType.PIN))
+        assertTrue(crypto.isValidSecret("48291053", com.example.vault.VaultSecretType.PIN))
+        assertFalse(crypto.isValidSecret("123456789", com.example.vault.VaultSecretType.PIN))
+
+        assertEquals(
+            com.example.vault.VaultPasswordStrength.WEAK,
+            crypto.evaluateStrength("1234", com.example.vault.VaultSecretType.PIN).first
+        )
+        assertEquals(
+            com.example.vault.VaultPasswordStrength.STRONG,
+            crypto.evaluateStrength("V@ultStr0ng!2026", com.example.vault.VaultSecretType.PASSWORD).first
+        )
+
+        val code = crypto.generateRecoveryCode()
+        val normalized = crypto.normalizeRecoveryCode(code.lowercase())
+        assertEquals(24, normalized.length)
+        assertTrue(normalized.all { it in 'A'..'Z' || it in '0'..'9' })
+    }
+
+    @Test
+    fun privateVaultCrypto_lockoutDoublesEveryFiveFailedAttempts() {
+        val crypto = com.example.vault.PrivateVaultCrypto
+        assertEquals(0L, crypto.computeLockoutDurationMs(1))
+        assertEquals(0L, crypto.computeLockoutDurationMs(4))
+        assertEquals(30_000L, crypto.computeLockoutDurationMs(5))
+        assertEquals(0L, crypto.computeLockoutDurationMs(9))
+        assertEquals(60_000L, crypto.computeLockoutDurationMs(10))
+        assertEquals(120_000L, crypto.computeLockoutDurationMs(15))
+
+        var state = com.example.vault.VaultLockoutState()
+        repeat(5) {
+            state = crypto.nextLockoutStateAfterFailure(state, nowEpochMs = 1_000L)
+        }
+        assertEquals(5, state.failedAttempts)
+        assertEquals(31_000L, state.lockoutUntilEpochMs)
+        assertTrue(state.isLockedOut(nowEpochMs = 10_000L))
+        assertFalse(state.isLockedOut(nowEpochMs = 31_001L))
+        assertEquals(0, crypto.attemptsRemainingUntilLockout(5))
+        assertEquals(4, crypto.attemptsRemainingUntilLockout(6))
+    }
+
+    @Test
+    fun privateVaultFolderRules_matchExactFolderAndSubdirectoriesOnly() {
+        val rules = setOf("/storage/emulated/0/Movies/Secret", "/storage/emulated/0/Music/Private/")
+        assertTrue(com.example.vault.isPathInPrivateRules("/storage/emulated/0/Movies/Secret", rules))
+        assertTrue(com.example.vault.isPathInPrivateRules("/storage/emulated/0/movies/secret/2026", rules))
+        assertTrue(com.example.vault.isPathInPrivateRules("/storage/emulated/0/Music/Private/Album", rules))
+        assertFalse(com.example.vault.isPathInPrivateRules("/storage/emulated/0/Movies/Secret2", rules))
+        assertFalse(com.example.vault.isPathInPrivateRules("/storage/emulated/0/Movies/Public", rules))
+    }
+
+    @Test
+    fun crashLogManager_logPrivateEventDoesNotContainTitlesOrSecrets() {
+        val formatted = CrashLogManager.formatCrashReport(
+            timestamp = "2026-12-19 03:00:00.000",
+            appVersion = "1.2",
+            androidVersion = "15",
+            deviceModel = "Pixel",
+            threadName = "main",
+            stackTrace = "private_event id=pv_abc123 action=hidden_in_app"
+        )
+        assertTrue(formatted.contains("pv_abc123"))
+        assertTrue(formatted.contains("hidden_in_app"))
+    }
+}

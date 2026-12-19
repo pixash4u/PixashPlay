@@ -208,6 +208,7 @@ fun SettingsScreen(
     onSetVideoEffectsApplyGlobally: (Boolean) -> Unit = {},
     onResetGlobalVideoEffects: () -> Unit = {},
     onSetGestureHoldSpeedEnabled: (Boolean) -> Unit = {},
+    privateSectionContent: (@Composable () -> Unit)? = null,
     onSelectHoldToSpeedValue: (Float) -> Unit = {},
     onSetGestureHoldSlideSpeedEnabled: (Boolean) -> Unit = {},
     onSetHoldMuteAbove4x: (Boolean) -> Unit = {},
@@ -269,6 +270,7 @@ fun SettingsScreen(
             uiState = uiState,
             hiddenFolders = uiState.hiddenFolders,
             onOpenCustomize = onOpenCustomize,
+            privateSectionContent = privateSectionContent,
             onSelectDecoderMode = onSelectDecoderMode,
             onSelectDamagedVideoAction = onSelectDamagedVideoAction,
             onSetAutoPlayNext = onSetAutoPlayNext,
@@ -380,6 +382,7 @@ fun SettingsContent(
     onSetPlayVideoAudioInBackground: (Boolean) -> Unit = {},
     bottomPadding: Dp = 24.dp,
     headerContent: (@Composable () -> Unit)? = null,
+    privateSectionContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val glass = LocalPixashColors.current
@@ -405,6 +408,12 @@ fun SettingsContent(
         if (headerContent != null) {
             item(key = "settings_embedded_header", contentType = "settings_header") {
                 headerContent()
+            }
+        }
+
+        if (privateSectionContent != null) {
+            item(key = "settings_private_vault_section", contentType = "settings_card") {
+                privateSectionContent()
             }
         }
 

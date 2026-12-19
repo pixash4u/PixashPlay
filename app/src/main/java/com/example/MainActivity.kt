@@ -10,10 +10,22 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import com.example.ui.vault.MakePrivateDialog
+import com.example.ui.vault.PrivateMoveProgressDialog
+import com.example.ui.vault.PrivateSettingsSection
+import com.example.ui.vault.PrivateVaultScreen
+import com.example.vault.MakePrivateResult
+import com.example.vault.PrivateVaultBiometricKey
+import com.example.vault.PrivateStorageMode
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -53,10 +65,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -153,12 +166,16 @@ object CustomizeRoute
 @Serializable
 data class PlaylistDetailRoute(val playlistId: Long)
 
-class MainActivity : ComponentActivity() {
+@Serializable
+object PrivateVaultRoute
+
+class MainActivity : FragmentActivity() {
 
     private var externalUriState = mutableStateOf<Uri?>(null)
     private var openNowPlayingTrigger = mutableStateOf(false)
     private var openVideoPlayerTrigger = mutableStateOf(false)
     private var inPipModeState = mutableStateOf(false)
+    private var screenOffReceiver: android.content.BroadcastReceiver? = null
     @Volatile
     private var keepSplashOnScreen = true
 
@@ -274,6 +291,31 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (screenOffReceiver == null) {
+            val receiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(ctx: android.content.Context?, intent: Intent?) {
+                    if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                        (application as? PixashApplication)?.privateVaultManager?.onScreenOff()
+                    }
+                }
+            }
+            screenOffReceiver = receiver
+            runCatching {
+                registerReceiver(receiver, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF))
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        screenOffReceiver?.let { r ->
+            runCatching { unregisterReceiver(r) }
+        }
+        screenOffReceiver = null
+        super.onDestroy()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIncomingIntent(intent)
@@ -339,6 +381,7 @@ private fun PixashRoot(
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context as? ComponentActivity }
+    val lifecycleOwner = LocalLifecycleOwner.current
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -349,8 +392,80 @@ private fun PixashRoot(
     var isNowPlayingRouteActive by remember { mutableStateOf(false) }
     var isAppForeground by remember { mutableStateOf(true) }
     var pendingCrashReport by remember { mutableStateOf<String?>(null) }
+    var isPrivateRouteActive by remember { mutableStateOf(false) }
+
+    val vaultManager = (context.applicationContext as PixashApplication).privateVaultManager
+    val vaultMoveProgress by vaultManager.moveProgress.collectAsStateWithLifecycle()
+    val vaultIsUnlocked by vaultManager.isUnlocked.collectAsStateWithLifecycle()
+    var makePrivateTargetItems by remember { mutableStateOf<List<MediaItemModel>?>(null) }
+    var makePrivateTargetFolder by remember { mutableStateOf<FolderGroup?>(null) }
+
+    val vaultDeleteConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val approved = result.resultCode == Activity.RESULT_OK
+        scope.launch {
+            val msg = vaultManager.finalizePendingMoveDeletes(approved)
+            libraryViewModel.showStatus(msg)
+        }
+    }
+
+    val canUseBiometrics = remember(context) {
+        val mgr = BiometricManager.from(context)
+        mgr.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
+            BiometricManager.BIOMETRIC_SUCCESS
+    }
+
+    // Lock listener: immediately halt private playback and exit Private vault screen
+    DisposableEffect(vaultManager, navController) {
+        vaultManager.setOnLockListener {
+            scope.launch {
+                audioViewModel.stopAndClearIfPrivate()
+                videoViewModel.stopAndClearIfPrivate()
+                val curRoute = navController.currentBackStackEntry?.destination?.route.orEmpty()
+                if (curRoute.contains("PrivateVaultRoute")) {
+                    navController.popBackStack()
+                }
+            }
+        }
+        onDispose { }
+    }
+
+    // Auto-lock on background / foreground using user preference
+    DisposableEffect(lifecycleOwner, libraryState.vaultAutoLock) {
+        val obs = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> vaultManager.onAppBackgrounded(libraryState.vaultAutoLock)
+                Lifecycle.Event.ON_START -> vaultManager.onAppForegrounded(libraryState.vaultAutoLock)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    // FLAG_SECURE on Private vault screens and while any private media is playing (unless user opts in)
+    val shouldSecureWindow = !libraryState.allowScreenshotsInPrivate && (
+        isPrivateRouteActive ||
+            (isVideoRouteActive && videoState.isPrivateItem) ||
+            (isNowPlayingRouteActive && audioState.isPrivate)
+        )
+    DisposableEffect(shouldSecureWindow, activity) {
+        val window = activity?.window
+        if (shouldSecureWindow) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            if (shouldSecureWindow) {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
 
     val showVideoMiniPlayer = !isVideoRouteActive &&
+        !videoState.isPrivateItem &&
         videoState.isMiniPlayerActive &&
         videoState.mediaItem != null &&
         !inPipMode
@@ -400,8 +515,9 @@ private fun PixashRoot(
         }
     }
 
-    // System Picture-in-Picture works only for playing video (from player or mini player), never audio
+    // System Picture-in-Picture works only for non-private playing video, never audio or private vault media
     val allowSystemVideoPip = videoState.mediaItem != null &&
+        !videoState.isPrivateItem &&
         (isVideoRouteActive || videoState.isMiniPlayerActive) &&
         shouldAllowVideoPip(
             autoPipEnabled = videoState.autoPipEnabled,
@@ -490,6 +606,7 @@ private fun PixashRoot(
             isVideoRouteActive = videoActive
             isLibraryRouteActive = route.contains("LibraryRoute")
             isNowPlayingRouteActive = route.contains("NowPlayingRoute")
+            isPrivateRouteActive = route.contains("PrivateVaultRoute")
             onVideoRouteActiveChange(videoActive)
         }
     }
@@ -993,6 +1110,12 @@ private fun PixashRoot(
                                 onRemovedFromQueue = audioViewModel::removeTrackFromQueue
                             )
                         },
+                        onBatchMakePrivate = { items ->
+                            makePrivateTargetItems = items
+                        },
+                        onOpenPrivateVault = {
+                            navController.navigate(PrivateVaultRoute) { launchSingleTop = true }
+                        },
                         onOpenCustomize = {
                             navController.navigate(CustomizeRoute) { launchSingleTop = true }
                         },
@@ -1233,7 +1356,57 @@ private fun PixashRoot(
                         onSelectVideoStartMode = libraryViewModel::setVideoStartMode,
                         onSetBackMinimizesVideo = libraryViewModel::setBackMinimizesVideoToMiniPlayer,
                         onSelectVideoMiniPlayerStyle = libraryViewModel::setVideoMiniPlayerStyle,
-                        onSetPlayVideoAudioInBackground = libraryViewModel::setPlayVideoAudioInBackground
+                        onSetPlayVideoAudioInBackground = libraryViewModel::setPlayVideoAudioInBackground,
+                        privateSectionContent = {
+                            PrivateSettingsSection(
+                                vaultManager = vaultManager,
+                                hidePrivateFolder = libraryState.hidePrivateFolder,
+                                allowScreenshotsInPrivate = libraryState.allowScreenshotsInPrivate,
+                                vaultAutoLock = libraryState.vaultAutoLock,
+                                canUseBiometrics = canUseBiometrics,
+                                onOpenVault = {
+                                    navController.navigate(PrivateVaultRoute) { launchSingleTop = true }
+                                },
+                                onHidePrivateFolderChange = libraryViewModel::setHidePrivateFolder,
+                                onAllowScreenshotsChange = libraryViewModel::setAllowScreenshotsInPrivate,
+                                onAutoLockChange = libraryViewModel::setVaultAutoLock,
+                                onMessage = { libraryViewModel.showStatus(it) }
+                            )
+                        }
+                    )
+                }
+
+                composable<PrivateVaultRoute> {
+                    PrivateVaultScreen(
+                        vaultManager = vaultManager,
+                        canUseBiometrics = canUseBiometrics,
+                        onBack = { navController.popBackStack() },
+                        onRequestBiometricUnlock = { onSuccess, onError ->
+                            val host = activity as? FragmentActivity
+                            if (host == null) {
+                                onError("Biometric prompt unavailable.")
+                            } else {
+                                showVaultBiometricPrompt(host, onSuccess, onError)
+                            }
+                        },
+                        onRequestDeviceCredentialReset = { onSuccess, onError ->
+                            val host = activity as? FragmentActivity
+                            if (host == null) {
+                                onError("Screen lock prompt unavailable.")
+                            } else {
+                                showDeviceCredentialResetPrompt(host, onSuccess, onError)
+                            }
+                        },
+                        onPlayPrivateVideo = { items, startIndex, privateIds ->
+                            audioViewModel.pauseForVideo()
+                            videoViewModel.loadPrivateVideoQueue(items, startIndex, privateIds)
+                            navController.navigate(VideoPlayerRoute) { launchSingleTop = true }
+                        },
+                        onPlayPrivateAudio = { items, startIndex, privateIds ->
+                            videoViewModel.stopBackgroundPlayIfActive()
+                            audioViewModel.playPrivateAudio(items, startIndex, privateIds)
+                            navController.navigate(NowPlayingRoute) { launchSingleTop = true }
+                        }
                     )
                 }
 
@@ -1535,6 +1708,7 @@ private fun PixashRoot(
             onEditVideoTitleOverride = { titleOverrideTarget = item },
             onFixTmdbMatch = { fixMatchTarget = item },
             onToggleDontFetchTmdb = { libraryViewModel.toggleDontFetchTmdb(item) },
+            onMakePrivate = { makePrivateTargetItems = listOf(item) },
             onDismiss = { optionsItem = null }
         )
     }
@@ -1750,6 +1924,7 @@ private fun PixashRoot(
             onRenameFolder = { renameFolderTarget = folder },
             onHideFolder = { libraryViewModel.hideFolder(folder) },
             onDeleteFolderWithMedia = { deleteFolderTarget = folder },
+            onMakeFolderPrivate = { makePrivateTargetFolder = folder },
             onDismiss = { folderOptionsTarget = null }
         )
     }
@@ -1825,5 +2000,167 @@ private fun PixashRoot(
                 pendingCrashReport = null
             }
         )
+    }
+
+    makePrivateTargetItems?.let { targets ->
+        val label = if (targets.size == 1) targets.first().title else "${targets.size} items"
+        MakePrivateDialog(
+            targetLabel = label,
+            isFolder = false,
+            onDismiss = { makePrivateTargetItems = null },
+            onConfirm = { mode ->
+                makePrivateTargetItems = null
+                scope.launch {
+                    if (!vaultManager.isConfigured.value) {
+                        navController.navigate(PrivateVaultRoute) { launchSingleTop = true }
+                        libraryViewModel.showStatus("Set up your Private vault first.")
+                        return@launch
+                    }
+                    when (val result = vaultManager.makeItemsPrivate(targets, mode)) {
+                        is MakePrivateResult.Completed -> {
+                            val playlistNote = if (result.removedFromPlaylistsCount > 0) {
+                                " Removed from ${result.removedFromPlaylistsCount} playlist(s)."
+                            } else ""
+                            libraryViewModel.showStatus(
+                                (result.message ?: "Moved ${result.addedCount} item(s) to Private.") + playlistNote
+                            )
+                        }
+                        is MakePrivateResult.NeedsDeleteConsent -> {
+                            runCatching {
+                                vaultDeleteConsentLauncher.launch(
+                                    IntentSenderRequest.Builder(result.intentSender).build()
+                                )
+                            }.onFailure {
+                                libraryViewModel.showError("Protected copy saved. Could not request gallery deletion.")
+                            }
+                        }
+                        is MakePrivateResult.Failed -> {
+                            libraryViewModel.showError(result.reason)
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    makePrivateTargetFolder?.let { folder ->
+        MakePrivateDialog(
+            targetLabel = folder.name,
+            isFolder = true,
+            onDismiss = { makePrivateTargetFolder = null },
+            onConfirm = { mode ->
+                makePrivateTargetFolder = null
+                scope.launch {
+                    if (!vaultManager.isConfigured.value) {
+                        navController.navigate(PrivateVaultRoute) { launchSingleTop = true }
+                        libraryViewModel.showStatus("Set up your Private vault first.")
+                        return@launch
+                    }
+                    val folderItems = libraryViewModel.getMediaItemsInFolder(folder.path, folder.isVideoFolder)
+                    when (val result = vaultManager.makeFolderPrivate(folder.path, folder.name, mode, folderItems)) {
+                        is MakePrivateResult.Completed -> {
+                            val playlistNote = if (result.removedFromPlaylistsCount > 0) {
+                                " Removed from ${result.removedFromPlaylistsCount} playlist(s)."
+                            } else ""
+                            libraryViewModel.showStatus(
+                                (result.message ?: "Folder \"${folder.name}\" is now private.") + playlistNote
+                            )
+                        }
+                        is MakePrivateResult.NeedsDeleteConsent -> {
+                            runCatching {
+                                vaultDeleteConsentLauncher.launch(
+                                    IntentSenderRequest.Builder(result.intentSender).build()
+                                )
+                            }.onFailure {
+                                libraryViewModel.showError("Protected copies saved. Could not request gallery deletion.")
+                            }
+                        }
+                        is MakePrivateResult.Failed -> {
+                            libraryViewModel.showError(result.reason)
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    PrivateMoveProgressDialog(progress = vaultMoveProgress)
+}
+
+private fun showVaultBiometricPrompt(
+    activity: FragmentActivity,
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit
+) {
+    val executor = ContextCompat.getMainExecutor(activity)
+    val callback = object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+            onSuccess()
+        }
+
+        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+            if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON
+            ) {
+                onError(errString.toString())
+            }
+        }
+
+        override fun onAuthenticationFailed() {
+            onError("Biometric not recognized. Try again.")
+        }
+    }
+    val prompt = BiometricPrompt(activity, executor, callback)
+    val info = BiometricPrompt.PromptInfo.Builder()
+        .setTitle("Unlock Private Vault")
+        .setSubtitle("Verify your fingerprint or face")
+        .setNegativeButtonText("Use password")
+        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+        .build()
+    val cipher = PrivateVaultBiometricKey.createBiometricEncryptCipher()
+    if (cipher != null) {
+        prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
+    } else {
+        val fallbackInfo = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Unlock Private Vault")
+            .setSubtitle("Verify your fingerprint or face")
+            .setNegativeButtonText("Use password")
+            .setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK
+            )
+            .build()
+        prompt.authenticate(fallbackInfo)
+    }
+}
+
+private fun showDeviceCredentialResetPrompt(
+    activity: FragmentActivity,
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit
+) {
+    val executor = ContextCompat.getMainExecutor(activity)
+    val callback = object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+            onSuccess()
+        }
+
+        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+            if (errorCode != BiometricPrompt.ERROR_USER_CANCELED) {
+                onError(errString.toString())
+            }
+        }
+    }
+    val prompt = BiometricPrompt(activity, executor, callback)
+    val info = BiometricPrompt.PromptInfo.Builder()
+        .setTitle("Confirm screen lock")
+        .setSubtitle("Reset Private lock for hidden-in-app items")
+        .setAllowedAuthenticators(
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL or BiometricManager.Authenticators.BIOMETRIC_STRONG
+        )
+        .build()
+    runCatching {
+        prompt.authenticate(info)
+    }.onFailure {
+        onError("Phone screen lock authentication is unavailable on this device.")
     }
 }

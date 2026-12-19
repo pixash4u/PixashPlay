@@ -23,9 +23,12 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.google.common.collect.ImmutableList
 import com.example.MainActivity
 import com.example.PixashApplication
 import com.example.R
@@ -128,7 +131,7 @@ class PixashPlaybackService : MediaSessionService() {
             "Service onCreate (POST_NOTIFICATIONS granted=$permGranted)"
         )
 
-        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+        val delegateProvider = DefaultMediaNotificationProvider.Builder(this)
             .setChannelId(PLAYBACK_CHANNEL_ID)
             .setChannelName(R.string.playback_notification_channel_name)
             .setNotificationId(PLAYBACK_NOTIFICATION_ID)
@@ -136,6 +139,37 @@ class PixashPlaybackService : MediaSessionService() {
             .apply {
                 setSmallIcon(R.drawable.ic_pixash_notification)
             }
+        val notificationProvider = object : MediaNotification.Provider {
+            override fun createNotification(
+                mediaSession: MediaSession,
+                customLayout: ImmutableList<CommandButton>,
+                actionFactory: MediaNotification.ActionFactory,
+                onNotificationChangedCallback: MediaNotification.Provider.Callback
+            ): MediaNotification {
+                val base = delegateProvider.createNotification(
+                    mediaSession,
+                    customLayout,
+                    actionFactory,
+                    onNotificationChangedCallback
+                )
+                val isPrivate = isCurrentItemPrivate(mediaSession.player)
+                if (!isPrivate) return base
+                val masked = Notification.Builder.recoverBuilder(this@PixashPlaybackService, base.notification)
+                    .setContentTitle("Private media")
+                    .setContentText("")
+                    .setSubText("")
+                    .setLargeIcon(null as android.graphics.Bitmap?)
+                    .setVisibility(Notification.VISIBILITY_SECRET)
+                    .build()
+                return MediaNotification(base.notificationId, masked)
+            }
+
+            override fun handleCustomCommand(
+                session: MediaSession,
+                action: String,
+                extras: android.os.Bundle
+            ): Boolean = delegateProvider.handleCustomCommand(session, action, extras)
+        }
         setMediaNotificationProvider(notificationProvider)
 
         setListener(object : Listener {
@@ -185,7 +219,8 @@ class PixashPlaybackService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                triggerNotificationRefresh("mediaTransition=${mediaItem?.mediaMetadata?.title ?: "unknown"}")
+                val label = if (mediaItem?.mediaMetadata?.extras?.getBoolean(EXTRA_IS_PRIVATE) == true) "private" else (mediaItem?.mediaMetadata?.title ?: "unknown")
+                triggerNotificationRefresh("mediaTransition=$label")
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -260,13 +295,17 @@ class PixashPlaybackService : MediaSessionService() {
                     runCatching { onUpdateNotification(activeSession, true) }
                 }
             }
+            val safeTrackLabel = if (isCurrentItemPrivate(currentPlayer)) "private" else (currentPlayer.currentMediaItem?.mediaMetadata?.title ?: "")
             CrashLogManager.logEvent(
                 applicationContext,
                 "MediaNotification",
-                "Notification refresh ($reason) track='${currentPlayer.currentMediaItem?.mediaMetadata?.title ?: ""}'"
+                "Notification refresh ($reason) track='$safeTrackLabel'"
             )
         }
     }
+
+    private fun isCurrentItemPrivate(p: Player): Boolean =
+        p.currentMediaItem?.mediaMetadata?.extras?.getBoolean(EXTRA_IS_PRIVATE) == true
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ensurePlaybackChannel()
@@ -354,6 +393,7 @@ class PixashPlaybackService : MediaSessionService() {
     private fun persistCurrentPlaybackSnapshot() {
         val currentPlayer = player ?: return
         if (currentPlayer.mediaItemCount == 0) return
+        if (isCurrentItemPrivate(currentPlayer)) return
         val app = application as PixashApplication
         app.playbackController.persistServiceSnapshot(
             currentIndex = currentPlayer.currentMediaItemIndex,
@@ -410,6 +450,7 @@ class PixashPlaybackService : MediaSessionService() {
         const val PAUSED_TASK_REMOVED_GRACE_MS = 5L * 60_000L
         const val EXTRA_OPEN_NOW_PLAYING = "extra_open_now_playing"
         const val ACTION_SLEEP_STOP = "com.example.pixash.ACTION_SLEEP_STOP"
+        const val EXTRA_IS_PRIVATE = "pixash_private"
     }
 }
 

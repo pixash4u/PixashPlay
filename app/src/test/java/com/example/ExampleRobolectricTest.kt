@@ -128,7 +128,8 @@ class ExampleRobolectricTest {
         PixashDatabase.MIGRATION_15_16,
         PixashDatabase.MIGRATION_16_17,
         PixashDatabase.MIGRATION_17_18,
-        PixashDatabase.MIGRATION_18_19
+        PixashDatabase.MIGRATION_18_19,
+        PixashDatabase.MIGRATION_19_20
       )
       .allowMainThreadQueries()
       .build()
@@ -230,6 +231,8 @@ class ExampleRobolectricTest {
         assertTrue("favorites" in tableNames)
         assertTrue("saved_audio_session" in tableNames)
         assertTrue("cached_media" in tableNames)
+        assertTrue("private_items" in tableNames)
+        assertTrue("private_folder_rules" in tableNames)
       }
     } finally {
       migratedDb.close()
@@ -687,7 +690,8 @@ class ExampleRobolectricTest {
         PixashDatabase.MIGRATION_15_16,
         PixashDatabase.MIGRATION_16_17,
         PixashDatabase.MIGRATION_17_18,
-        PixashDatabase.MIGRATION_18_19
+        PixashDatabase.MIGRATION_18_19,
+        PixashDatabase.MIGRATION_19_20
       )
       .allowMainThreadQueries()
       .build()
@@ -783,7 +787,8 @@ class ExampleRobolectricTest {
         PixashDatabase.MIGRATION_15_16,
         PixashDatabase.MIGRATION_16_17,
         PixashDatabase.MIGRATION_17_18,
-        PixashDatabase.MIGRATION_18_19
+        PixashDatabase.MIGRATION_18_19,
+        PixashDatabase.MIGRATION_19_20
       )
       .allowMainThreadQueries()
       .build()
@@ -878,7 +883,7 @@ class ExampleRobolectricTest {
     }
 
     val migratedDb = Room.databaseBuilder(context, PixashDatabase::class.java, dbName)
-      .addMigrations(PixashDatabase.MIGRATION_16_17, PixashDatabase.MIGRATION_17_18, PixashDatabase.MIGRATION_18_19)
+      .addMigrations(PixashDatabase.MIGRATION_16_17, PixashDatabase.MIGRATION_17_18, PixashDatabase.MIGRATION_18_19, PixashDatabase.MIGRATION_19_20)
       .allowMainThreadQueries()
       .build()
     try {
@@ -952,7 +957,7 @@ class ExampleRobolectricTest {
     }
 
     val migratedDb = Room.databaseBuilder(context, PixashDatabase::class.java, dbName)
-      .addMigrations(PixashDatabase.MIGRATION_17_18, PixashDatabase.MIGRATION_18_19)
+      .addMigrations(PixashDatabase.MIGRATION_17_18, PixashDatabase.MIGRATION_18_19, PixashDatabase.MIGRATION_19_20)
       .allowMainThreadQueries()
       .build()
     try {
@@ -1903,5 +1908,162 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("settings_tmdb_key_remove").performScrollTo().performClick()
     assertTrue(removedKey)
   }
-}
 
+  @Test
+  fun privateVaultManager_setupLockoutRecoveryHideRestoreAndDeleteWork() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, PixashDatabase::class.java)
+      .allowMainThreadQueries()
+      .build()
+    val prefs = context.getSharedPreferences("test_vault_prefs", Context.MODE_PRIVATE)
+    prefs.edit().clear().commit()
+    var nowMs = 1_000_000L
+    val fakeCipher = object : com.example.vault.VaultSecretCipher {
+      override fun encrypt(plaintext: String): String = "enc:" + plaintext.reversed()
+      override fun decrypt(encoded: String): String? =
+        if (encoded.startsWith("enc:")) encoded.removePrefix("enc:").reversed() else null
+    }
+    val manager = com.example.vault.PrivateVaultManager(
+      context = context,
+      dao = db.pixashDao(),
+      cipher = fakeCipher,
+      clockMs = { nowMs },
+      prefs = prefs
+    )
+    try {
+      runBlocking {
+        val recovery = com.example.vault.PrivateVaultCrypto.generateRecoveryCode()
+        assertTrue(
+          manager.setupVault(
+            secret = "482910",
+            type = com.example.vault.VaultSecretType.PIN,
+            recoveryCode = recovery,
+            enableBiometric = false,
+            allowDeviceCredentialResetHideOnly = true
+          ).isSuccess
+        )
+        assertTrue(manager.isConfigured.value)
+        assertTrue(manager.isUnlocked.value)
+
+        // Lock and test 5 failed attempts triggering 30s lockout
+        manager.lock("manual")
+        assertTrue(!manager.isUnlocked.value)
+        repeat(4) {
+          val res = manager.unlockWithSecret("000000")
+          assertTrue(res is com.example.vault.VaultUnlockResult.WrongSecret)
+        }
+        val lockedRes = manager.unlockWithSecret("000000")
+        assertTrue(lockedRes is com.example.vault.VaultUnlockResult.LockedOut)
+        assertEquals(30_000L, (lockedRes as com.example.vault.VaultUnlockResult.LockedOut).remainingMs)
+
+        // Still locked even with right PIN
+        assertTrue(manager.unlockWithSecret("482910") is com.example.vault.VaultUnlockResult.LockedOut)
+
+        // After 30s, right PIN unlocks and resets failed count
+        nowMs += 31_000L
+        assertEquals(com.example.vault.VaultUnlockResult.Success, manager.unlockWithSecret("482910"))
+        assertEquals(0, manager.lockoutState.value.failedAttempts)
+
+        // Recovery code resets secret
+        manager.lock("manual")
+        assertTrue(
+          manager.resetSecretWithRecoveryCode(
+            recoveryCode = recovery,
+            newSecret = "NewVault!99",
+            newType = com.example.vault.VaultSecretType.PASSWORD
+          ).isSuccess
+        )
+        manager.lock("manual")
+        assertEquals(com.example.vault.VaultUnlockResult.Success, manager.unlockWithSecret("NewVault!99"))
+
+        // Add item to favorites & playlist, then hide in app
+        val dao = db.pixashDao()
+        val sampleUri = "content://media/external/video/media/501"
+        val playlistId = dao.insertPlaylist(
+          com.example.data.local.PlaylistEntity(name = "Watch Later")
+        )
+        dao.insertPlaylistItem(
+          com.example.data.local.PlaylistItemEntity(
+            playlistId = playlistId,
+            mediaId = 501L,
+            mediaUri = sampleUri,
+            isVideo = true,
+            title = "Secret Clip",
+            subtitle = "Movies",
+            durationMs = 60_000L,
+            albumArtUri = null
+          )
+        )
+        dao.insertFavorite(
+          com.example.data.local.FavoriteEntity(
+            mediaUri = sampleUri,
+            mediaId = 501L,
+            isVideo = true,
+            title = "Secret Clip",
+            subtitle = "Movies",
+            durationMs = 60_000L,
+            albumArtUri = null
+          )
+        )
+
+        val item = com.example.data.model.MediaItemModel(
+          id = 501L,
+          uri = sampleUri,
+          title = "Secret Clip",
+          artist = "",
+          album = "Movies",
+          albumArtUri = null,
+          durationMs = 60_000L,
+          sizeBytes = 2048L,
+          dateAddedSec = 1000L,
+          folderName = "Movies",
+          folderPath = "/storage/emulated/0/Movies",
+          mimeType = "video/mp4",
+          isVideo = true,
+          formatLabel = "MP4"
+        )
+        val hideRes = manager.makeItemsPrivate(listOf(item), com.example.vault.PrivateStorageMode.HIDE_IN_APP)
+        assertTrue(hideRes is com.example.vault.MakePrivateResult.Completed)
+        assertEquals(1, (hideRes as com.example.vault.MakePrivateResult.Completed).removedFromPlaylistsCount)
+        assertTrue(dao.observeFavoriteUris().first().isEmpty())
+        assertEquals(1, dao.getPrivateItemsSnapshot().size)
+        assertTrue(manager.canResetWithDeviceCredential())
+
+        // Adding a MOVE_TO_VAULT row must disallow device-credential reset
+        val hiddenItem = dao.getPrivateItemsSnapshot().first()
+        dao.upsertPrivateItem(hiddenItem.copy(id = "pv_moved", storageMode = com.example.vault.PrivateStorageMode.MOVE_TO_VAULT.name))
+        assertTrue(!manager.canResetWithDeviceCredential())
+
+        // Remove original hidden item and delete vault restoring remaining
+        manager.removeFromPrivate(listOf(hiddenItem.id))
+        assertEquals(1, dao.getPrivateItemsSnapshot().size)
+        assertTrue(manager.deleteVault(restoreItems = true).isSuccess)
+        assertTrue(!manager.isConfigured.value)
+        assertTrue(dao.getPrivateItemsSnapshot().isEmpty())
+      }
+    } finally {
+      db.close()
+      prefs.edit().clear().commit()
+    }
+  }
+
+  @Test
+  fun makePrivateDialog_showsBothModesAndSwitchesConfirmButton() {
+    var confirmedMode: com.example.vault.PrivateStorageMode? = null
+    composeTestRule.setContent {
+      PixashTheme(themeMode = ThemeMode.DARK) {
+        com.example.ui.vault.MakePrivateDialog(
+          targetLabel = "Vacation.mp4",
+          onDismiss = {},
+          onConfirm = { confirmedMode = it }
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("make_private_mode_hide").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("make_private_mode_move").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("make_private_mode_move").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("make_private_confirm_button").performClick()
+    assertEquals(com.example.vault.PrivateStorageMode.MOVE_TO_VAULT, confirmedMode)
+  }
+}

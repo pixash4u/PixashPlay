@@ -79,7 +79,8 @@ data class AudioPlaybackState(
     val sleepRemainingSeconds: Int = 0,
     val sleepTotalMinutes: Int = 0,
     val isBuffering: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val isPrivate: Boolean = false
 )
 
 class PlaybackController(
@@ -113,6 +114,11 @@ class PlaybackController(
 
     @Volatile
     private var listeningHistoryEnabled: Boolean = true
+
+    @Volatile
+    private var privatePlaybackActive: Boolean = false
+
+    private var privateItemIdsByUri: Map<String, String> = emptyMap()
 
     private var trackedItem: MediaItemModel? = null
     private var trackedAccumulatedMs: Long = 0L
@@ -321,13 +327,15 @@ class PlaybackController(
                 val current = _state.value.currentItem
                 resetTrackedSpin(current, isPlaying = controller.isPlaying)
                 if (current != null) {
-                    loadAndAttachArtworkAsync(current)
-                    if (listeningHistoryEnabled) {
-                        ioScope.launch {
-                            mediaRepository.savePlaybackProgress(current, 0L)
+                    if (!privatePlaybackActive) {
+                        loadAndAttachArtworkAsync(current)
+                        if (listeningHistoryEnabled) {
+                            ioScope.launch {
+                                mediaRepository.savePlaybackProgress(current, 0L)
+                            }
                         }
+                        schedulePersistSession(positionOverrideMs = controller.currentPosition.coerceAtLeast(0L))
                     }
-                    schedulePersistSession(positionOverrideMs = controller.currentPosition.coerceAtLeast(0L))
                 }
             }
 
@@ -378,10 +386,28 @@ class PlaybackController(
         startIndex: Int = 0,
         sourceLabel: String = "Songs"
     ) {
+        playAudioQueueInternal(items, startIndex, sourceLabel, isPrivate = false, privateIds = emptyMap())
+    }
+
+    fun playPrivateAudioQueue(
+        items: List<MediaItemModel>,
+        startIndex: Int = 0,
+        privateIds: Map<String, String> = emptyMap()
+    ) {
+        playAudioQueueInternal(items, startIndex, "Private", isPrivate = true, privateIds = privateIds)
+    }
+
+    private fun playAudioQueueInternal(
+        items: List<MediaItemModel>,
+        startIndex: Int,
+        sourceLabel: String,
+        isPrivate: Boolean,
+        privateIds: Map<String, String>
+    ) {
         if (items.isEmpty()) return
         val safeIndex = startIndex.coerceIn(0, items.lastIndex)
         val target = items[safeIndex]
-        val resolvedSource = sourceLabel.ifBlank { "Songs" }
+        val resolvedSource = if (isPrivate) "Private" else sourceLabel.ifBlank { "Songs" }
 
         scope.launch {
             val readable = mediaRepository.isMediaReadable(target.uri)
@@ -392,24 +418,30 @@ class PlaybackController(
                 return@launch
             }
 
+            privatePlaybackActive = isPrivate
+            privateItemIdsByUri = if (isPrivate) privateIds else emptyMap()
             queueItems = items
             currentSourceLabel = resolvedSource
-            val mediaItems = items.map { it.toPlayableMedia3AudioItem() }
+            val mediaItems = items.map { it.toPlayableMedia3AudioItem(isPrivate = isPrivate) }
 
-            ioScope.launch {
-                if (listeningHistoryEnabled) {
-                    mediaRepository.savePlaybackProgress(target, 0L)
+            if (!isPrivate) {
+                ioScope.launch {
+                    if (listeningHistoryEnabled) {
+                        mediaRepository.savePlaybackProgress(target, 0L)
+                    }
                 }
             }
 
             val execute: (MediaController) -> Unit = { controller ->
                 flushTrackedListening(controller, forceFlushTime = true)
-                resetTrackedSpin(target, isPlaying = true)
-                notifyPlaybackStarting("playAudioQueue:${target.title}")
+                resetTrackedSpin(if (isPrivate) null else target, isPlaying = !isPrivate)
+                notifyPlaybackStarting(if (isPrivate) "playPrivateAudio" else "playAudioQueue:${target.title}")
                 controller.setMediaItems(mediaItems, safeIndex, 0L)
                 controller.prepare()
                 controller.play()
-                loadAndAttachArtworkAsync(target)
+                if (!isPrivate) {
+                    loadAndAttachArtworkAsync(target)
+                }
                 _positionMs.value = 0L
                 _state.update {
                     it.copy(
@@ -419,10 +451,13 @@ class PlaybackController(
                         positionMs = 0L,
                         durationMs = target.durationMs.coerceAtLeast(0L),
                         sourceLabel = resolvedSource,
-                        errorMessage = null
+                        errorMessage = null,
+                        isPrivate = isPrivate
                     )
                 }
-                schedulePersistSession(positionOverrideMs = 0L)
+                if (!isPrivate) {
+                    schedulePersistSession(positionOverrideMs = 0L)
+                }
             }
 
             val controller = mediaController
@@ -432,6 +467,33 @@ class PlaybackController(
                 pendingAction = execute
                 connect()
             }
+        }
+    }
+
+    fun stopAndClearIfPrivate() {
+        if (!privatePlaybackActive && !_state.value.isPrivate) return
+        privatePlaybackActive = false
+        privateItemIdsByUri = emptyMap()
+        queueItems = emptyList()
+        stopTicker()
+        stopPersistenceTicker()
+        runCatching {
+            mediaController?.stop()
+            mediaController?.clearMediaItems()
+        }
+        runCatching {
+            val stopIntent = Intent(context, PixashPlaybackService::class.java).apply {
+                action = PixashPlaybackService.ACTION_SLEEP_STOP
+            }
+            context.startService(stopIntent)
+        }.onFailure {
+            runCatching { context.stopService(Intent(context, PixashPlaybackService::class.java)) }
+        }
+        _positionMs.value = 0L
+        _state.update {
+            AudioPlaybackState(
+                sleepTimerOption = SleepTimerOption.OFF
+            )
         }
     }
 
@@ -884,7 +946,7 @@ class PlaybackController(
         playbackSpeed: Float,
         sourceLabel: String
     ) {
-        if (queue.isEmpty()) return
+        if (queue.isEmpty() || privatePlaybackActive) return
         val fingerprint =
             "${currentItem.uri}|$currentIndex|$positionMs|$shuffleEnabled|$repeatMode|$playbackSpeed|$sourceLabel|${queue.size}|${queue.hashCode()}"
         if (fingerprint == lastPersistedFingerprint) return
@@ -1020,7 +1082,7 @@ class PlaybackController(
     }
 
     private fun ensureTrackedSpinStarted(item: MediaItemModel?, isPlaying: Boolean) {
-        if (item == null || item.isVideo) return
+        if (item == null || item.isVideo || privatePlaybackActive) return
         if (trackedItem?.uri != item.uri) {
             resetTrackedSpin(item, isPlaying)
         } else if (isPlaying && trackedLastElapsedMs <= 0L) {
@@ -1029,7 +1091,7 @@ class PlaybackController(
     }
 
     private fun resetTrackedSpin(item: MediaItemModel?, isPlaying: Boolean) {
-        trackedItem = item?.takeIf { !it.isVideo }
+        trackedItem = item?.takeIf { !it.isVideo && !privatePlaybackActive }
         trackedAccumulatedMs = 0L
         trackedUnflushedMs = 0L
         trackedPlayCounted = false
@@ -1037,6 +1099,7 @@ class PlaybackController(
     }
 
     private fun flushTrackedListening(controller: MediaController?, forceFlushTime: Boolean) {
+        if (privatePlaybackActive) return
         val item = trackedItem ?: return
         if (item.isVideo) return
         val nowElapsed = SystemClock.elapsedRealtime()
@@ -1080,6 +1143,7 @@ class PlaybackController(
     }
 
     private fun loadAndAttachArtworkAsync(item: MediaItemModel) {
+        if (privatePlaybackActive) return
         val artUri = item.albumArtUri?.takeIf { it.isNotBlank() } ?: return
         artworkLoadJob?.cancel()
         artworkLoadJob = scope.launch {
@@ -1143,22 +1207,35 @@ class PlaybackController(
         }.getOrNull()
     }
 
-    private fun MediaItemModel.toPlayableMedia3AudioItem(): MediaItem {
+    private fun MediaItemModel.toPlayableMedia3AudioItem(isPrivate: Boolean = false): MediaItem {
         val resolvedUri = Uri.parse(uri)
         val extras = Bundle().apply {
-            putString("format", formatLabel)
+            putString("format", if (isPrivate) "" else formatLabel)
+            putBoolean(PixashPlaybackService.EXTRA_IS_PRIVATE, isPrivate)
         }
-        val cachedBytes = albumArtUri?.let { artworkBytesCache.get(it) }
-        val metaBuilder = MediaMetadata.Builder()
-            .setTitle(title)
-            .setDisplayTitle(title)
-            .setArtist(artist)
-            .setAlbumTitle(album)
-            .setSubtitle(album.ifBlank { artist })
-            .setArtworkUri(albumArtUri?.let { Uri.parse(it) })
-            .setExtras(extras)
-        if (cachedBytes != null && cachedBytes.isNotEmpty()) {
-            metaBuilder.setArtworkData(cachedBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        val metaBuilder = if (isPrivate) {
+            MediaMetadata.Builder()
+                .setTitle("Private media")
+                .setDisplayTitle("Private media")
+                .setArtist("")
+                .setAlbumTitle("")
+                .setSubtitle("")
+                .setExtras(extras)
+        } else {
+            val cachedBytes = albumArtUri?.let { artworkBytesCache.get(it) }
+            MediaMetadata.Builder()
+                .setTitle(title)
+                .setDisplayTitle(title)
+                .setArtist(artist)
+                .setAlbumTitle(album)
+                .setSubtitle(album.ifBlank { artist })
+                .setArtworkUri(albumArtUri?.let { Uri.parse(it) })
+                .setExtras(extras)
+                .also { b ->
+                    if (cachedBytes != null && cachedBytes.isNotEmpty()) {
+                        b.setArtworkData(cachedBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                    }
+                }
         }
 
         return MediaItem.Builder()

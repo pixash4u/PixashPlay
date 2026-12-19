@@ -54,7 +54,10 @@ class VideoTimelineThumbnailer(
         targetHeightPx: Int = 204
     ): String? {
         if (!item.isVideo || hasManualCustomThumb) return null
+        if (item.uri.contains("/private_vault/")) return null
         if (PlaybackContentionGuard.isVideoPlaybackActive) return null
+        val isPriv = withContext(Dispatchers.IO) { runCatching { dao.getPrivateItemByUri(item.uri) != null }.getOrDefault(false) }
+        if (isPriv) return null
 
         val fingerprint = computeFingerprint(item, option)
         val existingMeta = withContext(Dispatchers.IO) { dao.getVideoMetadata(item.uri) }

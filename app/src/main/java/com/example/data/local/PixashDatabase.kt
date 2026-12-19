@@ -25,9 +25,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SongPlayStatsEntity::class,
         SongPlayEventEntity::class,
         VideoMetadataEntity::class,
-        TmdbCacheEntity::class
+        TmdbCacheEntity::class,
+        PrivateItemEntity::class,
+        PrivateFolderRuleEntity::class
     ],
-    version = 19,
+    version = 20,
     exportSchema = false
 )
 abstract class PixashDatabase : RoomDatabase() {
@@ -505,6 +507,63 @@ abstract class PixashDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `private_items` (
+                        `id` TEXT NOT NULL,
+                        `mediaUri` TEXT NOT NULL,
+                        `originalUri` TEXT NOT NULL,
+                        `originalRelativePath` TEXT NOT NULL DEFAULT '',
+                        `originalFilePath` TEXT NOT NULL DEFAULT '',
+                        `storageMode` TEXT NOT NULL DEFAULT 'HIDE_IN_APP',
+                        `isVideo` INTEGER NOT NULL,
+                        `mediaId` INTEGER NOT NULL DEFAULT 0,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL DEFAULT '',
+                        `album` TEXT NOT NULL DEFAULT '',
+                        `displayName` TEXT NOT NULL DEFAULT '',
+                        `mimeType` TEXT NOT NULL DEFAULT '',
+                        `formatLabel` TEXT NOT NULL DEFAULT '',
+                        `durationMs` INTEGER NOT NULL DEFAULT 0,
+                        `sizeBytes` INTEGER NOT NULL DEFAULT 0,
+                        `width` INTEGER NOT NULL DEFAULT 0,
+                        `height` INTEGER NOT NULL DEFAULT 0,
+                        `dateAddedSec` INTEGER NOT NULL DEFAULT 0,
+                        `folderName` TEXT NOT NULL DEFAULT '',
+                        `folderPath` TEXT NOT NULL DEFAULT '',
+                        `privateThumbPath` TEXT,
+                        `lastPositionMs` INTEGER NOT NULL DEFAULT 0,
+                        `addedAt` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_private_items_mediaUri` ON `private_items` (`mediaUri`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_private_items_folderPath` ON `private_items` (`folderPath`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_private_items_originalUri` ON `private_items` (`originalUri`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `private_folder_rules` (
+                        `folderPath` TEXT NOT NULL,
+                        `id` TEXT NOT NULL,
+                        `folderName` TEXT NOT NULL,
+                        `storageMode` TEXT NOT NULL DEFAULT 'HIDE_IN_APP',
+                        `createdAt` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`folderPath`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): PixashDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -530,7 +589,8 @@ abstract class PixashDatabase : RoomDatabase() {
                         MIGRATION_15_16,
                         MIGRATION_16_17,
                         MIGRATION_17_18,
-                        MIGRATION_18_19
+                        MIGRATION_18_19,
+                        MIGRATION_19_20
                     )
                     .build()
                     .also { INSTANCE = it }

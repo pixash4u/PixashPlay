@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlaylistAdd
@@ -210,6 +211,7 @@ fun MediaItemOptionsSheet(
     onEditVideoTitleOverride: () -> Unit = {},
     onFixTmdbMatch: () -> Unit = {},
     onToggleDontFetchTmdb: () -> Unit = {},
+    onMakePrivate: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val glass = LocalPixashColors.current
@@ -354,6 +356,19 @@ fun MediaItemOptionsSheet(
                     onChangeArtwork()
                 }
             )
+
+            if (onMakePrivate != null) {
+                SheetActionRow(
+                    icon = Icons.Rounded.Lock,
+                    label = "Make private",
+                    tint = MaterialTheme.colorScheme.primary,
+                    testTag = "sheet_make_private",
+                    onClick = {
+                        onDismiss()
+                        onMakePrivate()
+                    }
+                )
+            }
 
             if (item.isVideo) {
                 SheetActionRow(

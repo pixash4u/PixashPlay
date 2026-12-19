@@ -75,6 +75,9 @@ interface PixashDao {
     @Query("SELECT lastPositionMs FROM playback_history WHERE mediaUri = :mediaUri LIMIT 1")
     suspend fun getLastPosition(mediaUri: String): Long?
 
+    @Query("SELECT * FROM playback_history WHERE mediaUri = :mediaUri LIMIT 1")
+    suspend fun getHistory(mediaUri: String): PlaybackHistoryEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertHistory(history: PlaybackHistoryEntity)
 
@@ -433,4 +436,91 @@ interface PixashDao {
 
     @Query("DELETE FROM tmdb_cache")
     suspend fun clearAllTmdbCache()
+
+    // Private Vault Items & Folder Rules
+    @Query("SELECT * FROM private_items ORDER BY addedAt DESC")
+    fun observePrivateItems(): Flow<List<PrivateItemEntity>>
+
+    @Query("SELECT * FROM private_items ORDER BY addedAt DESC")
+    suspend fun getPrivateItemsSnapshot(): List<PrivateItemEntity>
+
+    @Query("SELECT * FROM private_items WHERE mediaUri = :mediaUri OR originalUri = :mediaUri LIMIT 1")
+    suspend fun getPrivateItemByUri(mediaUri: String): PrivateItemEntity?
+
+    @Query("SELECT * FROM private_items WHERE id = :id LIMIT 1")
+    suspend fun getPrivateItemById(id: String): PrivateItemEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPrivateItem(item: PrivateItemEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPrivateItems(items: List<PrivateItemEntity>)
+
+    @Query("UPDATE private_items SET lastPositionMs = :positionMs WHERE id = :id")
+    suspend fun updatePrivateItemPosition(id: String, positionMs: Long)
+
+    @Query("UPDATE private_items SET privateThumbPath = :thumbPath WHERE id = :id")
+    suspend fun updatePrivateItemThumb(id: String, thumbPath: String?)
+
+    @Query("DELETE FROM private_items WHERE id = :id")
+    suspend fun deletePrivateItemById(id: String)
+
+    @Query("DELETE FROM private_items")
+    suspend fun clearAllPrivateItems()
+
+    @Query("SELECT * FROM private_folder_rules ORDER BY createdAt DESC")
+    fun observePrivateFolderRules(): Flow<List<PrivateFolderRuleEntity>>
+
+    @Query("SELECT * FROM private_folder_rules ORDER BY createdAt DESC")
+    suspend fun getPrivateFolderRulesSnapshot(): List<PrivateFolderRuleEntity>
+
+    @Query("SELECT * FROM private_folder_rules WHERE folderPath = :folderPath LIMIT 1")
+    suspend fun getPrivateFolderRule(folderPath: String): PrivateFolderRuleEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPrivateFolderRule(rule: PrivateFolderRuleEntity)
+
+    @Query("DELETE FROM private_folder_rules WHERE folderPath = :folderPath")
+    suspend fun deletePrivateFolderRule(folderPath: String)
+
+    @Query("DELETE FROM private_folder_rules")
+    suspend fun clearAllPrivateFolderRules()
+
+    @Query("SELECT COUNT(DISTINCT playlistId) FROM playlist_items WHERE mediaUri IN (:uris)")
+    suspend fun countPlaylistsContainingUris(uris: List<String>): Int
+
+    @Query("DELETE FROM playlist_items WHERE mediaUri IN (:uris)")
+    suspend fun deletePlaylistItemsByUris(uris: List<String>): Int
+
+    @Query("DELETE FROM favorites WHERE mediaUri IN (:uris)")
+    suspend fun deleteFavoritesByUris(uris: List<String>)
+
+    @Query("DELETE FROM playback_history WHERE mediaUri IN (:uris)")
+    suspend fun deleteHistoryByUris(uris: List<String>)
+
+    @Query("DELETE FROM song_play_stats WHERE mediaUri IN (:uris)")
+    suspend fun deleteSongPlayStatsByUris(uris: List<String>)
+
+    @Query("DELETE FROM song_play_events WHERE mediaUri IN (:uris)")
+    suspend fun deleteSongPlayEventsByUris(uris: List<String>)
+
+    @Query("DELETE FROM video_metadata WHERE mediaUri IN (:uris)")
+    suspend fun deleteVideoMetadataByUris(uris: List<String>)
+
+    @Transaction
+    suspend fun scrubPublicTracesForUris(uris: List<String>): Int {
+        if (uris.isEmpty()) return 0
+        var playlistsRemoved = 0
+        uris.chunked(400).forEach { chunk ->
+            playlistsRemoved += countPlaylistsContainingUris(chunk)
+            deletePlaylistItemsByUris(chunk)
+            deleteFavoritesByUris(chunk)
+            deleteHistoryByUris(chunk)
+            deleteSongPlayStatsByUris(chunk)
+            deleteSongPlayEventsByUris(chunk)
+            deleteVideoMetadataByUris(chunk)
+        }
+        return playlistsRemoved
+    }
 }
+
