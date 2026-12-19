@@ -250,7 +250,7 @@ data class LibraryUiState(
     val videoClassificationThresholds: VideoClassificationThresholds = VideoClassificationThresholds(),
     val fetchTmdbPosters: Boolean = true,
     val tmdbWifiOnly: Boolean = true,
-    val tmdbApiKey: String = "",
+    val hasTmdbApiKey: Boolean = false,
     val isSyncingTmdb: Boolean = false,
     val videosCollections: VideosCollectionsData = VideosCollectionsData(),
     val appMode: AppMode = AppMode.AUDIO,
@@ -921,7 +921,7 @@ class LibraryViewModel(
             videoClassificationThresholds = prefs.videoClassificationThresholds,
             fetchTmdbPosters = prefs.fetchTmdbPosters,
             tmdbWifiOnly = prefs.tmdbWifiOnly,
-            tmdbApiKey = prefs.tmdbApiKey,
+            hasTmdbApiKey = prefs.hasTmdbApiKey,
             isSyncingTmdb = bundle.syncingTmdb,
             videosCollections = videosCollections,
             appMode = ms.mode,
@@ -1055,7 +1055,7 @@ class LibraryViewModel(
 
         viewModelScope.launch {
             preferencesRepository.preferencesFlow
-                .map { Triple(it.fetchTmdbPosters, it.tmdbWifiOnly, it.tmdbApiKey) }
+                .map { Triple(it.fetchTmdbPosters, it.tmdbWifiOnly, it.hasTmdbApiKey) }
                 .distinctUntilChanged()
                 .debounce(700L)
                 .collect {
@@ -1461,11 +1461,12 @@ class LibraryViewModel(
 
     fun setTmdbApiKey(apiKey: String) {
         viewModelScope.launch {
-            preferencesRepository.setTmdbApiKey(apiKey)
-            statusMessage.value = if (apiKey.trim().isBlank()) {
-                "TMDB API key cleared"
-            } else {
-                "TMDB API key saved locally"
+            val clean = apiKey.trim()
+            val saved = preferencesRepository.setTmdbApiKey(clean)
+            statusMessage.value = when {
+                !saved -> "Could not save API key securely"
+                clean.isBlank() -> "TMDB API key removed"
+                else -> "TMDB API key saved securely"
             }
         }
     }
@@ -1561,7 +1562,7 @@ class LibraryViewModel(
 
     suspend fun searchTmdbInteractive(query: String, mediaType: String): List<TmdbSearchResult> {
         val repo = tmdbRepository ?: return emptyList()
-        val key = uiState.value.tmdbApiKey
+        val key = preferencesRepository.getTmdbApiKey()
         return repo.searchInteractive(query, mediaType, key)
     }
 
@@ -1589,7 +1590,8 @@ class LibraryViewModel(
             } else {
                 listOf(item)
             }
-            repo.applyManualMatch(targets, chosen, uiState.value.tmdbApiKey)
+            val key = preferencesRepository.getTmdbApiKey()
+            repo.applyManualMatch(targets, chosen, key)
             isProcessingEdit.value = false
             statusMessage.value = if (targets.size > 1) {
                 "Matched ${targets.size} episodes to \"${chosen.title}\""
@@ -1610,12 +1612,14 @@ class LibraryViewModel(
             delay(900L)
             if (PlaybackContentionGuard.isVideoPlaybackActive) return@launch
             val prefs = preferencesRepository.preferencesFlow.first()
-            if (!prefs.fetchTmdbPosters || prefs.tmdbApiKey.isBlank()) return@launch
+            if (!prefs.fetchTmdbPosters || !prefs.hasTmdbApiKey) return@launch
+            val apiKey = preferencesRepository.getTmdbApiKey()
+            if (apiKey.isBlank()) return@launch
             isSyncingTmdb.value = true
             try {
                 repo.syncMissingPostersAndMetadata(
                     videos = videos,
-                    apiKey = prefs.tmdbApiKey,
+                    apiKey = apiKey,
                     fetchEnabled = prefs.fetchTmdbPosters,
                     wifiOnly = prefs.tmdbWifiOnly
                 )

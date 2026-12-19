@@ -118,6 +118,16 @@ class PixashApplication : Application(), ImageLoaderFactory {
             CrashLogManager.logEvent(this, "Timing", "Application.onCreate (+${elapsedSinceProcessMs}ms from class init)")
         }
         cleanupLegacyRemoteCachesOnceAsync()
+        migrateAndProtectSecretsAsync()
+    }
+
+    private fun migrateAndProtectSecretsAsync() {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching {
+                preferencesRepository.migrateLegacyApiKeysIfNeeded()
+                preferencesRepository.secureApiKeyStore.registerAllSecretsForRedaction()
+            }
+        }
     }
 
     private fun cleanupLegacyRemoteCachesOnceAsync() {

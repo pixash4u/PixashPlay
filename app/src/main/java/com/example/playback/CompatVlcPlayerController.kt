@@ -7,6 +7,7 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.TextureView
+import android.view.View
 import com.example.data.model.TrackOption
 import com.example.data.model.VideoDecoderMode
 import com.example.util.CrashLogManager
@@ -30,6 +31,8 @@ class CompatVlcPlayerController(
         fun onVideoSizeChanged(width: Int, height: Int)
         fun onEndReached()
         fun onError(message: String)
+        fun onFirstFrameRendered() {}
+        fun onSurfaceError(reason: String) {}
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -37,6 +40,7 @@ class CompatVlcPlayerController(
     private var mediaPlayer: MediaPlayer? = null
     private var activePfd: ParcelFileDescriptor? = null
     private var attachedTextureView: TextureView? = null
+    private var attachedLayoutListener: View.OnLayoutChangeListener? = null
     private var cachedVideoTracks: List<Int> = emptyList()
     private var pendingSeekPositionMs: Long = 0L
     private var appliedInitialSeek: Boolean = false
@@ -45,6 +49,9 @@ class CompatVlcPlayerController(
     private var currentSpuDelayMs: Long = 0L
     private var currentVolumePercent: Int = 100
     private var lastReportedPlaying: Boolean = false
+    private var hasReportedFirstFrame: Boolean = false
+    private var lastVideoWidth: Int = 0
+    private var lastVideoHeight: Int = 0
     private var audioOnlyDisabledVideo: Boolean = false
     @Volatile
     private var lastUserSeekTargetMs: Long = 0L
@@ -59,7 +66,10 @@ class CompatVlcPlayerController(
         override fun onSurfacesCreated(vlcVout: IVLCVout) {
             val tv = attachedTextureView
             if (tv != null && tv.width > 0 && tv.height > 0) {
-                vlcVout.setWindowSize(tv.width, tv.height)
+                runCatching { vlcVout.setWindowSize(tv.width, tv.height) }
+            }
+            if (lastVideoWidth > 0 && lastVideoHeight > 0) {
+                mainHandler.post { callbacks.onVideoSizeChanged(lastVideoWidth, lastVideoHeight) }
             }
         }
 
@@ -117,6 +127,14 @@ class CompatVlcPlayerController(
                     lastReportedPlaying = true
                     callbacks.onPlayingChanged(true)
                 }
+                if (!audioOnlyDisabledVideo) {
+                    attachedTextureView?.let { tv ->
+                        val vout = mp.vlcVout
+                        if (!vout.areViewsAttached()) {
+                            attachVoutToTextureView(mp, tv)
+                        }
+                    }
+                }
                 syncTracks()
             }
             MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped -> {
@@ -150,7 +168,14 @@ class CompatVlcPlayerController(
             MediaPlayer.Event.Vout -> {
                 val vTrack = mp.currentVideoTrack
                 if (vTrack != null && vTrack.width > 0 && vTrack.height > 0) {
+                    lastVideoWidth = vTrack.width
+                    lastVideoHeight = vTrack.height
                     callbacks.onVideoSizeChanged(vTrack.width, vTrack.height)
+                }
+                if (event.voutCount > 0 && !audioOnlyDisabledVideo && !hasReportedFirstFrame) {
+                    hasReportedFirstFrame = true
+                    callbacks.onFirstFrameRendered()
+                    CrashLogManager.logEvent(appContext, "CompatEngine", "First video output active (voutCount=${event.voutCount})")
                 }
                 syncTracks()
             }
@@ -168,15 +193,34 @@ class CompatVlcPlayerController(
     }
 
     fun attachTextureView(textureView: TextureView) {
+        val mp = mediaPlayer
         if (attachedTextureView === textureView) {
-            val vout = mediaPlayer?.vlcVout ?: return
-            if (textureView.width > 0 && textureView.height > 0) {
-                vout.setWindowSize(textureView.width, textureView.height)
+            val vout = mp?.vlcVout
+            if (vout != null) {
+                if (textureView.width > 0 && textureView.height > 0) {
+                    runCatching { vout.setWindowSize(textureView.width, textureView.height) }
+                }
+                if (!vout.areViewsAttached() && !audioOnlyDisabledVideo) {
+                    attachVoutToTextureView(mp, textureView)
+                }
             }
             return
         }
+        removeLayoutListenerFromCurrentView()
         attachedTextureView = textureView
-        val mp = mediaPlayer ?: return
+        val layoutListener = View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            if (v.width > 0 && v.height > 0 && attachedTextureView === v) {
+                updateWindowSize(v.width, v.height)
+            }
+        }
+        textureView.addOnLayoutChangeListener(layoutListener)
+        attachedLayoutListener = layoutListener
+        if (mp != null) {
+            attachVoutToTextureView(mp, textureView)
+        }
+    }
+
+    private fun attachVoutToTextureView(mp: MediaPlayer, textureView: TextureView) {
         runCatching {
             val vout = mp.vlcVout
             if (vout.areViewsAttached()) {
@@ -190,12 +234,47 @@ class CompatVlcPlayerController(
             }
             vout.attachViews { _, width, height, _, _, _, _ ->
                 if (width > 0 && height > 0) {
-                    mainHandler.post { callbacks.onVideoSizeChanged(width, height) }
+                    lastVideoWidth = width
+                    lastVideoHeight = height
+                    mainHandler.post {
+                        callbacks.onVideoSizeChanged(width, height)
+                        if (!hasReportedFirstFrame && !audioOnlyDisabledVideo) {
+                            hasReportedFirstFrame = true
+                            callbacks.onFirstFrameRendered()
+                        }
+                    }
                 }
             }
+            if (!audioOnlyDisabledVideo && mp.videoTrack < 0) {
+                val restoreId = cachedVideoTracks.firstOrNull()
+                    ?: mp.videoTracks?.firstOrNull { it.id >= 0 }?.id
+                if (restoreId != null) {
+                    runCatching { mp.videoTrack = restoreId }
+                }
+            }
+            if (mp.isPlaying && lastVideoWidth > 0 && lastVideoHeight > 0 && !hasReportedFirstFrame && !audioOnlyDisabledVideo) {
+                hasReportedFirstFrame = true
+                mainHandler.post { callbacks.onFirstFrameRendered() }
+            }
+            CrashLogManager.logEvent(
+                appContext,
+                "CompatEngine",
+                "Attached TextureView ${textureView.width}x${textureView.height} avail=${textureView.isAvailable}"
+            )
         }.onFailure { err ->
-            CrashLogManager.logError(appContext, "CompatEngine", "Failed attaching TextureView", err)
+            val reason = "libVLC failed attaching video surface: ${err.message ?: err::class.java.simpleName}"
+            CrashLogManager.logError(appContext, "CompatEngine", reason, err)
+            mainHandler.post { callbacks.onSurfaceError(reason) }
         }
+    }
+
+    private fun removeLayoutListenerFromCurrentView() {
+        val oldTv = attachedTextureView
+        val oldListener = attachedLayoutListener
+        if (oldTv != null && oldListener != null) {
+            oldTv.removeOnLayoutChangeListener(oldListener)
+        }
+        attachedLayoutListener = null
     }
 
     fun updateWindowSize(width: Int, height: Int) {
@@ -205,7 +284,11 @@ class CompatVlcPlayerController(
         }
     }
 
-    fun detachTextureView() {
+    fun detachTextureView(expectedView: TextureView? = null) {
+        if (expectedView != null && attachedTextureView !== expectedView) {
+            return
+        }
+        removeLayoutListenerFromCurrentView()
         attachedTextureView = null
         runCatching {
             val vout = mediaPlayer?.vlcVout ?: return
@@ -239,8 +322,11 @@ class CompatVlcPlayerController(
         currentSpuDelayMs = subtitleDelayMs
         currentVolumePercent = volumePercent.coerceIn(0, 300)
         audioOnlyDisabledVideo = audioOnlyMode
+        hasReportedFirstFrame = false
+        lastVideoWidth = 0
+        lastVideoHeight = 0
 
-        attachedTextureView?.let { attachTextureView(it) }
+        attachedTextureView?.let { tv -> attachVoutToTextureView(mp, tv) }
 
         val parsedUri = Uri.parse(rawUri.trim())
         val scheme = parsedUri.scheme?.lowercase(Locale.US)

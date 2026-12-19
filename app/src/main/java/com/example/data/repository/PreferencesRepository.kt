@@ -62,8 +62,11 @@ import com.example.data.model.inferAppModeFromLegacyTab
 import com.example.data.model.normalizeHoldSpeedStep
 import com.example.data.model.normalizeSongsHomeRowOrder
 import com.example.data.model.sanitizeVideoCardsPerRow
+import com.example.util.SecretKeyId
+import com.example.util.SecureApiKeyStore
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 
 private val Context.pixashDataStore: DataStore<Preferences> by preferencesDataStore(name = "pixash_prefs")
 
@@ -114,7 +117,7 @@ data class UserPreferences(
     val videoClassificationThresholds: VideoClassificationThresholds = VideoClassificationThresholds(),
     val fetchTmdbPosters: Boolean = true,
     val tmdbWifiOnly: Boolean = true,
-    val tmdbApiKey: String = "",
+    val hasTmdbApiKey: Boolean = false,
     val lastAppMode: AppMode = AppMode.AUDIO,
     val lastAudioNavTab: AudioNavTab = AudioNavTab.HOME,
     val lastAudioLibraryChip: AudioLibraryChip = AudioLibraryChip.ALBUMS,
@@ -139,7 +142,10 @@ data class UserPreferences(
     val floatingMiniWidthFraction: Float = 0.45f
 )
 
-class PreferencesRepository(private val context: Context) {
+class PreferencesRepository(
+    private val context: Context,
+    val secureApiKeyStore: SecureApiKeyStore = SecureApiKeyStore(context)
+) {
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
@@ -230,7 +236,10 @@ class PreferencesRepository(private val context: Context) {
         val FLOATING_MINI_WIDTH_FRAC = floatPreferencesKey("floating_mini_width_fraction")
     }
 
-    val preferencesFlow: Flow<UserPreferences> = context.pixashDataStore.data.map { prefs ->
+    val preferencesFlow: Flow<UserPreferences> = combine(
+        context.pixashDataStore.data,
+        secureApiKeyStore.hasKeyFlow(SecretKeyId.TMDB_API_KEY)
+    ) { prefs, hasSecureTmdbKey ->
         val sizeOpt = prefs[Keys.SUBTITLE_SIZE]?.let { runCatching { SubtitleSizeOption.valueOf(it) }.getOrNull() }
             ?: SubtitleSizeOption.MEDIUM
         val style = SubtitleStyleConfig(
@@ -343,7 +352,7 @@ class PreferencesRepository(private val context: Context) {
             ).sanitized(),
             fetchTmdbPosters = prefs[Keys.FETCH_TMDB_POSTERS] ?: true,
             tmdbWifiOnly = prefs[Keys.TMDB_WIFI_ONLY] ?: true,
-            tmdbApiKey = prefs[Keys.TMDB_API_KEY]?.trim().orEmpty(),
+            hasTmdbApiKey = hasSecureTmdbKey || !prefs[Keys.TMDB_API_KEY].isNullOrBlank(),
             lastAppMode = parseAppMode(prefs[Keys.LAST_APP_MODE], prefs[Keys.LAST_SELECTED_TAB]),
             lastAudioNavTab = prefs[Keys.LAST_AUDIO_NAV_TAB]?.let {
                 runCatching { AudioNavTab.valueOf(it) }.getOrNull()
@@ -677,10 +686,37 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun setTmdbApiKey(apiKey: String) {
-        context.pixashDataStore.edit {
-            it[Keys.TMDB_API_KEY] = apiKey.trim()
+    suspend fun migrateLegacyApiKeysIfNeeded() {
+        val currentPrefs = context.pixashDataStore.data.first()
+        if (!currentPrefs.contains(Keys.TMDB_API_KEY)) return
+        val clean = currentPrefs[Keys.TMDB_API_KEY]?.trim().orEmpty()
+        val canRemoveLegacy = if (clean.isEmpty() || secureApiKeyStore.hasKey(SecretKeyId.TMDB_API_KEY)) {
+            true
+        } else {
+            secureApiKeyStore.saveKey(SecretKeyId.TMDB_API_KEY, clean)
         }
+        if (canRemoveLegacy) {
+            context.pixashDataStore.edit { it.remove(Keys.TMDB_API_KEY) }
+        }
+    }
+
+    suspend fun getTmdbApiKey(): String {
+        migrateLegacyApiKeysIfNeeded()
+        return secureApiKeyStore.getKey(SecretKeyId.TMDB_API_KEY)
+    }
+
+    suspend fun setTmdbApiKey(apiKey: String): Boolean {
+        val clean = apiKey.trim()
+        val ok = if (clean.isEmpty()) {
+            secureApiKeyStore.removeKey(SecretKeyId.TMDB_API_KEY)
+            true
+        } else {
+            secureApiKeyStore.saveKey(SecretKeyId.TMDB_API_KEY, clean)
+        }
+        if (ok) {
+            context.pixashDataStore.edit { it.remove(Keys.TMDB_API_KEY) }
+        }
+        return ok
     }
 
     suspend fun setLastAppMode(mode: AppMode) {

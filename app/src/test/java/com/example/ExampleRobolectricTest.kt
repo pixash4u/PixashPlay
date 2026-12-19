@@ -1719,4 +1719,189 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("video_mini_player_docked").assertIsDisplayed()
     composeTestRule.onNodeWithTag("video_mini_title", useUnmergedTree = true).assertIsDisplayed()
   }
+
+  @Test
+  fun secureApiKeyStore_encryptsAndMasksWithoutExposingPlaintext() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prefs = context.getSharedPreferences("test_secure_secrets", Context.MODE_PRIVATE)
+    prefs.edit().clear().commit()
+    val testCipher = object : com.example.util.SecretCipher {
+      override fun encrypt(plainText: String): String =
+        "enc:" + java.util.Base64.getEncoder().encodeToString(plainText.reversed().toByteArray(Charsets.UTF_8))
+
+      override fun decrypt(encoded: String): String? {
+        if (!encoded.startsWith("enc:")) return null
+        return runCatching {
+          String(java.util.Base64.getDecoder().decode(encoded.removePrefix("enc:")), Charsets.UTF_8).reversed()
+        }.getOrNull()
+      }
+    }
+    val store = com.example.util.SecureApiKeyStore(context = context, cipher = testCipher, prefs = prefs)
+    val secret = "tmdb_super_secret_key_abc123"
+    assertTrue(!store.hasKey(com.example.util.SecretKeyId.TMDB_API_KEY))
+
+    assertTrue(store.saveKey(com.example.util.SecretKeyId.TMDB_API_KEY, secret))
+    assertTrue(store.hasKey(com.example.util.SecretKeyId.TMDB_API_KEY))
+    val storedRaw = prefs.getString(com.example.util.SecretKeyId.TMDB_API_KEY.prefKey, null)
+    assertNotNull(storedRaw)
+    assertNotEquals(secret, storedRaw)
+    assertTrue(storedRaw!!.startsWith("enc:"))
+    assertEquals(secret, store.getKey(com.example.util.SecretKeyId.TMDB_API_KEY))
+    assertTrue(com.example.util.CrashLogManager.redactSecrets("leak=$secret").contains("[REDACTED]"))
+
+    store.removeKey(com.example.util.SecretKeyId.TMDB_API_KEY)
+    assertTrue(!store.hasKey(com.example.util.SecretKeyId.TMDB_API_KEY))
+    assertEquals("", store.getKey(com.example.util.SecretKeyId.TMDB_API_KEY))
+    assertEquals("••••••••••••", com.example.util.SecureApiKeyStore.MASKED_DISPLAY_VALUE)
+  }
+
+  @Test
+  fun preferencesRepository_storesApiKeyOnlyInSecureStoreAndReportsPresenceFlag() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prefs = context.getSharedPreferences("test_repo_secure_secrets", Context.MODE_PRIVATE)
+    prefs.edit().clear().commit()
+    val testCipher = object : com.example.util.SecretCipher {
+      override fun encrypt(plainText: String): String =
+        "vtest:" + java.util.Base64.getEncoder().encodeToString(plainText.toByteArray(Charsets.UTF_8))
+
+      override fun decrypt(encoded: String): String? =
+        if (encoded.startsWith("vtest:")) {
+          String(java.util.Base64.getDecoder().decode(encoded.removePrefix("vtest:")), Charsets.UTF_8)
+        } else null
+    }
+    val store = com.example.util.SecureApiKeyStore(context = context, cipher = testCipher, prefs = prefs)
+    val repo = com.example.data.repository.PreferencesRepository(context = context, secureApiKeyStore = store)
+
+    val secret = "v3_demo_key_77889900"
+    assertTrue(repo.setTmdbApiKey(secret))
+    assertTrue(repo.preferencesFlow.first().hasTmdbApiKey)
+    assertEquals(secret, repo.getTmdbApiKey())
+    assertNotEquals(secret, prefs.getString(com.example.util.SecretKeyId.TMDB_API_KEY.prefKey, null))
+
+    assertTrue(repo.setTmdbApiKey(""))
+    assertTrue(!repo.preferencesFlow.first().hasTmdbApiKey)
+    assertEquals("", repo.getTmdbApiKey())
+  }
+
+  @Test
+  fun videoMiniPlayer_compatEngine_showsSurfaceAndThumbnailFallbackOnLoadingAndError() {
+    val item = com.example.data.model.MediaItemModel(
+      id = 77L,
+      uri = "content://media/video/77",
+      title = "HEVC.10bit.Sample.mkv",
+      artist = "",
+      album = "Series",
+      albumArtUri = null,
+      durationMs = 1_200_000L,
+      sizeBytes = 900_000_000L,
+      dateAddedSec = 1_740_000_000L,
+      folderName = "Series",
+      folderPath = "/Series",
+      mimeType = "video/x-matroska",
+      width = 1920,
+      height = 1080,
+      isVideo = true,
+      formatLabel = "MKV"
+    )
+    val positionFlow = kotlinx.coroutines.flow.MutableStateFlow(12_000L)
+    var compatAttachCount = 0
+    var state by androidx.compose.runtime.mutableStateOf(
+      com.example.ui.viewmodel.VideoPlayerUiState(
+        mediaItem = item,
+        isPlaying = true,
+        isMiniPlayerActive = true,
+        isUsingCompatibilityEngine = true,
+        hasRenderedFirstFrame = false,
+        videoSurfaceError = null,
+        videoMiniPlayerStyle = com.example.data.model.VideoMiniPlayerStyle.FLOATING
+      )
+    )
+
+    composeTestRule.setContent {
+      PixashTheme(themeMode = ThemeMode.DARK) {
+        androidx.compose.foundation.layout.Box(modifier = androidx.compose.ui.Modifier.fillMaxSize()) {
+          com.example.ui.components.VideoMiniPlayer(
+            uiState = state,
+            exoPlayer = null,
+            positionMsFlow = positionFlow,
+            customizeConfig = com.example.data.model.PlayerCustomizeConfig(),
+            isLibraryRouteActive = true,
+            isWideScreen = false,
+            fallbackThumbUri = null,
+            onAttachCompatSurface = { compatAttachCount++ },
+            onUpdateCompatSurfaceSize = { _, _ -> },
+            onDetachCompatSurface = {},
+            onReportSurfaceError = {},
+            onExpand = {},
+            onTogglePlayPause = {},
+            onClose = {}
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    assertTrue("libVLC TextureView must be attached", compatAttachCount > 0)
+    composeTestRule.onNodeWithTag("video_mini_surface_compat", useUnmergedTree = true).assertExists()
+    composeTestRule.onNodeWithTag("video_mini_fallback_thumb", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_mini_loading_indicator", useUnmergedTree = true).assertIsDisplayed()
+
+    state = state.copy(hasRenderedFirstFrame = true)
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("video_mini_loading_indicator", useUnmergedTree = true).assertDoesNotExist()
+    composeTestRule.onNodeWithTag("video_mini_surface_compat", useUnmergedTree = true).assertExists()
+
+    state = state.copy(hasRenderedFirstFrame = false, videoSurfaceError = "Codec surface unsupported")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("video_mini_surface_compat", useUnmergedTree = true).assertDoesNotExist()
+    composeTestRule.onNodeWithTag("video_mini_fallback_thumb", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_mini_play_pause", useUnmergedTree = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("video_mini_close", useUnmergedTree = true).assertIsDisplayed()
+  }
+
+  @Test
+  fun settingsContent_masksSavedApiKeyAndOpensEmptyFieldOnReplace() {
+    var removedKey = false
+    composeTestRule.setContent {
+      PixashTheme(themeMode = ThemeMode.DARK) {
+        com.example.ui.screens.SettingsContent(
+          uiState = com.example.ui.viewmodel.LibraryUiState(hasTmdbApiKey = true),
+          onSelectDecoderMode = {},
+          onSetAutoPlayNext = {},
+          onSelectSeekStepSeconds = {},
+          onSetAutoPip = {},
+          onSelectDefaultAudioLanguage = {},
+          onSelectDefaultSubtitleLanguage = {},
+          onSetGestureSeek = {},
+          onSetGestureBrightness = {},
+          onSetGestureVolume = {},
+          onSetGestureDoubleTap = {},
+          onSetGesturePinchZoom = {},
+          onSelectThemeMode = {},
+          onSelectSubtitleSize = {},
+          onSaveTmdbApiKey = { if (it.isEmpty()) removedKey = true }
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    val listNode = composeTestRule.onNode(androidx.compose.ui.test.hasScrollToKeyAction())
+    listNode.performScrollToNode(hasTestTag("settings_tmdb_key_saved_label"))
+    composeTestRule.onNodeWithTag("settings_tmdb_key_saved_label").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_tmdb_key_masked_value").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_tmdb_key_replace").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_tmdb_key_remove").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_tmdb_api_key_input").assertDoesNotExist()
+
+    composeTestRule.onNodeWithTag("settings_tmdb_key_replace").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_tmdb_api_key_input").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_tmdb_key_cancel").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_tmdb_key_saved_label").performScrollTo().assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("settings_tmdb_key_remove").performScrollTo().performClick()
+    assertTrue(removedKey)
+  }
 }
+

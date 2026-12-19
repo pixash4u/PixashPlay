@@ -12,6 +12,7 @@ import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.CopyOnWriteArraySet
 
 object CrashLogManager {
     private const val TAG = "PixashCrashLog"
@@ -27,6 +28,42 @@ object CrashLogManager {
     private var installed = false
     private var previousHandler: Thread.UncaughtExceptionHandler? = null
     private val fileLock = Any()
+    private val registeredSecrets = CopyOnWriteArraySet<String>()
+    private val apiKeyQueryRegex = Regex("(?i)(api_key=)[^&\\s\"']+")
+    private val bearerHeaderRegex = Regex("(?i)(Bearer\\s+)[A-Za-z0-9._\\-+/=]+")
+    private val jwtRegex = Regex("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b")
+
+    fun registerSecret(secret: String) {
+        val clean = secret.trim()
+        if (clean.length >= 6) {
+            registeredSecrets.add(clean)
+        }
+    }
+
+    fun unregisterSecret(secret: String) {
+        val clean = secret.trim()
+        if (clean.isNotEmpty()) {
+            registeredSecrets.remove(clean)
+        }
+    }
+
+    fun clearRegisteredSecrets() {
+        registeredSecrets.clear()
+    }
+
+    fun redactSecrets(input: String): String {
+        if (input.isEmpty()) return input
+        var out = input
+        for (secret in registeredSecrets) {
+            if (secret.length >= 6 && out.contains(secret)) {
+                out = out.replace(secret, "[REDACTED]")
+            }
+        }
+        out = apiKeyQueryRegex.replace(out, "$1[REDACTED]")
+        out = bearerHeaderRegex.replace(out, "$1[REDACTED]")
+        out = jwtRegex.replace(out, "[REDACTED_TOKEN]")
+        return out
+    }
 
     fun installUncaughtExceptionHandler(appContext: Context) {
         if (installed) return
@@ -51,19 +88,21 @@ object CrashLogManager {
 
     fun recordCrash(context: Context, threadName: String, throwable: Throwable) {
         val versionName = readAppVersion(context)
+        val safeTrace = redactSecrets(stackTraceToString(throwable))
+        val safeMsg = redactSecrets(throwable.message.orEmpty())
         val report = formatCrashReport(
             timestamp = nowTimestamp(),
             appVersion = versionName,
             androidVersion = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
             deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
             threadName = threadName,
-            stackTrace = stackTraceToString(throwable)
+            stackTrace = safeTrace
         )
         synchronized(fileLock) {
             runCatching {
                 val dir = ensureLogsDir(context)
                 File(dir, CRASH_FILE).writeText(report, Charsets.UTF_8)
-                appendToFileLocked(File(dir, DIAG_FILE), "[CRASH] ${throwable::class.java.simpleName}: ${throwable.message}\n")
+                appendToFileLocked(File(dir, DIAG_FILE), "[CRASH] ${throwable::class.java.simpleName}: $safeMsg\n")
                 context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
                     .putBoolean(KEY_HAS_PENDING_CRASH, true)
@@ -73,7 +112,7 @@ object CrashLogManager {
     }
 
     fun logEvent(context: Context, tag: String, message: String) {
-        val line = "${nowTimestamp()} [$tag] $message\n"
+        val line = "${nowTimestamp()} [$tag] ${redactSecrets(message)}\n"
         synchronized(fileLock) {
             runCatching {
                 val dir = ensureLogsDir(context)
@@ -83,9 +122,10 @@ object CrashLogManager {
     }
 
     fun logError(context: Context, tag: String, message: String, error: Throwable? = null) {
-        Log.e(TAG, "[$tag] $message", error)
+        val safeMessage = redactSecrets(message)
         val extra = error?.let { " | ${formatExceptionCauseChain(it)}" }.orEmpty()
-        logEvent(context, "$tag/ERR", "$message$extra")
+        Log.e(TAG, "[$tag] $safeMessage$extra")
+        logEvent(context, "$tag/ERR", "$safeMessage$extra")
     }
 
     fun getPendingCrashReport(context: Context): String? {
@@ -145,11 +185,11 @@ object CrashLogManager {
             }
             appendLine("--- Recent Events ---")
             if (!diag.isNullOrBlank()) {
-                appendLine(diag.trim())
+                appendLine(redactSecrets(diag.trim()))
             } else {
                 appendLine("(No events logged yet)")
             }
-        }
+        }.let(::redactSecrets)
     }
 
     fun createShareDiagnosticLogIntent(context: Context): Intent? {
@@ -256,7 +296,7 @@ object CrashLogManager {
         var depth = 0
         while (current != null && depth < maxDepth && seen.add(current)) {
             val cls = current::class.java.simpleName.ifBlank { current::class.java.name }
-            val msg = current.message?.trim()?.takeIf { it.isNotEmpty() } ?: "(no message)"
+            val msg = current.message?.trim()?.takeIf { it.isNotEmpty() }?.let(::redactSecrets) ?: "(no message)"
             parts.add("$cls: $msg")
             current = current.cause
             depth++
@@ -284,11 +324,11 @@ object CrashLogManager {
             appendLine("Code: $errorCodeName ($errorCode)")
             appendLine("Cause: $causeChain")
             if (!recoveryStep.isNullOrBlank()) {
-                appendLine("Recovery step: $recoveryStep")
+                appendLine("Recovery step: ${redactSecrets(recoveryStep)}")
             }
             appendLine("URI scheme: $scheme | Decoder: $decoderLabel | Attempts: $attemptCount")
             appendLine("Position: $positionFormatted / $durationFormatted | Elapsed: ${elapsedPlaybackSeconds}s")
-            append("URI: $mediaUri")
+            append("URI: ${redactSecrets(mediaUri)}")
         }
     }
 }

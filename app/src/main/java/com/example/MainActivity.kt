@@ -1290,6 +1290,15 @@ private fun PixashRoot(
 
             }
 
+            val miniFallbackThumbUri = videoState.mediaItem?.uri?.let { uri ->
+                val enriched = libraryState.videosCollections.enrichedByUri[uri]
+                enriched?.landscapeThumbUri
+                    ?: enriched?.backdropLocalPath
+                    ?: enriched?.autoThumbPath
+                    ?: enriched?.preferredCardArtUri
+                    ?: enriched?.posterThumbUri
+            }
+
             if (showVideoMiniPlayer) {
                 VideoMiniPlayer(
                     uiState = videoState,
@@ -1298,6 +1307,11 @@ private fun PixashRoot(
                     customizeConfig = libraryState.playerCustomize,
                     isLibraryRouteActive = isLibraryRouteActive,
                     isWideScreen = isWideScreen,
+                    fallbackThumbUri = miniFallbackThumbUri,
+                    onAttachCompatSurface = videoViewModel::attachCompatibilitySurface,
+                    onUpdateCompatSurfaceSize = videoViewModel::updateCompatibilitySurfaceSize,
+                    onDetachCompatSurface = videoViewModel::detachCompatibilitySurface,
+                    onReportSurfaceError = videoViewModel::reportMiniSurfaceError,
                     onExpand = {
                         videoViewModel.expandFromMiniPlayer()
                         navController.navigate(VideoPlayerRoute) { launchSingleTop = true }
@@ -1311,7 +1325,12 @@ private fun PixashRoot(
             if (inPipMode && !isVideoRouteActive && videoState.mediaItem != null) {
                 SystemPipVideoOverlay(
                     uiState = videoState,
-                    exoPlayer = videoViewModel.exoPlayer
+                    exoPlayer = videoViewModel.exoPlayer,
+                    fallbackThumbUri = miniFallbackThumbUri,
+                    onAttachCompatSurface = videoViewModel::attachCompatibilitySurface,
+                    onUpdateCompatSurfaceSize = videoViewModel::updateCompatibilitySurfaceSize,
+                    onDetachCompatSurface = videoViewModel::detachCompatibilitySurface,
+                    onReportSurfaceError = videoViewModel::reportMiniSurfaceError
                 )
             }
 
@@ -1710,7 +1729,7 @@ private fun PixashRoot(
         TmdbFixMatchDialog(
             item = target,
             enriched = enriched,
-            hasApiKey = libraryState.tmdbApiKey.isNotBlank(),
+            hasApiKey = libraryState.hasTmdbApiKey,
             isApplying = libraryState.isProcessingEdit,
             onSearch = { q, type ->
                 libraryViewModel.searchTmdbInteractive(q, type)

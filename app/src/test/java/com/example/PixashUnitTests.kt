@@ -2296,4 +2296,69 @@ class PixashUnitTests {
         assertEquals(sameFolderBonus.uri, folderUpNext.first().mediaItem.uri)
         assertTrue(folderUpNext.none { it.mediaItem.uri == sameFolderMovie.uri })
     }
+
+    @Test
+    fun crashLogManager_redactsRegisteredSecretsAndAuthPatterns() {
+        val rawSecret = "tmdb_test_secret_987654321"
+        val jwtToken = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturepart123"
+        try {
+            CrashLogManager.registerSecret(rawSecret)
+            val input = "GET https://api.example.org/3/search?query=dune&api_key=abcdef1234567890 " +
+                "header='Authorization: Bearer $jwtToken' raw=$rawSecret"
+            val redacted = CrashLogManager.redactSecrets(input)
+            assertFalse(redacted.contains(rawSecret))
+            assertFalse(redacted.contains("abcdef1234567890"))
+            assertFalse(redacted.contains(jwtToken))
+            assertTrue(redacted.contains("query=dune"))
+            assertTrue(redacted.contains("[REDACTED]"))
+        } finally {
+            CrashLogManager.unregisterSecret(rawSecret)
+        }
+    }
+
+    @Test
+    fun videoMiniPlayerUiState_tracksFirstFrameAndSurfaceErrorAcrossFormats() {
+        val formats = listOf(
+            "video/mp4" to "MP4",
+            "video/x-matroska" to "MKV H.264",
+            "video/x-matroska" to "MKV HEVC 8-bit",
+            "video/x-matroska" to "MKV HEVC 10-bit",
+            "video/webm" to "WEBM"
+        )
+        formats.forEachIndexed { idx, (mime, label) ->
+            val item = MediaItemModel(
+                id = 100L + idx,
+                uri = "content://media/video/${100L + idx}",
+                title = "Sample $label",
+                artist = "",
+                album = "Test",
+                albumArtUri = null,
+                durationMs = 120_000L,
+                sizeBytes = 10_000_000L,
+                dateAddedSec = 1_740_000_000L,
+                folderName = "Test",
+                folderPath = "/Test",
+                mimeType = mime,
+                width = 1920,
+                height = 1080,
+                isVideo = true,
+                formatLabel = label
+            )
+            val initial = com.example.ui.viewmodel.VideoPlayerUiState(
+                mediaItem = item,
+                isMiniPlayerActive = true,
+                isUsingCompatibilityEngine = label.contains("10-bit")
+            )
+            assertFalse(initial.hasRenderedFirstFrame)
+            assertNull(initial.videoSurfaceError)
+
+            val rendered = initial.copy(hasRenderedFirstFrame = true)
+            assertTrue(rendered.hasRenderedFirstFrame)
+            assertNull(rendered.videoSurfaceError)
+
+            val failed = initial.copy(videoSurfaceError = "Surface attach failed for $label")
+            assertNotNull(failed.videoSurfaceError)
+        }
+    }
 }
+

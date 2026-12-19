@@ -1,8 +1,19 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
 import android.view.LayoutInflater
+import android.view.TextureView
 import android.view.View
 import androidx.annotation.OptIn
+import androidx.compose.foundation.Image
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import coil.compose.AsyncImage
+import com.example.util.VideoFramePreviewExtractor
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -152,6 +163,11 @@ fun VideoMiniPlayer(
     onTogglePlayPause: () -> Unit,
     onClose: () -> Unit,
     onGeometryChanged: (alignEnd: Boolean, alignBottom: Boolean, widthFraction: Float) -> Unit = { _, _, _ -> },
+    fallbackThumbUri: String? = null,
+    onAttachCompatSurface: (TextureView) -> Unit = {},
+    onUpdateCompatSurfaceSize: (Int, Int) -> Unit = { _, _ -> },
+    onDetachCompatSurface: (TextureView) -> Unit = {},
+    onReportSurfaceError: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val item = uiState.mediaItem ?: return
@@ -173,6 +189,11 @@ fun VideoMiniPlayer(
             customizeConfig = customizeConfig,
             isLibraryRouteActive = isLibraryRouteActive,
             isWideScreen = isWideScreen,
+            fallbackThumbUri = fallbackThumbUri,
+            onAttachCompatSurface = onAttachCompatSurface,
+            onUpdateCompatSurfaceSize = onUpdateCompatSurfaceSize,
+            onDetachCompatSurface = onDetachCompatSurface,
+            onReportSurfaceError = onReportSurfaceError,
             onExpand = onExpand,
             onTogglePlayPause = onTogglePlayPause,
             onClose = onClose,
@@ -185,6 +206,11 @@ fun VideoMiniPlayer(
             progressFrac = progressFrac,
             isLibraryRouteActive = isLibraryRouteActive,
             isWideScreen = isWideScreen,
+            fallbackThumbUri = fallbackThumbUri,
+            onAttachCompatSurface = onAttachCompatSurface,
+            onUpdateCompatSurfaceSize = onUpdateCompatSurfaceSize,
+            onDetachCompatSurface = onDetachCompatSurface,
+            onReportSurfaceError = onReportSurfaceError,
             onExpand = onExpand,
             onTogglePlayPause = onTogglePlayPause,
             onClose = onClose,
@@ -204,6 +230,11 @@ private fun DockedVideoMiniPlayer(
     customizeConfig: PlayerCustomizeConfig,
     isLibraryRouteActive: Boolean,
     isWideScreen: Boolean,
+    fallbackThumbUri: String?,
+    onAttachCompatSurface: (TextureView) -> Unit,
+    onUpdateCompatSurfaceSize: (Int, Int) -> Unit,
+    onDetachCompatSurface: (TextureView) -> Unit,
+    onReportSurfaceError: (String) -> Unit,
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onClose: () -> Unit,
@@ -296,7 +327,12 @@ private fun DockedVideoMiniPlayer(
                         MiniVideoSurface(
                             uiState = uiState,
                             exoPlayer = exoPlayer,
+                            fallbackThumbUri = fallbackThumbUri,
                             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+                            onAttachCompatSurface = onAttachCompatSurface,
+                            onUpdateCompatSurfaceSize = onUpdateCompatSurfaceSize,
+                            onDetachCompatSurface = onDetachCompatSurface,
+                            onReportSurfaceError = onReportSurfaceError,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -380,6 +416,11 @@ private fun FloatingVideoMiniPlayer(
     progressFrac: Float,
     isLibraryRouteActive: Boolean,
     isWideScreen: Boolean,
+    fallbackThumbUri: String?,
+    onAttachCompatSurface: (TextureView) -> Unit,
+    onUpdateCompatSurfaceSize: (Int, Int) -> Unit,
+    onDetachCompatSurface: (TextureView) -> Unit,
+    onReportSurfaceError: (String) -> Unit,
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onClose: () -> Unit,
@@ -614,7 +655,12 @@ private fun FloatingVideoMiniPlayer(
                 MiniVideoSurface(
                     uiState = uiState,
                     exoPlayer = exoPlayer,
+                    fallbackThumbUri = fallbackThumbUri,
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+                    onAttachCompatSurface = onAttachCompatSurface,
+                    onUpdateCompatSurfaceSize = onUpdateCompatSurfaceSize,
+                    onDetachCompatSurface = onDetachCompatSurface,
+                    onReportSurfaceError = onReportSurfaceError,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -785,6 +831,11 @@ private fun FloatingVideoMiniPlayer(
 fun SystemPipVideoOverlay(
     uiState: VideoPlayerUiState,
     exoPlayer: ExoPlayer?,
+    fallbackThumbUri: String? = null,
+    onAttachCompatSurface: (TextureView) -> Unit = {},
+    onUpdateCompatSurfaceSize: (Int, Int) -> Unit = { _, _ -> },
+    onDetachCompatSurface: (TextureView) -> Unit = {},
+    onReportSurfaceError: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -796,7 +847,12 @@ fun SystemPipVideoOverlay(
         MiniVideoSurface(
             uiState = uiState,
             exoPlayer = exoPlayer,
+            fallbackThumbUri = fallbackThumbUri,
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT,
+            onAttachCompatSurface = onAttachCompatSurface,
+            onUpdateCompatSurfaceSize = onUpdateCompatSurfaceSize,
+            onDetachCompatSurface = onDetachCompatSurface,
+            onReportSurfaceError = onReportSurfaceError,
             modifier = Modifier.fillMaxSize()
         )
     }
@@ -807,62 +863,215 @@ fun SystemPipVideoOverlay(
 private fun MiniVideoSurface(
     uiState: VideoPlayerUiState,
     exoPlayer: ExoPlayer?,
+    fallbackThumbUri: String?,
     resizeMode: Int,
+    onAttachCompatSurface: (TextureView) -> Unit,
+    onUpdateCompatSurfaceSize: (Int, Int) -> Unit,
+    onDetachCompatSurface: (TextureView) -> Unit,
+    onReportSurfaceError: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val item = uiState.mediaItem
     val currentExoPlayer by rememberUpdatedState(exoPlayer)
     val currentMiniPlayerActive by rememberUpdatedState(uiState.isMiniPlayerActive)
     val currentInPipMode by rememberUpdatedState(uiState.isInPipMode)
     val currentMediaItem by rememberUpdatedState(item)
 
-    Box(modifier = modifier.background(Color.Black)) {
-        if (item != null) {
-            MediaArtworkThumb(
-                uri = item.uri,
-                mediaId = item.id,
-                isVideo = true,
-                contentDescription = item.title,
-                modifier = Modifier.fillMaxSize(),
-                cornerRadius = 0.dp
-            )
-        }
-        if (exoPlayer != null && !uiState.isUsingCompatibilityEngine && !uiState.backgroundAudioOnly) {
-            AndroidView(
-                factory = { ctx ->
-                    (LayoutInflater.from(ctx).inflate(
-                        R.layout.pixash_video_player_view,
-                        null,
-                        false
-                    ) as PlayerView).apply {
-                        useController = false
-                        subtitleView?.visibility = View.GONE
-                        ExoPlayerSurfaceCoordinator.attach(
-                            player = exoPlayer,
-                            view = this,
-                            resizeMode = resizeMode
-                        )
-                    }
-                },
-                update = { pv ->
-                    ExoPlayerSurfaceCoordinator.attach(
-                        player = exoPlayer,
-                        view = pv,
-                        resizeMode = resizeMode
-                    )
-                },
-                onRelease = { pv ->
-                    val forceClear = !currentMiniPlayerActive &&
-                        !currentInPipMode &&
-                        currentMediaItem == null
-                    ExoPlayerSurfaceCoordinator.detach(
-                        view = pv,
-                        player = currentExoPlayer,
-                        forceClearSurface = forceClear
-                    )
-                },
+    val showThumbnailLayer = !uiState.hasRenderedFirstFrame ||
+        uiState.videoSurfaceError != null ||
+        uiState.backgroundAudioOnly ||
+        (exoPlayer == null && !uiState.isUsingCompatibilityEngine)
+
+    val extractedFrame by produceState<Bitmap?>(
+        initialValue = null,
+        item?.uri,
+        showThumbnailLayer,
+        fallbackThumbUri
+    ) {
+        val videoUri = item?.uri ?: return@produceState
+        if (!showThumbnailLayer) return@produceState
+        if (!fallbackThumbUri.isNullOrBlank()) return@produceState
+        val posMs = uiState.positionMs.coerceAtLeast(1_000L)
+        value = VideoFramePreviewExtractor.extractThumbnail(
+            context = context,
+            mediaUri = videoUri,
+            positionMs = posMs
+        ) ?: VideoFramePreviewExtractor.extractThumbnail(
+            context = context,
+            mediaUri = videoUri,
+            positionMs = 0L
+        )
+    }
+
+    Box(
+        modifier = modifier.background(Color.Black),
+        contentAlignment = Alignment.Center
+    ) {
+        // Real thumbnail layer shown until the first frame renders or when a surface/codec issue occurs
+        if (showThumbnailLayer) {
+            MiniFallbackThumbnail(
+                title = item?.title.orEmpty(),
+                fallbackThumbUri = fallbackThumbUri,
+                extractedFrame = extractedFrame,
+                showLoadingSpinner = !uiState.hasRenderedFirstFrame &&
+                    uiState.videoSurfaceError == null &&
+                    !uiState.backgroundAudioOnly &&
+                    (exoPlayer != null || uiState.isUsingCompatibilityEngine),
                 modifier = Modifier.fillMaxSize()
             )
+        }
+
+        if (!uiState.backgroundAudioOnly && uiState.videoSurfaceError == null) {
+            if (uiState.isUsingCompatibilityEngine) {
+                AndroidView(
+                    factory = { ctx ->
+                        TextureView(ctx).apply {
+                            isOpaque = false
+                            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                                if (v.width > 0 && v.height > 0) {
+                                    onUpdateCompatSurfaceSize(v.width, v.height)
+                                }
+                            }
+                            runCatching { onAttachCompatSurface(this) }
+                                .onFailure { err ->
+                                    onReportSurfaceError("libVLC mini attach failed: ${err.message ?: err::class.java.simpleName}")
+                                }
+                        }
+                    },
+                    update = { tv ->
+                        runCatching {
+                            onAttachCompatSurface(tv)
+                            if (tv.width > 0 && tv.height > 0) {
+                                onUpdateCompatSurfaceSize(tv.width, tv.height)
+                            }
+                        }.onFailure { err ->
+                            onReportSurfaceError("libVLC mini update failed: ${err.message ?: err::class.java.simpleName}")
+                        }
+                    },
+                    onRelease = { tv ->
+                        runCatching { onDetachCompatSurface(tv) }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("video_mini_surface_compat")
+                )
+            } else if (exoPlayer != null) {
+                AndroidView(
+                    factory = { ctx ->
+                        (LayoutInflater.from(ctx).inflate(
+                            R.layout.pixash_video_player_view,
+                            null,
+                            false
+                        ) as PlayerView).apply {
+                            useController = false
+                            useArtwork = false
+                            setKeepContentOnPlayerReset(true)
+                            setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            subtitleView?.visibility = View.GONE
+                            runCatching {
+                                ExoPlayerSurfaceCoordinator.attach(
+                                    player = exoPlayer,
+                                    view = this,
+                                    resizeMode = resizeMode
+                                )
+                            }.onFailure { err ->
+                                onReportSurfaceError("ExoPlayer mini attach failed: ${err.message ?: err::class.java.simpleName}")
+                            }
+                        }
+                    },
+                    update = { pv ->
+                        pv.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        pv.setKeepContentOnPlayerReset(true)
+                        runCatching {
+                            ExoPlayerSurfaceCoordinator.attach(
+                                player = exoPlayer,
+                                view = pv,
+                                resizeMode = resizeMode
+                            )
+                        }.onFailure { err ->
+                            onReportSurfaceError("ExoPlayer mini update failed: ${err.message ?: err::class.java.simpleName}")
+                        }
+                    },
+                    onRelease = { pv ->
+                        val forceClear = !currentMiniPlayerActive &&
+                            !currentInPipMode &&
+                            currentMediaItem == null
+                        ExoPlayerSurfaceCoordinator.detach(
+                            view = pv,
+                            player = currentExoPlayer,
+                            forceClearSurface = forceClear
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("video_mini_surface_exo")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniFallbackThumbnail(
+    title: String,
+    fallbackThumbUri: String?,
+    extractedFrame: Bitmap?,
+    showLoadingSpinner: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val glass = LocalPixashColors.current
+    val safeBmp = extractedFrame?.takeIf { !it.isRecycled }
+
+    Box(
+        modifier = modifier
+            .background(glass.folderTintBg)
+            .testTag("video_mini_fallback_thumb"),
+        contentAlignment = Alignment.Center
+    ) {
+        when {
+            !fallbackThumbUri.isNullOrBlank() -> {
+                AsyncImage(
+                    model = fallbackThumbUri,
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            safeBmp != null -> {
+                Image(
+                    bitmap = safeBmp.asImageBitmap(),
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            else -> {
+                Icon(
+                    imageVector = Icons.Rounded.Movie,
+                    contentDescription = title,
+                    tint = glass.folderTintIcon,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+        }
+
+        if (showLoadingSpinner) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.48f)),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    color = Color.White,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .testTag("video_mini_loading_indicator")
+                )
+            }
         }
     }
 }

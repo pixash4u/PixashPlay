@@ -620,6 +620,8 @@ data class VideoPlayerUiState(
     val floatingMiniWidthFraction: Float = 0.45f,
     val isFullscreen: Boolean = false,
     val isMiniPlayerActive: Boolean = false,
+    val hasRenderedFirstFrame: Boolean = false,
+    val videoSurfaceError: String? = null,
     val upNextVideos: List<UpNextVideoItem> = emptyList()
 )
 
@@ -1419,7 +1421,9 @@ class VideoPlayerViewModel(
                     errorDetails = null,
                     isMissingOrUnreadableError = false,
                     isFullscreen = startFullscreenResolved,
-                    orientationMode = startOrientationResolved
+                    orientationMode = startOrientationResolved,
+                    hasRenderedFirstFrame = false,
+                    videoSurfaceError = null
                 )
             }
             updateQueueNavFlags()
@@ -1746,6 +1750,21 @@ class VideoPlayerViewModel(
                     }
                     refreshBackgroundServiceNotification()
                 }
+
+                override fun onFirstFrameRendered() {
+                    _uiState.update {
+                        it.copy(
+                            hasRenderedFirstFrame = true,
+                            videoSurfaceError = null
+                        )
+                    }
+                }
+
+                override fun onSurfaceError(reason: String) {
+                    _uiState.update {
+                        it.copy(videoSurfaceError = reason)
+                    }
+                }
             }
         )
         compatController = ctrl
@@ -1763,10 +1782,17 @@ class VideoPlayerViewModel(
     }
 
     fun detachCompatibilitySurface(textureView: TextureView) {
+        compatController?.detachTextureView(textureView)
         if (compatTextureView === textureView) {
             compatTextureView = null
-            compatController?.detachTextureView()
         }
+    }
+
+    fun reportMiniSurfaceError(reason: String) {
+        val currentItem = _uiState.value.mediaItem
+        val msg = "$reason (uri=${currentItem?.uri.orEmpty()})"
+        CrashLogManager.logError(appContext, "MiniPlayerSurface", msg)
+        _uiState.update { it.copy(videoSurfaceError = reason) }
     }
 
     private fun releaseCompatEngineOnly(reason: String) {
@@ -2180,6 +2206,18 @@ class VideoPlayerViewModel(
                             videoHeight = videoSize.height
                         )
                     }
+                }
+            }
+
+            override fun onRenderedFirstFrame() {
+                if (!_uiState.value.hasRenderedFirstFrame) {
+                    CrashLogManager.logEvent(appContext, "VideoPlayer", "ExoPlayer rendered first video frame")
+                }
+                _uiState.update {
+                    it.copy(
+                        hasRenderedFirstFrame = true,
+                        videoSurfaceError = null
+                    )
                 }
             }
 

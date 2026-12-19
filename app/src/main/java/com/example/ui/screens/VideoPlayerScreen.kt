@@ -728,6 +728,9 @@ fun VideoPlayerScreen(
                                         false
                                     ) as PlayerView).apply {
                                         useController = false
+                                        useArtwork = false
+                                        setKeepContentOnPlayerReset(true)
+                                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                                         subtitleView?.visibility = View.GONE
                                         ExoPlayerSurfaceCoordinator.attach(
                                             player = player,
@@ -738,6 +741,8 @@ fun VideoPlayerScreen(
                                     }
                                 },
                                 update = { pv ->
+                                    pv.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                    pv.setKeepContentOnPlayerReset(true)
                                     ExoPlayerSurfaceCoordinator.attach(
                                         player = player,
                                         view = pv,

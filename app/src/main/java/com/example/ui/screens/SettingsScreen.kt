@@ -1,10 +1,17 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.View
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -83,6 +90,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,6 +101,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -128,6 +137,7 @@ import com.example.ui.theme.LocalPixashColors
 import com.example.ui.theme.VolumeBoostWarning
 import com.example.ui.viewmodel.LibraryUiState
 import com.example.util.CrashLogManager
+import com.example.util.SecureApiKeyStore
 
 private val AUDIO_LANGUAGE_OPTIONS = listOf(
     "auto" to "Auto",
@@ -805,10 +815,45 @@ fun SettingsContent(
             var seriesMaxText by remember(currentThresholds.seriesMaxMinutes) {
                 mutableStateOf(currentThresholds.seriesMaxMinutes.toString())
             }
-            var tmdbKeyDraft by remember(uiState.tmdbApiKey) {
-                mutableStateOf(uiState.tmdbApiKey)
+            var isReplacingTmdbKey by remember(uiState.hasTmdbApiKey) {
+                mutableStateOf(false)
             }
-            var showTmdbApiKey by remember { mutableStateOf(false) }
+            var tmdbKeyDraft by remember(uiState.hasTmdbApiKey, isReplacingTmdbKey) {
+                mutableStateOf("")
+            }
+            var showTmdbApiKey by remember(uiState.hasTmdbApiKey, isReplacingTmdbKey) {
+                mutableStateOf(false)
+            }
+            val isTmdbKeyInputActive = !uiState.hasTmdbApiKey || isReplacingTmdbKey
+            val hostView = LocalView.current
+
+            DisposableEffect(isTmdbKeyInputActive, context, hostView) {
+                val window = context.findHostActivity()?.window
+                val hadFlagSecure = window != null &&
+                    (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+                val rootView = hostView.rootView
+                val previousAutofill = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    rootView.importantForAutofill
+                } else {
+                    0
+                }
+                if (isTmdbKeyInputActive) {
+                    window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        rootView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                    }
+                }
+                onDispose {
+                    if (isTmdbKeyInputActive) {
+                        if (!hadFlagSecure) {
+                            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            rootView.importantForAutofill = previousAutofill
+                        }
+                    }
+                }
+            }
 
             LiquidGlassSurface(
                 shape = RoundedCornerShape(24.dp),
@@ -1125,75 +1170,174 @@ fun SettingsContent(
                         testTag = "settings_tmdb_wifi_switch"
                     )
 
-                    OutlinedTextField(
-                        value = tmdbKeyDraft,
-                        onValueChange = { tmdbKeyDraft = it },
-                        singleLine = true,
-                        label = { Text("TMDB API key") },
-                        placeholder = { Text("Paste TMDB v3 key or v4 read token") },
-                        visualTransformation = if (showTmdbApiKey) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
-                        trailingIcon = {
-                            IconButton(onClick = { showTmdbApiKey = !showTmdbApiKey }) {
-                                Icon(
-                                    imageVector = if (showTmdbApiKey) {
-                                        Icons.Rounded.VisibilityOff
-                                    } else {
-                                        Icons.Rounded.Visibility
-                                    },
-                                    contentDescription = if (showTmdbApiKey) "Hide API key" else "Show API key",
-                                    tint = glass.textSecondary
+                    if (uiState.hasTmdbApiKey && !isReplacingTmdbKey) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .border(1.dp, glass.dividerColor, RoundedCornerShape(14.dp))
+                                .background(glass.cardElevated)
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Key saved",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = glass.textPrimary,
+                                    modifier = Modifier.testTag("settings_tmdb_key_saved_label")
+                                )
+                                Text(
+                                    text = SecureApiKeyStore.MASKED_DISPLAY_VALUE,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                    color = glass.textSecondary,
+                                    modifier = Modifier.testTag("settings_tmdb_key_masked_value")
                                 )
                             }
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_tmdb_api_key_input")
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (uiState.tmdbApiKey.isNotBlank() || tmdbKeyDraft.isNotBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                LiquidGlassPill(
+                                    selected = false,
+                                    onClick = {
+                                        showTmdbApiKey = false
+                                        tmdbKeyDraft = ""
+                                        isReplacingTmdbKey = true
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_tmdb_key_replace")
+                                ) {
+                                    Text(
+                                        text = "Replace",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = glass.textPrimary
+                                    )
+                                }
+                                LiquidGlassPill(
+                                    selected = false,
+                                    onClick = {
+                                        showTmdbApiKey = false
+                                        tmdbKeyDraft = ""
+                                        isReplacingTmdbKey = false
+                                        onSaveTmdbApiKey("")
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_tmdb_key_remove")
+                                ) {
+                                    Text(
+                                        text = "Remove",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = glass.textPrimary
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = tmdbKeyDraft,
+                            onValueChange = { next ->
+                                val insertedCount = next.length - tmdbKeyDraft.length
+                                val looksLikePaste = insertedCount > 1 && (
+                                    insertedCount >= 8 || clipboardMatchesText(context, next)
+                                )
+                                tmdbKeyDraft = next
+                                if (looksLikePaste) {
+                                    clearSensitiveClipboard(context)
+                                }
+                            },
+                            singleLine = true,
+                            label = { Text(if (isReplacingTmdbKey) "New TMDB API key" else "TMDB API key") },
+                            placeholder = { Text("Paste TMDB v3 key or v4 read token") },
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                autoCorrectEnabled = false
+                            ),
+                            visualTransformation = if (showTmdbApiKey) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { showTmdbApiKey = !showTmdbApiKey },
+                                    modifier = Modifier.testTag("settings_tmdb_key_visibility_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (showTmdbApiKey) {
+                                            Icons.Rounded.VisibilityOff
+                                        } else {
+                                            Icons.Rounded.Visibility
+                                        },
+                                        contentDescription = if (showTmdbApiKey) "Hide API key" else "Show API key",
+                                        tint = glass.textSecondary
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_tmdb_api_key_input")
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (isReplacingTmdbKey) {
+                                LiquidGlassPill(
+                                    selected = false,
+                                    onClick = {
+                                        showTmdbApiKey = false
+                                        tmdbKeyDraft = ""
+                                        isReplacingTmdbKey = false
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_tmdb_key_cancel")
+                                ) {
+                                    Text(
+                                        text = "Cancel",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = glass.textPrimary
+                                    )
+                                }
+                            }
                             LiquidGlassPill(
-                                selected = false,
+                                selected = true,
                                 onClick = {
-                                    tmdbKeyDraft = ""
-                                    onSaveTmdbApiKey("")
+                                    val valueToSave = tmdbKeyDraft.trim()
+                                    if (valueToSave.isNotEmpty()) {
+                                        showTmdbApiKey = false
+                                        tmdbKeyDraft = ""
+                                        isReplacingTmdbKey = false
+                                        clearSensitiveClipboard(context)
+                                        onSaveTmdbApiKey(valueToSave)
+                                    }
                                 },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(38.dp)
-                                    .testTag("settings_tmdb_key_clear")
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_tmdb_key_save")
                             ) {
                                 Text(
-                                    text = "Clear key",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = glass.textPrimary
+                                    text = "Save API key",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = glass.onSelectedContainer
                                 )
                             }
                         }
-                        LiquidGlassPill(
-                            selected = true,
-                            onClick = { onSaveTmdbApiKey(tmdbKeyDraft.trim()) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(38.dp)
-                                .testTag("settings_tmdb_key_save")
-                        ) {
-                            Text(
-                                text = "Save API key",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = glass.onSelectedContainer
-                            )
-                        }
                     }
                     Text(
-                        text = "Get a free personal API key at themoviedb.org (Settings → API). Stored locally on your device. Only cleaned video titles and optional release years are sent to TMDB.",
+                        text = "Get a free personal API key at themoviedb.org (Settings → API). Encrypted locally with Android Keystore and never shown again or included in backups or logs.",
                         style = MaterialTheme.typography.bodySmall,
                         color = glass.textSecondary
                     )
@@ -2355,3 +2499,32 @@ private fun SettingsMetricRow(
         )
     }
 }
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext?.findHostActivity()
+    else -> null
+}
+
+private fun clipboardMatchesText(context: Context, candidate: String): Boolean {
+    if (candidate.isEmpty()) return false
+    return runCatching {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@runCatching false
+        val clip = cm.primaryClip ?: return@runCatching false
+        if (clip.itemCount == 0) return@runCatching false
+        val clipText = clip.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+        clipText.isNotEmpty() && candidate.contains(clipText)
+    }.getOrDefault(false)
+}
+
+private fun clearSensitiveClipboard(context: Context) {
+    runCatching {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@runCatching
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            cm.clearPrimaryClip()
+        } else {
+            cm.setPrimaryClip(ClipData.newPlainText("", ""))
+        }
+    }
+}
+
