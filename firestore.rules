@@ -1,0 +1,228 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // --- Helper functions ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function authEmailLower() {
+      return isSignedIn() && request.auth.token.email is string
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function isSeedAdminEmail() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && authEmailLower() == 'pixash4u@gmail.com';
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (
+          exists(/databases/$(database)/documents/admins/config)
+          && get(/databases/$(database)/documents/admins/config).data.emails is list
+          && authEmailLower() in get(/databases/$(database)/documents/admins/config).data.emails
+        )
+        || (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+        )
+        || (!exists(/databases/$(database)/documents/admins/config) && isSeedAdminEmail())
+      );
+    }
+
+    function isBlocked() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.blocked == true;
+    }
+
+    function requireApproval() {
+      return !exists(/databases/$(database)/documents/settings/moderation)
+        || get(/databases/$(database)/documents/settings/moderation).data.requireApproval != false;
+    }
+
+    function isHttpUrl(url) {
+      return url is string
+        && url.size() >= 8
+        && url.size() <= 2048
+        && (url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    function isValidThumb(data) {
+      return !('thumbnailB64' in data)
+        || data.thumbnailB64 == null
+        || (data.thumbnailB64 is string && data.thumbnailB64.size() < 40000);
+    }
+
+    function isValidTags(data) {
+      return !('tags' in data)
+        || (data.tags is list && data.tags.size() <= 10);
+    }
+
+    function isValidPostCore(data) {
+      return data.ownerUid is string
+        && data.ownerName is string && data.ownerName.size() <= 120
+        && data.showName is bool
+        && data.type in ['video', 'audio']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && (!('description' in data) || (data.description is string && data.description.size() <= 1000))
+        && isHttpUrl(data.sourceUrl)
+        && isHttpUrl(data.playUrl)
+        && data.provider in ['drive', 'dropbox', 'onedrive', 'direct', 'other']
+        && data.visibility in ['private', 'public']
+        && data.status in ['pending', 'approved', 'rejected', 'removed']
+        && isValidThumb(data)
+        && isValidTags(data)
+        && (!('durationMs' in data) || data.durationMs == null || (data.durationMs is int && data.durationMs >= 0))
+        && (!('mimeType' in data) || data.mimeType == null || (data.mimeType is string && data.mimeType.size() <= 128))
+        && (!('language' in data) || (data.language is string && data.language.size() <= 32))
+        && data.reportCount is int && data.reportCount >= 0
+        && (!('playCount' in data) || data.playCount == null || (data.playCount is int && data.playCount >= 0))
+        && data.rightsConfirmed == true
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- Admin allowlist (seeded with pixash4u@gmail.com) ---
+    match /admins/config {
+      allow read: if isSignedIn();
+      allow create: if isAdmin() || (!exists(/databases/$(database)/documents/admins/config) && isSeedAdminEmail());
+      allow update, delete: if isAdmin();
+    }
+
+    // --- Global moderation settings ---
+    match /settings/moderation {
+      allow read: if true;
+      allow create, update: if isAdmin()
+        && request.resource.data.requireApproval is bool;
+      allow delete: if isAdmin();
+    }
+
+    // --- Users ---
+    match /users/{uid} {
+      allow get: if isAdmin() || (isSignedIn() && request.auth.uid == uid);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() || (
+        isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() <= 120
+        && request.resource.data.role == 'user'
+        && request.resource.data.blocked == false
+        && request.resource.data.postCount is int && request.resource.data.postCount >= 0
+        && request.resource.data.createdAt is timestamp && request.resource.data.createdAt <= request.time
+      );
+
+      allow update: if isAdmin() || (
+        isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.blocked == resource.data.blocked
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() <= 120
+        && request.resource.data.postCount is int && request.resource.data.postCount >= 0
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // --- Community posts (metadata + direct links only, zero media files) ---
+    match /posts/{postId} {
+      allow get: if isAdmin()
+        || (resource.data.visibility == 'public' && resource.data.status == 'approved')
+        || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+
+      allow list: if isAdmin()
+        || (
+          resource.data.visibility == 'public'
+          && resource.data.status == 'approved'
+          && request.query.limit != null
+          && request.query.limit <= 20
+        )
+        || (
+          isSignedIn()
+          && resource.data.ownerUid == request.auth.uid
+          && request.query.limit != null
+          && request.query.limit <= 20
+        );
+
+      allow create: if isAdmin() || (
+        isSignedIn()
+        && !isBlocked()
+        && isValidPostCore(request.resource.data)
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.reportCount == 0
+        && (
+          (request.resource.data.visibility == 'private' && request.resource.data.status == 'approved')
+          || (
+            request.resource.data.visibility == 'public'
+            && (
+              request.resource.data.status == 'pending'
+              || (!requireApproval() && request.resource.data.status == 'approved')
+            )
+          )
+        )
+      );
+
+      allow update: if isAdmin() || (
+        isSignedIn()
+        && !isBlocked()
+        && resource.data.ownerUid == request.auth.uid
+        && isValidPostCore(request.resource.data)
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.reportCount == resource.data.reportCount
+        && (
+          (request.resource.data.visibility == 'private' && request.resource.data.status == 'approved')
+          || (
+            request.resource.data.visibility == 'public'
+            && (
+              request.resource.data.status == 'pending'
+              || (!requireApproval() && request.resource.data.status == 'approved')
+              || (
+                resource.data.visibility == 'public'
+                && resource.data.status == 'approved'
+                && request.resource.data.status == 'approved'
+                && request.resource.data.playUrl == resource.data.playUrl
+                && request.resource.data.sourceUrl == resource.data.sourceUrl
+              )
+            )
+          )
+        )
+      );
+
+      allow delete: if isAdmin() || (
+        isSignedIn() && resource.data.ownerUid == request.auth.uid
+      );
+    }
+
+    // --- Reports (deterministic doc ID: {postId}_{reporterUid}, one per user per post) ---
+    match /reports/{reportId} {
+      allow get, list, update, delete: if isAdmin();
+
+      allow create: if isSignedIn()
+        && !isBlocked()
+        && request.resource.data.postId is string
+        && request.resource.data.postId.size() > 0
+        && request.resource.data.reporterUid == request.auth.uid
+        && reportId == request.resource.data.postId + '_' + request.auth.uid
+        && !exists(/databases/$(database)/documents/reports/$(reportId))
+        && request.resource.data.reason in ['copyright', 'illegal', 'adult', 'spam', 'broken link', 'other']
+        && (!('note' in request.resource.data) || (request.resource.data.note is string && request.resource.data.note.size() <= 500))
+        && request.resource.data.handled == false
+        && request.resource.data.createdAt is timestamp && request.resource.data.createdAt <= request.time;
+    }
+
+    // --- Default deny ---
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

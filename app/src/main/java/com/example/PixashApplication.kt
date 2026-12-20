@@ -21,6 +21,7 @@ import com.example.data.video.VideoTrackScanner
 import com.example.playback.AudioEffectsManager
 import com.example.playback.PlaybackController
 import com.example.playback.VideoQueueManager
+import com.example.online.OnlineRepository
 import com.example.util.CrashLogManager
 import com.example.vault.PrivateVaultManager
 import kotlinx.coroutines.CoroutineScope
@@ -99,6 +100,13 @@ class PixashApplication : Application(), ImageLoaderFactory {
 
     val privateVaultManager: PrivateVaultManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         PrivateVaultManager(
+            context = this,
+            dao = database.pixashDao()
+        )
+    }
+
+    val onlineRepository: OnlineRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        OnlineRepository(
             context = this,
             dao = database.pixashDao()
         )

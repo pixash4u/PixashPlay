@@ -1,0 +1,90 @@
+{
+  "entities": {
+    "Post": {
+      "title": "Online Media Post",
+      "description": "Metadata and direct cloud link for a community-shared video or audio item. No media files are stored in Firebase.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "description": "Firebase Auth UID of the poster" },
+        "ownerName": { "type": "string", "description": "Google display name stored for moderation" },
+        "showName": { "type": "boolean", "description": "Whether to display 'Posted by <name>' publicly" },
+        "type": { "type": "string", "enum": ["video", "audio"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "sourceUrl": { "type": "string", "description": "Original link pasted by the user" },
+        "playUrl": { "type": "string", "description": "Normalized direct playable http/https link" },
+        "provider": { "type": "string", "enum": ["drive", "dropbox", "onedrive", "direct", "other"] },
+        "visibility": { "type": "string", "enum": ["private", "public"] },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "removed"] },
+        "thumbnailB64": { "type": "string", "maxLength": 39999, "description": "Optional JPEG thumbnail <= 30 KB (320x180)" },
+        "durationMs": { "type": "integer" },
+        "mimeType": { "type": "string" },
+        "tags": { "type": "array", "items": { "type": "string" }, "maxItems": 10 },
+        "language": { "type": "string", "maxLength": 32 },
+        "reportCount": { "type": "integer" },
+        "rightsConfirmed": { "type": "boolean" },
+        "playCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid", "ownerName", "showName", "type", "title",
+        "sourceUrl", "playUrl", "provider", "visibility", "status",
+        "reportCount", "rightsConfirmed", "createdAt", "updatedAt"
+      ]
+    },
+    "Report": {
+      "title": "Post Report",
+      "description": "Moderation report submitted once per user per post.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "reporterUid": { "type": "string" },
+        "reason": { "type": "string", "enum": ["copyright", "illegal", "adult", "spam", "broken link", "other"] },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "handled": { "type": "boolean" }
+      },
+      "required": ["postId", "reporterUid", "reason", "createdAt", "handled"]
+    },
+    "User": {
+      "title": "Community User Profile",
+      "description": "User role, moderation block status, and post count.",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "blocked": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "postCount": { "type": "integer" }
+      },
+      "required": ["displayName", "role", "blocked", "createdAt", "postCount"]
+    },
+    "AdminConfig": {
+      "title": "Admin Allowlist Configuration",
+      "type": "object",
+      "properties": {
+        "emails": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["emails"]
+    },
+    "ModerationSettings": {
+      "title": "Moderation Settings",
+      "type": "object",
+      "properties": {
+        "requireApproval": { "type": "boolean" }
+      },
+      "required": ["requireApproval"]
+    }
+  },
+  "auth": {
+    "providers": ["google.com"]
+  },
+  "firestore": {
+    "/posts/{postId}": { "schema": { "$ref": "#/entities/Post" }, "description": "Community shared media links" },
+    "/reports/{reportId}": { "schema": { "$ref": "#/entities/Report" }, "description": "Deterministic ID: {postId}_{reporterUid}" },
+    "/users/{uid}": { "schema": { "$ref": "#/entities/User" }, "description": "User moderation profile" },
+    "/admins/config": { "schema": { "$ref": "#/entities/AdminConfig" }, "description": "Admin email list seeded with pixash4u@gmail.com" },
+    "/settings/moderation": { "schema": { "$ref": "#/entities/ModerationSettings" }, "description": "Global moderation settings" }
+  }
+}

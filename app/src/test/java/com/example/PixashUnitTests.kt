@@ -2447,4 +2447,94 @@ class PixashUnitTests {
         assertTrue(formatted.contains("pv_abc123"))
         assertTrue(formatted.contains("hidden_in_app"))
     }
+
+    @Test
+    fun onlineLinkUtils_normalizesDriveDropboxOneDriveAndDirectLinks() {
+        val driveView = com.example.online.OnlineLinkUtils.normalizeLink(
+            "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWx/view?usp=sharing"
+        ) as com.example.online.LinkNormalizationResult.Normalized
+        assertEquals(com.example.online.OnlineProvider.DRIVE, driveView.provider)
+        assertEquals(
+            "https://drive.usercontent.google.com/download?id=1AbCdEfGhIjKlMnOpQrStUvWx&export=download&confirm=t",
+            driveView.playUrl
+        )
+
+        val driveOpen = com.example.online.OnlineLinkUtils.normalizeLink(
+            "https://drive.google.com/open?id=9ZyXwVuTsRqPoNmLkJiHgFeDc"
+        ) as com.example.online.LinkNormalizationResult.Normalized
+        assertEquals(
+            "https://drive.usercontent.google.com/download?id=9ZyXwVuTsRqPoNmLkJiHgFeDc&export=download&confirm=t",
+            driveOpen.playUrl
+        )
+
+        val dropboxDl0 = com.example.online.OnlineLinkUtils.normalizeLink(
+            "https://www.dropbox.com/s/abc123/movie.mp4?dl=0"
+        ) as com.example.online.LinkNormalizationResult.Normalized
+        assertEquals(com.example.online.OnlineProvider.DROPBOX, dropboxDl0.provider)
+        assertEquals("https://www.dropbox.com/s/abc123/movie.mp4?dl=1", dropboxDl0.playUrl)
+        assertEquals(com.example.online.OnlineMediaType.VIDEO, dropboxDl0.suggestedType)
+
+        val dropboxRaw = com.example.online.OnlineLinkUtils.normalizeLink(
+            "https://www.dropbox.com/s/abc123/song.flac?raw=1"
+        ) as com.example.online.LinkNormalizationResult.Normalized
+        assertTrue(dropboxRaw.playUrl.contains("raw=1"))
+        assertFalse(dropboxRaw.playUrl.contains("dl=1"))
+        assertEquals(com.example.online.OnlineMediaType.AUDIO, dropboxRaw.suggestedType)
+
+        val oneDriveShort = com.example.online.OnlineLinkUtils.normalizeLink(
+            "https://1drv.ms/v/s!AqB1cD2eF3gH4iJ"
+        ) as com.example.online.LinkNormalizationResult.Normalized
+        assertEquals(com.example.online.OnlineProvider.ONEDRIVE, oneDriveShort.provider)
+        assertTrue(oneDriveShort.playUrl.startsWith("https://api.onedrive.com/v1.0/shares/u!"))
+        assertTrue(oneDriveShort.playUrl.endsWith("/root/content"))
+
+        val directVideo = com.example.online.OnlineLinkUtils.normalizeLink(
+            "https://cdn.example.com/shows/ep1.m3u8"
+        ) as com.example.online.LinkNormalizationResult.Normalized
+        assertEquals(com.example.online.OnlineProvider.DIRECT, directVideo.provider)
+        assertEquals(com.example.online.OnlineMediaType.VIDEO, directVideo.suggestedType)
+        assertEquals("https://cdn.example.com/shows/ep1.m3u8", directVideo.playUrl)
+
+        val directAudio = com.example.online.OnlineLinkUtils.normalizeLink(
+            "https://cdn.example.com/music/track.mp3"
+        ) as com.example.online.LinkNormalizationResult.Normalized
+        assertEquals(com.example.online.OnlineProvider.DIRECT, directAudio.provider)
+        assertEquals(com.example.online.OnlineMediaType.AUDIO, directAudio.suggestedType)
+    }
+
+    @Test
+    fun onlineLinkUtils_rejectsUnsupportedHostsAndNonHttpSchemes() {
+        assertTrue(
+            com.example.online.OnlineLinkUtils.normalizeLink("https://mega.nz/file/abc#key")
+                is com.example.online.LinkNormalizationResult.Rejected
+        )
+        assertTrue(
+            com.example.online.OnlineLinkUtils.normalizeLink("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+                is com.example.online.LinkNormalizationResult.Rejected
+        )
+        assertTrue(
+            com.example.online.OnlineLinkUtils.normalizeLink("https://youtu.be/dQw4w9WgXcQ")
+                is com.example.online.LinkNormalizationResult.Rejected
+        )
+        assertTrue(
+            com.example.online.OnlineLinkUtils.normalizeLink("ftp://example.com/movie.mp4")
+                is com.example.online.LinkNormalizationResult.Rejected
+        )
+        assertTrue(
+            com.example.online.OnlineLinkUtils.normalizeLink("javascript:alert(1)")
+                is com.example.online.LinkNormalizationResult.Rejected
+        )
+        assertTrue(
+            com.example.online.OnlineLinkUtils.normalizeLink("https://drive.google.com/drive/folders/nofileid")
+                is com.example.online.LinkNormalizationResult.Rejected
+        )
+    }
+
+    @Test
+    fun onlineLinkUtils_mapsHttpStatusErrorsClearly() {
+        assertTrue(com.example.online.OnlineLinkUtils.mapHttpStatusToError(403, "text/html").contains("Anyone with the link"))
+        assertTrue(com.example.online.OnlineLinkUtils.mapHttpStatusToError(404, "").contains("404"))
+        assertTrue(com.example.online.OnlineLinkUtils.mapHttpStatusToError(429, "").contains("quota"))
+        assertTrue(com.example.online.OnlineLinkUtils.mapHttpStatusToError(200, "text/html; charset=utf-8").contains("web page"))
+    }
 }

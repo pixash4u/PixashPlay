@@ -356,3 +356,38 @@ data class PrivateFolderRuleEntity(
     val createdAt: Long = System.currentTimeMillis()
 )
 
+@Immutable
+@Entity(
+    tableName = "online_posts_cache",
+    primaryKeys = ["postId", "feedBucket"],
+    indices = [
+        Index(value = ["feedBucket", "createdAtMs"]),
+        Index(value = ["ownerUid"])
+    ]
+)
+data class OnlinePostCacheEntity(
+    val postId: String,
+    val feedBucket: String,
+    val ownerUid: String,
+    val ownerName: String,
+    val showName: Boolean,
+    val type: String,
+    val title: String,
+    val description: String = "",
+    val sourceUrl: String,
+    val playUrl: String,
+    val provider: String,
+    val visibility: String,
+    val status: String,
+    val thumbnailB64: String? = null,
+    val durationMs: Long = 0L,
+    val mimeType: String = "",
+    val tagsCsv: String = "",
+    val language: String = "",
+    val reportCount: Int = 0,
+    val rightsConfirmed: Boolean = true,
+    val playCount: Int = 0,
+    val createdAtMs: Long = 0L,
+    val updatedAtMs: Long = 0L,
+    val cachedAtMs: Long = System.currentTimeMillis()
+)

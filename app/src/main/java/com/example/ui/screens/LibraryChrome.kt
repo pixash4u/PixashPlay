@@ -67,6 +67,7 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -228,6 +229,7 @@ internal fun LibraryTopBar(
     onOpenSettings: () -> Unit,
     onRefresh: () -> Unit,
     onOpenExternalFile: () -> Unit,
+    onOpenOnline: () -> Unit = {},
     onOpenNetworkStream: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenVideoQueue: () -> Unit,
@@ -400,6 +402,15 @@ internal fun LibraryTopBar(
                             onOpenVideoQueue()
                         },
                         modifier = Modifier.testTag("more_menu_video_queue")
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Online community", color = glass.textPrimary) },
+                        leadingIcon = { Icon(Icons.Rounded.Public, contentDescription = null, tint = glass.folderTintIcon) },
+                        onClick = {
+                            showMoreMenu = false
+                            onOpenOnline()
+                        },
+                        modifier = Modifier.testTag("more_menu_online")
                     )
                     DropdownMenuItem(
                         text = { Text("Open network stream", color = glass.textPrimary) },

@@ -80,3 +80,26 @@
 # Baseline Profile Installer
 -keep class androidx.profileinstaller.** { *; }
 -dontwarn androidx.profileinstaller.**
+
+# Firebase, Firestore, Auth, Play Services & Credential Manager
+-keep class com.example.online.** { *; }
+-keep @androidx.annotation.Keep class * { *; }
+-keepclassmembers class * {
+    @com.google.firebase.firestore.PropertyName <fields>;
+    @com.google.firebase.firestore.PropertyName <methods>;
+    @com.google.firebase.firestore.DocumentId <fields>;
+    @com.google.firebase.firestore.ServerTimestamp <fields>;
+}
+-keep class com.google.firebase.** { *; }
+-dontwarn com.google.firebase.**
+-keep class com.google.android.gms.** { *; }
+-dontwarn com.google.android.gms.**
+-keep class androidx.credentials.** { *; }
+-dontwarn androidx.credentials.**
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-dontwarn com.google.android.libraries.identity.googleid.**
+-keep class io.grpc.** { *; }
+-dontwarn io.grpc.**
+-keep class com.google.protobuf.** { *; }
+-dontwarn com.google.protobuf.**
+

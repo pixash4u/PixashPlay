@@ -123,6 +123,9 @@ import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.PlaylistDetailScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.online.OnlineMediaType
+import com.example.ui.online.OnlineCommunityScreen
+import com.example.ui.online.OnlineViewModel
 import com.example.ui.screens.VideoPlayerScreen
 import com.example.ui.screens.buildPipParams
 import com.example.ui.screens.shouldAllowVideoPip
@@ -168,6 +171,9 @@ data class PlaylistDetailRoute(val playlistId: Long)
 
 @Serializable
 object PrivateVaultRoute
+
+@Serializable
+object OnlineRoute
 
 class MainActivity : FragmentActivity() {
 
@@ -1089,6 +1095,9 @@ private fun PixashRoot(
                         onSelectVideoLanguageFilter = libraryViewModel::setVideoLanguageFilter,
                         onClearAllVideoFilters = libraryViewModel::clearAllVideoFilters,
                         onToggleVideoGridView = libraryViewModel::toggleVideoGridView,
+                        onOpenOnline = {
+                            navController.navigate(OnlineRoute) { launchSingleTop = true }
+                        },
                         onOpenNetworkStream = { showNetworkDialog = true },
                         onOpenHistory = { showHistoryDialog = true },
                         onOpenVideoQueue = { showVideoQueueSheet = true },
@@ -1372,7 +1381,35 @@ private fun PixashRoot(
                                 onAutoLockChange = libraryViewModel::setVaultAutoLock,
                                 onMessage = { libraryViewModel.showStatus(it) }
                             )
+                        },
+                        onOpenOnline = {
+                            navController.navigate(OnlineRoute) { launchSingleTop = true }
                         }
+                    )
+                }
+
+                composable<OnlineRoute> {
+                    val app = context.applicationContext as PixashApplication
+                    val onlineViewModel: OnlineViewModel = viewModel(
+                        factory = OnlineViewModel.Factory(app.onlineRepository)
+                    )
+                    OnlineCommunityScreen(
+                        viewModel = onlineViewModel,
+                        onBack = { navController.popBackStack() },
+                        onPlayOnlineMedia = { playUrl, type, title ->
+                            val item = libraryViewModel.buildNetworkMediaItem(playUrl).copy(
+                                title = title.ifBlank { "Online media" },
+                                isVideo = type == OnlineMediaType.VIDEO
+                            )
+                            if (type == OnlineMediaType.VIDEO) {
+                                playVideoItem(item)
+                            } else {
+                                videoViewModel.stopBackgroundPlayIfActive()
+                                audioViewModel.playAudio(listOf(item), 0)
+                                navController.navigate(NowPlayingRoute) { launchSingleTop = true }
+                            }
+                        },
+                        onOpenNetworkStream = { showNetworkDialog = true }
                     )
                 }
 

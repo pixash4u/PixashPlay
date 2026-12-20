@@ -209,6 +209,7 @@ fun SettingsScreen(
     onResetGlobalVideoEffects: () -> Unit = {},
     onSetGestureHoldSpeedEnabled: (Boolean) -> Unit = {},
     privateSectionContent: (@Composable () -> Unit)? = null,
+    onOpenOnline: () -> Unit = {},
     onSelectHoldToSpeedValue: (Float) -> Unit = {},
     onSetGestureHoldSlideSpeedEnabled: (Boolean) -> Unit = {},
     onSetHoldMuteAbove4x: (Boolean) -> Unit = {},
@@ -271,6 +272,7 @@ fun SettingsScreen(
             hiddenFolders = uiState.hiddenFolders,
             onOpenCustomize = onOpenCustomize,
             privateSectionContent = privateSectionContent,
+            onOpenOnline = onOpenOnline,
             onSelectDecoderMode = onSelectDecoderMode,
             onSelectDamagedVideoAction = onSelectDamagedVideoAction,
             onSetAutoPlayNext = onSetAutoPlayNext,
@@ -383,6 +385,7 @@ fun SettingsContent(
     bottomPadding: Dp = 24.dp,
     headerContent: (@Composable () -> Unit)? = null,
     privateSectionContent: (@Composable () -> Unit)? = null,
+    onOpenOnline: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val glass = LocalPixashColors.current
@@ -414,6 +417,49 @@ fun SettingsContent(
         if (privateSectionContent != null) {
             item(key = "settings_private_vault_section", contentType = "settings_card") {
                 privateSectionContent()
+            }
+        }
+
+        item(key = "settings_online_community_section", contentType = "settings_card") {
+            LiquidGlassSurface(
+                shape = RoundedCornerShape(24.dp),
+                elevated = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenOnline)
+                    .testTag("settings_online_community_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Public,
+                        contentDescription = null,
+                        tint = glass.accentGlow,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Online community",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = glass.textPrimary
+                        )
+                        Text(
+                            text = "Browse and share cloud-hosted video and audio links",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = glass.textSecondary
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = glass.textSecondary
+                    )
+                }
             }
         }
 

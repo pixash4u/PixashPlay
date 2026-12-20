@@ -522,5 +522,28 @@ interface PixashDao {
         }
         return playlistsRemoved
     }
-}
 
+    // Online Community Posts Cache (quota-safe Room cache)
+    @Query("SELECT * FROM online_posts_cache WHERE feedBucket = :bucket ORDER BY createdAtMs DESC LIMIT :limit")
+    fun observeOnlinePostsByBucket(bucket: String, limit: Int = 200): Flow<List<OnlinePostCacheEntity>>
+
+    @Query("SELECT * FROM online_posts_cache WHERE feedBucket = :bucket ORDER BY createdAtMs DESC LIMIT :limit")
+    suspend fun getOnlinePostsByBucketSnapshot(bucket: String, limit: Int = 200): List<OnlinePostCacheEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertOnlinePosts(posts: List<OnlinePostCacheEntity>)
+
+    @Query("DELETE FROM online_posts_cache WHERE postId = :postId")
+    suspend fun deleteOnlinePostById(postId: String)
+
+    @Query("DELETE FROM online_posts_cache WHERE feedBucket = :bucket")
+    suspend fun clearOnlinePostBucket(bucket: String)
+
+    @Transaction
+    suspend fun replaceOnlinePostBucket(bucket: String, posts: List<OnlinePostCacheEntity>) {
+        clearOnlinePostBucket(bucket)
+        if (posts.isNotEmpty()) {
+            upsertOnlinePosts(posts)
+        }
+    }
+}

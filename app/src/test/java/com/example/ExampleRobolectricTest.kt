@@ -129,7 +129,8 @@ class ExampleRobolectricTest {
         PixashDatabase.MIGRATION_16_17,
         PixashDatabase.MIGRATION_17_18,
         PixashDatabase.MIGRATION_18_19,
-        PixashDatabase.MIGRATION_19_20
+        PixashDatabase.MIGRATION_19_20,
+        PixashDatabase.MIGRATION_20_21
       )
       .allowMainThreadQueries()
       .build()
@@ -691,7 +692,8 @@ class ExampleRobolectricTest {
         PixashDatabase.MIGRATION_16_17,
         PixashDatabase.MIGRATION_17_18,
         PixashDatabase.MIGRATION_18_19,
-        PixashDatabase.MIGRATION_19_20
+        PixashDatabase.MIGRATION_19_20,
+        PixashDatabase.MIGRATION_20_21
       )
       .allowMainThreadQueries()
       .build()
@@ -788,7 +790,8 @@ class ExampleRobolectricTest {
         PixashDatabase.MIGRATION_16_17,
         PixashDatabase.MIGRATION_17_18,
         PixashDatabase.MIGRATION_18_19,
-        PixashDatabase.MIGRATION_19_20
+        PixashDatabase.MIGRATION_19_20,
+        PixashDatabase.MIGRATION_20_21
       )
       .allowMainThreadQueries()
       .build()
@@ -883,7 +886,7 @@ class ExampleRobolectricTest {
     }
 
     val migratedDb = Room.databaseBuilder(context, PixashDatabase::class.java, dbName)
-      .addMigrations(PixashDatabase.MIGRATION_16_17, PixashDatabase.MIGRATION_17_18, PixashDatabase.MIGRATION_18_19, PixashDatabase.MIGRATION_19_20)
+      .addMigrations(PixashDatabase.MIGRATION_16_17, PixashDatabase.MIGRATION_17_18, PixashDatabase.MIGRATION_18_19, PixashDatabase.MIGRATION_19_20, PixashDatabase.MIGRATION_20_21)
       .allowMainThreadQueries()
       .build()
     try {
@@ -957,7 +960,7 @@ class ExampleRobolectricTest {
     }
 
     val migratedDb = Room.databaseBuilder(context, PixashDatabase::class.java, dbName)
-      .addMigrations(PixashDatabase.MIGRATION_17_18, PixashDatabase.MIGRATION_18_19, PixashDatabase.MIGRATION_19_20)
+      .addMigrations(PixashDatabase.MIGRATION_17_18, PixashDatabase.MIGRATION_18_19, PixashDatabase.MIGRATION_19_20, PixashDatabase.MIGRATION_20_21)
       .allowMainThreadQueries()
       .build()
     try {
@@ -2065,5 +2068,69 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("make_private_mode_move").performScrollTo().performClick()
     composeTestRule.onNodeWithTag("make_private_confirm_button").performClick()
     assertEquals(com.example.vault.PrivateStorageMode.MOVE_TO_VAULT, confirmedMode)
+  }
+
+  @Test
+  fun onlinePostsCache_supportsCompositeBucketKeysReplaceAndDelete() {
+    val context = ApplicationProvider.getApplicationContext<PixashApplication>()
+    val db = Room.inMemoryDatabaseBuilder(context, PixashDatabase::class.java)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      runBlocking {
+        val dao = db.pixashDao()
+        val pubRow = com.example.data.local.OnlinePostCacheEntity(
+          postId = "post_1",
+          feedBucket = com.example.online.OnlineFeedBuckets.PUBLIC,
+          title = "Public Video",
+          type = "VIDEO",
+          playUrl = "https://cdn.example.com/v.mp4",
+          sourceUrl = "https://cdn.example.com/v.mp4",
+          provider = "DIRECT",
+          visibility = "PUBLIC",
+          status = "APPROVED",
+          ownerUid = "user_a",
+          ownerName = "Tester",
+          showName = true,
+          createdAtMs = 1000L,
+          updatedAtMs = 1000L,
+          cachedAtMs = 1000L
+        )
+        val mineRow = pubRow.copy(
+          feedBucket = com.example.online.OnlineFeedBuckets.MINE,
+          title = "My Copy"
+        )
+        dao.upsertOnlinePosts(listOf(pubRow, mineRow))
+        assertEquals(1, dao.getOnlinePostsByBucketSnapshot(com.example.online.OnlineFeedBuckets.PUBLIC, 20).size)
+        assertEquals(1, dao.getOnlinePostsByBucketSnapshot(com.example.online.OnlineFeedBuckets.MINE, 20).size)
+        assertEquals("Public Video", dao.getOnlinePostsByBucketSnapshot(com.example.online.OnlineFeedBuckets.PUBLIC, 20).first().title)
+        assertEquals("My Copy", dao.getOnlinePostsByBucketSnapshot(com.example.online.OnlineFeedBuckets.MINE, 20).first().title)
+
+        dao.replaceOnlinePostBucket(com.example.online.OnlineFeedBuckets.PUBLIC, listOf(pubRow.copy(postId = "post_2", title = "Replaced")))
+        assertEquals(listOf("post_2"), dao.getOnlinePostsByBucketSnapshot(com.example.online.OnlineFeedBuckets.PUBLIC, 20).map { it.postId })
+        assertEquals(listOf("post_1"), dao.getOnlinePostsByBucketSnapshot(com.example.online.OnlineFeedBuckets.MINE, 20).map { it.postId })
+
+        dao.deleteOnlinePostById("post_1")
+        assertTrue(dao.getOnlinePostsByBucketSnapshot(com.example.online.OnlineFeedBuckets.MINE, 20).isEmpty())
+      }
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun onlineNotConfiguredContent_rendersGracefullyAndOpensNetworkFallback() {
+    var fallbackClicked = false
+    composeTestRule.setContent {
+      PixashTheme(themeMode = ThemeMode.DARK) {
+        com.example.ui.online.OnlineNotConfiguredContent(
+          onOpenNetworkStream = { fallbackClicked = true }
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("online_not_configured_screen").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("online_open_network_fallback").performScrollTo().performClick()
+    assertTrue(fallbackClicked)
   }
 }

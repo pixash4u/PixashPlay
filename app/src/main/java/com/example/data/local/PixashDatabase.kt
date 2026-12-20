@@ -27,9 +27,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         VideoMetadataEntity::class,
         TmdbCacheEntity::class,
         PrivateItemEntity::class,
-        PrivateFolderRuleEntity::class
+        PrivateFolderRuleEntity::class,
+        OnlinePostCacheEntity::class
     ],
-    version = 20,
+    version = 21,
     exportSchema = false
 )
 abstract class PixashDatabase : RoomDatabase() {
@@ -564,6 +565,48 @@ abstract class PixashDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_20_21 = object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `online_posts_cache` (
+                        `postId` TEXT NOT NULL,
+                        `feedBucket` TEXT NOT NULL,
+                        `ownerUid` TEXT NOT NULL,
+                        `ownerName` TEXT NOT NULL,
+                        `showName` INTEGER NOT NULL,
+                        `type` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `description` TEXT NOT NULL DEFAULT '',
+                        `sourceUrl` TEXT NOT NULL,
+                        `playUrl` TEXT NOT NULL,
+                        `provider` TEXT NOT NULL,
+                        `visibility` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `thumbnailB64` TEXT,
+                        `durationMs` INTEGER NOT NULL DEFAULT 0,
+                        `mimeType` TEXT NOT NULL DEFAULT '',
+                        `tagsCsv` TEXT NOT NULL DEFAULT '',
+                        `language` TEXT NOT NULL DEFAULT '',
+                        `reportCount` INTEGER NOT NULL DEFAULT 0,
+                        `rightsConfirmed` INTEGER NOT NULL DEFAULT 1,
+                        `playCount` INTEGER NOT NULL DEFAULT 0,
+                        `createdAtMs` INTEGER NOT NULL DEFAULT 0,
+                        `updatedAtMs` INTEGER NOT NULL DEFAULT 0,
+                        `cachedAtMs` INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY(`postId`, `feedBucket`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_online_posts_cache_feedBucket_createdAtMs` ON `online_posts_cache` (`feedBucket`, `createdAtMs`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_online_posts_cache_ownerUid` ON `online_posts_cache` (`ownerUid`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): PixashDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -590,7 +633,8 @@ abstract class PixashDatabase : RoomDatabase() {
                         MIGRATION_16_17,
                         MIGRATION_17_18,
                         MIGRATION_18_19,
-                        MIGRATION_19_20
+                        MIGRATION_19_20,
+                        MIGRATION_20_21
                     )
                     .build()
                     .also { INSTANCE = it }
