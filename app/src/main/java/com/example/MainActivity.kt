@@ -29,6 +29,11 @@ import com.example.vault.PrivateStorageMode
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -77,6 +82,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.data.local.PlaylistSummary
+import com.example.data.model.AppMode
+import com.example.data.model.AudioLibraryChip
+import com.example.data.model.AudioNavTab
 import com.example.data.model.FolderGroup
 import com.example.data.model.MediaItemModel
 import com.example.data.model.MediaTab
@@ -782,14 +790,22 @@ private fun PixashRoot(
         }
     }
 
-    fun playVideoItem(item: MediaItemModel, queue: List<MediaItemModel> = listOf(item)) {
+    fun playVideoItem(
+        item: MediaItemModel,
+        queue: List<MediaItemModel> = listOf(item),
+        overrideStartPosMs: Long? = null
+    ) {
         scope.launch {
             if (!libraryViewModel.verifyReadable(item.uri)) return@launch
             ensureNotificationPermissionForPlayback()
             audioViewModel.pauseAndClearForVideo()
             val effectiveQueue = if (queue.any { it.uri == item.uri }) queue else listOf(item)
             val startIndex = effectiveQueue.indexOfFirst { it.uri == item.uri }.coerceAtLeast(0)
-            videoViewModel.loadVideoQueue(effectiveQueue, startIndex)
+            videoViewModel.loadVideoQueue(
+                effectiveQueue,
+                startIndex,
+                overrideStartPosMs = overrideStartPosMs
+            )
             navController.navigate(VideoPlayerRoute) {
                 launchSingleTop = true
             }
@@ -949,8 +965,8 @@ private fun PixashRoot(
     }
 
     LiquidGlassBackground(
-        animateAurora = isNowPlayingRouteActive && audioState.isPlaying && isAppForeground && !isVideoRouteActive,
-        suppressBackgroundCanvas = isVideoRouteActive || (inPipMode && videoState.mediaItem != null)
+        animateAurora = false,
+        suppressBackgroundCanvas = isVideoRouteActive || isNowPlayingRouteActive || (inPipMode && videoState.mediaItem != null)
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isWideScreen = maxWidth >= 700.dp
@@ -1204,28 +1220,74 @@ private fun PixashRoot(
                     )
                 }
 
-                composable<NowPlayingRoute> {
+                composable<NowPlayingRoute>(
+                    enterTransition = {
+                        slideInVertically(
+                            initialOffsetY = { (it * 0.16f).toInt() },
+                            animationSpec = tween(260)
+                        ) + fadeIn(animationSpec = tween(220))
+                    },
+                    exitTransition = { fadeOut(animationSpec = tween(180)) },
+                    popEnterTransition = { fadeIn(animationSpec = tween(180)) },
+                    popExitTransition = {
+                        slideOutVertically(
+                            targetOffsetY = { (it * 0.22f).toInt() },
+                            animationSpec = tween(220)
+                        ) + fadeOut(animationSpec = tween(180))
+                    }
+                ) {
                     val equalizerState by audioViewModel.equalizerState.collectAsStateWithLifecycle()
                     val visualizerState by audioViewModel.visualizerState.collectAsStateWithLifecycle()
                     val lyricsState by audioViewModel.lyricsState.collectAsStateWithLifecycle()
                     val currentItem = audioState.currentItem
                     val currentUri = currentItem?.uri
-                    val matchingVideo = remember(currentUri, currentItem?.title, libraryState.videos) {
+                    val matchingVideo = remember(
+                        currentUri,
+                        currentItem?.title,
+                        currentItem?.artist,
+                        currentItem?.displayName,
+                        currentItem?.durationMs,
+                        libraryState.videos
+                    ) {
                         findMatchingVideoForAudio(currentItem, libraryState.videos)
                     }
-                    val relatedTracks = remember(currentUri, currentItem?.artist, currentItem?.album, libraryState.songs) {
+                    val relatedTracks = remember(
+                        currentUri,
+                        currentItem?.artist,
+                        currentItem?.album,
+                        currentItem?.genre,
+                        libraryState.songs,
+                        libraryState.notInterestedUris
+                    ) {
                         if (currentItem == null) emptyList()
                         else {
-                            val sameArtist = libraryState.songs.filter {
-                                it.uri != currentItem.uri &&
-                                    (it.artist.equals(currentItem.artist, ignoreCase = true) ||
-                                        (currentItem.album.isNotBlank() && it.album.equals(currentItem.album, ignoreCase = true)) ||
-                                        it.folderPath == currentItem.folderPath)
+                            val blocked = libraryState.notInterestedUris
+                            val candidates = libraryState.songs.filter {
+                                it.uri != currentItem.uri && it.uri !in blocked
                             }
-                            val fallback = libraryState.songs.filter { it.uri != currentItem.uri && it !in sameArtist }
-                            (sameArtist + fallback).take(15)
+                            val sameArtistOrAlbum = candidates.filter {
+                                (currentItem.artist.isNotBlank() &&
+                                    !currentItem.artist.equals("Unknown Artist", ignoreCase = true) &&
+                                    it.artist.equals(currentItem.artist, ignoreCase = true)) ||
+                                    (currentItem.album.isNotBlank() &&
+                                        !currentItem.album.equals("Unknown Album", ignoreCase = true) &&
+                                        it.album.equals(currentItem.album, ignoreCase = true))
+                            }
+                            val sameArtistOrAlbumUris = sameArtistOrAlbum.mapTo(HashSet()) { it.uri }
+                            val sameGenre = candidates.filter {
+                                it.uri !in sameArtistOrAlbumUris &&
+                                    currentItem.genre.isNotBlank() &&
+                                    it.genre.equals(currentItem.genre, ignoreCase = true)
+                            }
+                            val usedUris = (sameArtistOrAlbum + sameGenre).mapTo(HashSet()) { it.uri }
+                            val fallback = candidates.filter { it.uri !in usedUris }
+                            (sameArtistOrAlbum + sameGenre + fallback).take(20)
                         }
                     }
+                    val hasAlbum = currentItem?.album?.isNotBlank() == true &&
+                        !currentItem.album.equals("Unknown Album", ignoreCase = true)
+                    val hasArtist = currentItem?.artist?.isNotBlank() == true &&
+                        !currentItem.artist.equals("Unknown Artist", ignoreCase = true)
                     NowPlayingScreen(
                         audioState = audioState,
                         equalizerState = equalizerState,
@@ -1266,7 +1328,12 @@ private fun PixashRoot(
                         onResetLyricSync = audioViewModel::resetLyricSyncDelay,
                         matchingVideoItem = matchingVideo,
                         onSwitchToVideo = { vid ->
-                            playVideoItem(vid, libraryState.videos.ifEmpty { listOf(vid) })
+                            val currentAudioPosMs = audioViewModel.positionMs.value.takeIf { it > 0L }
+                            playVideoItem(
+                                item = vid,
+                                queue = libraryState.videos.ifEmpty { listOf(vid) },
+                                overrideStartPosMs = currentAudioPosMs
+                            )
                         },
                         onOpenCast = { showCastDialog = true },
                         onItemMoreClick = { optionsItem = it },
@@ -1285,7 +1352,76 @@ private fun PixashRoot(
                             navController.navigate(CustomizeRoute) { launchSingleTop = true }
                         },
                         onRetryPlayback = audioViewModel::retryCurrent,
-                        positionMsFlow = audioViewModel.positionMs
+                        positionMsFlow = audioViewModel.positionMs,
+                        onNotInterested = { track ->
+                            libraryViewModel.markNotInterested(track.uri)
+                            if (audioState.queue.size > 1) {
+                                audioViewModel.next()
+                            }
+                            scope.launch {
+                                val res = snackbarHostState.showSnackbar(
+                                    message = "Marked as not interested",
+                                    actionLabel = "Undo",
+                                    duration = SnackbarDuration.Short
+                                )
+                                if (res == SnackbarResult.ActionPerformed) {
+                                    libraryViewModel.undoNotInterested(track.uri)
+                                }
+                            }
+                        },
+                        onAddToQueue = { track ->
+                            audioViewModel.addToQueue(track)
+                            libraryViewModel.showStatus("Added to queue: ${track.title}")
+                        },
+                        onPlayNext = { track ->
+                            audioViewModel.playNext(track)
+                            libraryViewModel.showStatus("Playing next: ${track.title}")
+                        },
+                        onGoToAlbum = if (hasAlbum) {
+                            { track ->
+                                libraryViewModel.selectAppMode(AppMode.AUDIO)
+                                libraryViewModel.selectAudioNavTab(AudioNavTab.LIBRARY)
+                                libraryViewModel.selectAudioLibraryChip(AudioLibraryChip.ALBUMS)
+                                libraryViewModel.setSearchQueryForMode(AppMode.AUDIO, track.album)
+                                navController.popBackStack()
+                            }
+                        } else null,
+                        onGoToArtist = if (hasArtist) {
+                            { track ->
+                                libraryViewModel.selectAppMode(AppMode.AUDIO)
+                                libraryViewModel.selectAudioNavTab(AudioNavTab.LIBRARY)
+                                libraryViewModel.selectAudioLibraryChip(AudioLibraryChip.ARTISTS)
+                                libraryViewModel.setSearchQueryForMode(AppMode.AUDIO, track.artist)
+                                navController.popBackStack()
+                            }
+                        } else null,
+                        onEditTrackInfo = { editInfoTarget = it },
+                        onChangeThumbnail = { track ->
+                            if (track.isVideo) {
+                                thumbnailSourceTarget = track
+                            } else {
+                                artworkTargetItem = track
+                                imagePickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                        },
+                        onShare = { track ->
+                            val shareIntent = libraryViewModel.buildShareIntent(track)
+                            if (shareIntent != null) {
+                                context.startActivity(shareIntent)
+                            } else {
+                                libraryViewModel.showError("Unable to share this file.")
+                            }
+                        },
+                        onMakePrivate = { makePrivateTargetItems = listOf(it) },
+                        onDelete = { deleteTarget = it },
+                        onShuffleRemainingQueue = audioViewModel::shuffleRemainingQueue,
+                        onClearQueue = audioViewModel::clearQueueKeepingCurrent,
+                        onSetLyricsTextSize = { size ->
+                            libraryViewModel.setLyricsTextSize(size)
+                            audioViewModel.setLyricsTextSize(size)
+                        }
                     )
                 }
 
@@ -1366,6 +1502,11 @@ private fun PixashRoot(
                         onSetBackMinimizesVideo = libraryViewModel::setBackMinimizesVideoToMiniPlayer,
                         onSelectVideoMiniPlayerStyle = libraryViewModel::setVideoMiniPlayerStyle,
                         onSetPlayVideoAudioInBackground = libraryViewModel::setPlayVideoAudioInBackground,
+                        onSetFetchLyricsOnline = libraryViewModel::setFetchLyricsOnline,
+                        onSetLyricsTextSize = { size ->
+                            libraryViewModel.setLyricsTextSize(size)
+                            audioViewModel.setLyricsTextSize(size)
+                        },
                         privateSectionContent = {
                             PrivateSettingsSection(
                                 vaultManager = vaultManager,

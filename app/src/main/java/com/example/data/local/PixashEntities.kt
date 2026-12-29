@@ -391,3 +391,16 @@ data class OnlinePostCacheEntity(
     val updatedAtMs: Long = 0L,
     val cachedAtMs: Long = System.currentTimeMillis()
 )
+
+@Immutable
+@Entity(tableName = "lyrics_cache")
+data class LyricsCacheEntity(
+    @PrimaryKey val mediaUri: String,
+    val title: String,
+    val artist: String,
+    val syncedLyrics: String? = null,
+    val plainLyrics: String? = null,
+    val sourceName: String = "LRCLIB",
+    val notFound: Boolean = false,
+    val fetchedAtMs: Long = System.currentTimeMillis()
+)

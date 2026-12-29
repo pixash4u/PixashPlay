@@ -130,7 +130,8 @@ class ExampleRobolectricTest {
         PixashDatabase.MIGRATION_17_18,
         PixashDatabase.MIGRATION_18_19,
         PixashDatabase.MIGRATION_19_20,
-        PixashDatabase.MIGRATION_20_21
+        PixashDatabase.MIGRATION_20_21,
+        PixashDatabase.MIGRATION_21_22
       )
       .allowMainThreadQueries()
       .build()
@@ -693,7 +694,8 @@ class ExampleRobolectricTest {
         PixashDatabase.MIGRATION_17_18,
         PixashDatabase.MIGRATION_18_19,
         PixashDatabase.MIGRATION_19_20,
-        PixashDatabase.MIGRATION_20_21
+        PixashDatabase.MIGRATION_20_21,
+        PixashDatabase.MIGRATION_21_22
       )
       .allowMainThreadQueries()
       .build()
@@ -791,7 +793,8 @@ class ExampleRobolectricTest {
         PixashDatabase.MIGRATION_17_18,
         PixashDatabase.MIGRATION_18_19,
         PixashDatabase.MIGRATION_19_20,
-        PixashDatabase.MIGRATION_20_21
+        PixashDatabase.MIGRATION_20_21,
+        PixashDatabase.MIGRATION_21_22
       )
       .allowMainThreadQueries()
       .build()
@@ -886,7 +889,7 @@ class ExampleRobolectricTest {
     }
 
     val migratedDb = Room.databaseBuilder(context, PixashDatabase::class.java, dbName)
-      .addMigrations(PixashDatabase.MIGRATION_16_17, PixashDatabase.MIGRATION_17_18, PixashDatabase.MIGRATION_18_19, PixashDatabase.MIGRATION_19_20, PixashDatabase.MIGRATION_20_21)
+      .addMigrations(PixashDatabase.MIGRATION_16_17, PixashDatabase.MIGRATION_17_18, PixashDatabase.MIGRATION_18_19, PixashDatabase.MIGRATION_19_20, PixashDatabase.MIGRATION_20_21, PixashDatabase.MIGRATION_21_22)
       .allowMainThreadQueries()
       .build()
     try {
@@ -960,7 +963,7 @@ class ExampleRobolectricTest {
     }
 
     val migratedDb = Room.databaseBuilder(context, PixashDatabase::class.java, dbName)
-      .addMigrations(PixashDatabase.MIGRATION_17_18, PixashDatabase.MIGRATION_18_19, PixashDatabase.MIGRATION_19_20, PixashDatabase.MIGRATION_20_21)
+      .addMigrations(PixashDatabase.MIGRATION_17_18, PixashDatabase.MIGRATION_18_19, PixashDatabase.MIGRATION_19_20, PixashDatabase.MIGRATION_20_21, PixashDatabase.MIGRATION_21_22)
       .allowMainThreadQueries()
       .build()
     try {
@@ -2132,5 +2135,144 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("online_not_configured_screen").assertIsDisplayed()
     composeTestRule.onNodeWithTag("online_open_network_fallback").performScrollTo().performClick()
     assertTrue(fallbackClicked)
+  }
+
+  @Test
+  fun lrclibClient_parsesSyncedAndPlainJsonUnderAndroidOrgJson() {
+    val parsed = com.example.data.lyrics.LrclibClient.parseLrclibJson(
+      """{"syncedLyrics":"[00:05.00] Hello world","plainLyrics":"Hello world"}"""
+    )
+    assertNotNull(parsed)
+    assertEquals("[00:05.00] Hello world", parsed?.syncedLyrics)
+    assertEquals("Hello world", parsed?.plainLyrics)
+    assertTrue(parsed?.hasAnyLyrics == true)
+    assertEquals(null, com.example.data.lyrics.LrclibClient.parseLrclibJson("""{"syncedLyrics":null,"plainLyrics":""}"""))
+  }
+
+  @Test
+  fun darkenForNowPlayingBackdrop_clampsLightnessInto12To18PercentBand() {
+    val brightYellow = com.example.ui.screens.darkenForNowPlayingBackdrop(android.graphics.Color.YELLOW)
+    val pureBlack = com.example.ui.screens.darkenForNowPlayingBackdrop(android.graphics.Color.BLACK)
+    val hsl = FloatArray(3)
+    androidx.core.graphics.ColorUtils.colorToHSL(
+      android.graphics.Color.rgb(
+        (brightYellow.red * 255).toInt(),
+        (brightYellow.green * 255).toInt(),
+        (brightYellow.blue * 255).toInt()
+      ),
+      hsl
+    )
+    assertTrue("Expected lightness in 0.11..0.19, got ${hsl[2]}", hsl[2] in 0.11f..0.19f)
+    androidx.core.graphics.ColorUtils.colorToHSL(
+      android.graphics.Color.rgb(
+        (pureBlack.red * 255).toInt(),
+        (pureBlack.green * 255).toInt(),
+        (pureBlack.blue * 255).toInt()
+      ),
+      hsl
+    )
+    assertTrue("Expected lightness in 0.11..0.19, got ${hsl[2]}", hsl[2] in 0.11f..0.19f)
+  }
+
+  @Test
+  fun lyricsCacheDao_roundTripsAndDeletesCachedLyrics() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = Room.inMemoryDatabaseBuilder(context, PixashDatabase::class.java)
+      .allowMainThreadQueries()
+      .build()
+    try {
+      runBlocking {
+        val dao = db.pixashDao()
+        val entry = com.example.data.local.LyricsCacheEntity(
+          mediaUri = "content://audio/1",
+          title = "Midnight City",
+          artist = "M83",
+          syncedLyrics = "[00:01.00] Test",
+          plainLyrics = "Test",
+          sourceName = "LRCLIB",
+          notFound = false,
+          fetchedAtMs = 1_750_000_000_000L
+        )
+        dao.upsertLyricsCache(entry)
+        val loaded = dao.getLyricsCache(entry.mediaUri)
+        assertNotNull(loaded)
+        assertEquals("[00:01.00] Test", loaded?.syncedLyrics)
+        assertEquals("LRCLIB", loaded?.sourceName)
+        dao.deleteLyricsCache(entry.mediaUri)
+        assertEquals(null, dao.getLyricsCache(entry.mediaUri))
+      }
+    } finally {
+      db.close()
+    }
+  }
+
+  @Test
+  fun redesignedNowPlayingScreen_rendersKeyControlsHidesCommentsForLocalAndOpensThreeTabQueueSheet() {
+    val track = com.example.data.model.MediaItemModel(
+      id = 701L,
+      uri = "content://media/external/audio/media/701",
+      title = "Neon Horizon",
+      artist = "Synth Pilot",
+      album = "Night Drive",
+      albumArtUri = null,
+      durationMs = 215_000L,
+      sizeBytes = 6_000_000L,
+      dateAddedSec = 1_740_000_000L,
+      folderName = "Music",
+      folderPath = "/Music",
+      mimeType = "audio/mpeg",
+      isVideo = false,
+      formatLabel = "MP3"
+    )
+    composeTestRule.setContent {
+      PixashTheme(themeMode = ThemeMode.LIGHT) {
+        com.example.ui.screens.NowPlayingScreen(
+          audioState = com.example.playback.AudioPlaybackState(
+            currentItem = track,
+            queue = listOf(track),
+            currentIndex = 0,
+            isPlaying = false,
+            durationMs = track.durationMs,
+            sourceLabel = "Night Drive"
+          ),
+          equalizerState = com.example.playback.EqualizerUiState(),
+          lyricsState = com.example.ui.viewmodel.LyricsUiState(),
+          isFavorite = false,
+          onBack = {},
+          onTogglePlayPause = {},
+          onNext = {},
+          onPrevious = {},
+          onSeekTo = {},
+          onToggleShuffle = {},
+          onCycleRepeat = {},
+          onSetSpeed = {},
+          onToggleFavorite = {},
+          onAddToPlaylist = {},
+          onSetEqualizerEnabled = {},
+          onSelectPreset = {},
+          onSetBandLevel = { _, _ -> },
+          onSetBassBoost = {},
+          onSetSleepTimer = {},
+          onSetSleepTimerMinutes = {},
+          onSkipToQueueIndex = {},
+          onLoadManualLrc = {},
+          onLinkLyricsFolder = {},
+          onRescanLyrics = {},
+          onAdjustLyricSync = {},
+          onResetLyricSync = {}
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("now_playing_screen").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("now_playing_song_video_switch").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("now_playing_like_dislike_chip").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("now_playing_chip_comments").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("now_playing_bottom_queue_handle").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("now_playing_queue_sheet").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sheet_tab_up_next").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sheet_tab_lyrics").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("sheet_tab_related").assertIsDisplayed()
   }
 }

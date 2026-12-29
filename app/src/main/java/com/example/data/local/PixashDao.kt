@@ -546,4 +546,14 @@ interface PixashDao {
             upsertOnlinePosts(posts)
         }
     }
+
+    // Online Lyrics Cache (LRCLIB)
+    @Query("SELECT * FROM lyrics_cache WHERE mediaUri = :mediaUri LIMIT 1")
+    suspend fun getLyricsCache(mediaUri: String): LyricsCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLyricsCache(entry: LyricsCacheEntity)
+
+    @Query("DELETE FROM lyrics_cache WHERE mediaUri = :mediaUri")
+    suspend fun deleteLyricsCache(mediaUri: String)
 }

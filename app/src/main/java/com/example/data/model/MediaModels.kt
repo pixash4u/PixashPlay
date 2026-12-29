@@ -99,6 +99,17 @@ enum class SortOrder {
     DESC
 }
 
+enum class LyricsTextSize(val label: String, val lineSp: Float, val activeSp: Float) {
+    SMALL("Small", 16f, 19f),
+    MEDIUM("Medium", 19f, 23f),
+    LARGE("Large", 23f, 27f);
+
+    companion object {
+        fun fromStored(raw: String?): LyricsTextSize =
+            raw?.let { runCatching { valueOf(it) }.getOrNull() } ?: MEDIUM
+    }
+}
+
 enum class ThemeMode {
     SYSTEM,
     DARK,

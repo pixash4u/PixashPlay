@@ -52,7 +52,8 @@ object SongCollectionsBuilder {
         hiddenHomeRows: Set<SongsHomeRowType>,
         topTracksMinPlays: Int,
         nowMs: Long = System.currentTimeMillis(),
-        timeZone: TimeZone = TimeZone.getDefault()
+        timeZone: TimeZone = TimeZone.getDefault(),
+        notInterestedUris: Set<String> = emptySet()
     ): SongsCollectionsData {
         if (songs.isEmpty()) {
             return SongsCollectionsData()
@@ -67,16 +68,30 @@ object SongCollectionsBuilder {
         val playCountMap = HashMap<String, Int>(stats.size * 2)
         stats.forEach { playCountMap[it.mediaUri] = it.playCount }
 
+        val suggestedSongs = if (notInterestedUris.isEmpty()) {
+            songs
+        } else {
+            songs.filterNot { it.uri in notInterestedUris }
+        }
+        val suggestedByUri = if (notInterestedUris.isEmpty()) {
+            songByUri
+        } else {
+            songByUri.filterKeys { it !in notInterestedUris }
+        }
+
         val albums = buildAlbums(songs, statsMap)
         val artists = buildArtists(songs, albums, statsMap)
         val genres = buildGenres(songs)
         val decades = buildDecades(songs)
         val folderCollections = buildFolders(songs, folderPrefs)
+        val mixArtists = if (notInterestedUris.isEmpty()) artists else buildArtists(suggestedSongs, buildAlbums(suggestedSongs, statsMap), statsMap)
+        val mixGenres = if (notInterestedUris.isEmpty()) genres else buildGenres(suggestedSongs)
+        val mixDecades = if (notInterestedUris.isEmpty()) decades else buildDecades(suggestedSongs)
         val autoMixes = buildAutoMixes(
-            songs = songs,
-            artists = artists,
-            genres = genres,
-            decades = decades,
+            songs = suggestedSongs,
+            artists = mixArtists,
+            genres = mixGenres,
+            decades = mixDecades,
             events = events,
             statsMap = statsMap,
             timeZone = timeZone
@@ -112,7 +127,7 @@ object SongCollectionsBuilder {
 
         // 2. Your top tracks
         val safeMinPlays = topTracksMinPlays.coerceAtLeast(1)
-        val topTracks = songs
+        val topTracks = suggestedSongs
             .mapNotNull { song ->
                 val st = statsMap[song.uri] ?: return@mapNotNull null
                 if (st.playCount >= safeMinPlays) song to st else null
@@ -149,7 +164,7 @@ object SongCollectionsBuilder {
         val monthlyCounts = HashMap<String, Int>()
         val monthlyLastPlayed = HashMap<String, Long>()
         events.forEach { ev ->
-            if (ev.playedAt >= monthCutoff && ev.mediaUri in songByUri) {
+            if (ev.playedAt >= monthCutoff && ev.mediaUri in suggestedByUri) {
                 monthlyCounts[ev.mediaUri] = (monthlyCounts[ev.mediaUri] ?: 0) + 1
                 val prev = monthlyLastPlayed[ev.mediaUri] ?: 0L
                 if (ev.playedAt > prev) monthlyLastPlayed[ev.mediaUri] = ev.playedAt
@@ -157,7 +172,7 @@ object SongCollectionsBuilder {
         }
         val heavyRotation = monthlyCounts.entries
             .mapNotNull { (uri, count) ->
-                songByUri[uri]?.let { song -> Triple(song, count, monthlyLastPlayed[uri] ?: 0L) }
+                suggestedByUri[uri]?.let { song -> Triple(song, count, monthlyLastPlayed[uri] ?: 0L) }
             }
             .sortedWith(
                 compareByDescending<Triple<MediaItemModel, Int, Long>> { it.second }
@@ -188,18 +203,18 @@ object SongCollectionsBuilder {
         // 4. Recently played
         val lastPlayedByUri = HashMap<String, Long>()
         stats.forEach { st ->
-            if (st.lastPlayedAt > 0L && st.mediaUri in songByUri) {
+            if (st.lastPlayedAt > 0L && st.mediaUri in suggestedByUri) {
                 lastPlayedByUri[st.mediaUri] = maxOf(lastPlayedByUri[st.mediaUri] ?: 0L, st.lastPlayedAt)
             }
         }
         audioPlaybackHistory.forEach { hist ->
-            if (!hist.isVideo && hist.lastPlayedAt > 0L && hist.mediaUri in songByUri) {
+            if (!hist.isVideo && hist.lastPlayedAt > 0L && hist.mediaUri in suggestedByUri) {
                 lastPlayedByUri[hist.mediaUri] = maxOf(lastPlayedByUri[hist.mediaUri] ?: 0L, hist.lastPlayedAt)
             }
         }
         val recentlyPlayed = lastPlayedByUri.entries
             .sortedByDescending { it.value }
-            .mapNotNull { songByUri[it.key] }
+            .mapNotNull { suggestedByUri[it.key] }
         if (recentlyPlayed.size >= MIN_ROW_SONGS) {
             val cards = recentlyPlayed.take(20).map { song ->
                 SongsHomeCardItem(
@@ -220,7 +235,7 @@ object SongCollectionsBuilder {
         }
 
         // 5. Recently added
-        val recentlyAdded = songs
+        val recentlyAdded = suggestedSongs
             .sortedWith(
                 compareByDescending<MediaItemModel> {
                     val statAdded = statsMap[it.uri]?.firstAddedAt ?: 0L
@@ -251,7 +266,7 @@ object SongCollectionsBuilder {
         // 6. Forgotten favorites (played often long ago, not in last 60 days)
         val sixtyDaysCutoff = nowMs - SIXTY_DAYS_MS
         val forgottenMinPlays = maxOf(2, safeMinPlays)
-        val forgottenFavorites = songs
+        val forgottenFavorites = suggestedSongs
             .mapNotNull { song ->
                 val st = statsMap[song.uri] ?: return@mapNotNull null
                 if (st.playCount >= forgottenMinPlays && st.lastPlayedAt in 1L until sixtyDaysCutoff) {
@@ -285,7 +300,7 @@ object SongCollectionsBuilder {
         }
 
         // 7. Quick picks (mix from favorites and often played)
-        val quickPicks = buildQuickPicks(songs, statsMap, favoriteUris)
+        val quickPicks = buildQuickPicks(suggestedSongs, statsMap, favoriteUris)
         if (quickPicks.size >= MIN_ROW_SONGS) {
             val cards = quickPicks.take(20).map { song ->
                 val isFav = song.uri in favoriteUris

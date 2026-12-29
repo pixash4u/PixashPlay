@@ -1024,18 +1024,30 @@ class VideoPlayerViewModel(
         loadVideoQueueInternal(items, safeIndex, preserveLayout = false, isPrivate = true)
     }
 
-    fun loadVideoQueue(items: List<MediaItemModel>, startIndex: Int, preserveLayout: Boolean = false) {
+    fun loadVideoQueue(
+        items: List<MediaItemModel>,
+        startIndex: Int,
+        preserveLayout: Boolean = false,
+        overrideStartPosMs: Long? = null
+    ) {
         if (items.isEmpty()) return
         privateItemIdsByUri = emptyMap()
         _uiState.update { it.copy(isPrivateItem = false, privateItemId = null) }
-        loadVideoQueueInternal(items, startIndex, preserveLayout = preserveLayout, isPrivate = false)
+        loadVideoQueueInternal(
+            items,
+            startIndex,
+            preserveLayout = preserveLayout,
+            isPrivate = false,
+            overrideStartPosMs = overrideStartPosMs
+        )
     }
 
     private fun loadVideoQueueInternal(
         items: List<MediaItemModel>,
         startIndex: Int,
         preserveLayout: Boolean,
-        isPrivate: Boolean
+        isPrivate: Boolean,
+        overrideStartPosMs: Long? = null
     ) {
         val safeIndex = startIndex.coerceIn(0, items.lastIndex)
         shuffleOrder = buildShuffleOrder(items.size, safeIndex)
@@ -1065,7 +1077,11 @@ class VideoPlayerViewModel(
             )
         }
         updateQueueNavFlags()
-        loadVideoAtIndex(safeIndex, preserveLayout = preserveLayout)
+        loadVideoAtIndex(
+            safeIndex,
+            overrideStartPosMs = overrideStartPosMs,
+            preserveLayout = preserveLayout
+        )
     }
 
     fun stopAndClearIfPrivate() {

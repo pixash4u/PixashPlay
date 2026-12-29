@@ -15,6 +15,7 @@ import com.example.data.model.AppMode
 import com.example.data.model.AudioLibraryChip
 import com.example.data.model.AudioNavTab
 import com.example.data.model.DamagedVideoAction
+import com.example.data.model.LyricsTextSize
 import com.example.data.model.MediaTab
 import com.example.data.model.PixashAccentPresets
 import com.example.data.model.PlayButtonStyle
@@ -143,7 +144,10 @@ data class UserPreferences(
     val floatingMiniWidthFraction: Float = 0.45f,
     val hidePrivateFolder: Boolean = false,
     val allowScreenshotsInPrivate: Boolean = false,
-    val vaultAutoLock: VaultAutoLockOption = VaultAutoLockOption.IMMEDIATELY
+    val vaultAutoLock: VaultAutoLockOption = VaultAutoLockOption.IMMEDIATELY,
+    val fetchLyricsOnline: Boolean = false,
+    val lyricsTextSize: LyricsTextSize = LyricsTextSize.MEDIUM,
+    val notInterestedUris: Set<String> = emptySet()
 )
 
 class PreferencesRepository(
@@ -241,6 +245,9 @@ class PreferencesRepository(
         val HIDE_PRIVATE_FOLDER = booleanPreferencesKey("hide_private_folder")
         val ALLOW_SCREENSHOTS_IN_PRIVATE = booleanPreferencesKey("allow_screenshots_in_private")
         val VAULT_AUTO_LOCK = stringPreferencesKey("vault_auto_lock")
+        val FETCH_LYRICS_ONLINE = booleanPreferencesKey("fetch_lyrics_online")
+        val LYRICS_TEXT_SIZE = stringPreferencesKey("lyrics_text_size")
+        val NOT_INTERESTED_URIS = stringSetPreferencesKey("not_interested_uris")
     }
 
     val preferencesFlow: Flow<UserPreferences> = combine(
@@ -398,7 +405,10 @@ class PreferencesRepository(
             floatingMiniWidthFraction = (prefs[Keys.FLOATING_MINI_WIDTH_FRAC] ?: 0.45f).coerceIn(0.35f, 0.65f),
             hidePrivateFolder = prefs[Keys.HIDE_PRIVATE_FOLDER] ?: false,
             allowScreenshotsInPrivate = prefs[Keys.ALLOW_SCREENSHOTS_IN_PRIVATE] ?: false,
-            vaultAutoLock = VaultAutoLockOption.fromStored(prefs[Keys.VAULT_AUTO_LOCK])
+            vaultAutoLock = VaultAutoLockOption.fromStored(prefs[Keys.VAULT_AUTO_LOCK]),
+            fetchLyricsOnline = prefs[Keys.FETCH_LYRICS_ONLINE] ?: false,
+            lyricsTextSize = LyricsTextSize.fromStored(prefs[Keys.LYRICS_TEXT_SIZE]),
+            notInterestedUris = prefs[Keys.NOT_INTERESTED_URIS] ?: emptySet()
         )
     }
 
@@ -879,6 +889,30 @@ class PreferencesRepository(
 
     suspend fun setVaultAutoLock(option: VaultAutoLockOption) {
         context.pixashDataStore.edit { it[Keys.VAULT_AUTO_LOCK] = option.name }
+    }
+
+    suspend fun setFetchLyricsOnline(enabled: Boolean) {
+        context.pixashDataStore.edit { it[Keys.FETCH_LYRICS_ONLINE] = enabled }
+    }
+
+    suspend fun setLyricsTextSize(size: LyricsTextSize) {
+        context.pixashDataStore.edit { it[Keys.LYRICS_TEXT_SIZE] = size.name }
+    }
+
+    suspend fun addNotInterestedUri(uri: String) {
+        if (uri.isBlank()) return
+        context.pixashDataStore.edit { prefs ->
+            val current = prefs[Keys.NOT_INTERESTED_URIS] ?: emptySet()
+            prefs[Keys.NOT_INTERESTED_URIS] = current + uri
+        }
+    }
+
+    suspend fun removeNotInterestedUri(uri: String) {
+        if (uri.isBlank()) return
+        context.pixashDataStore.edit { prefs ->
+            val current = prefs[Keys.NOT_INTERESTED_URIS] ?: emptySet()
+            prefs[Keys.NOT_INTERESTED_URIS] = current - uri
+        }
     }
 }
 

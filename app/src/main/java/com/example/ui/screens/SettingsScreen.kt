@@ -111,8 +111,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.FolderPreferencesEntity
+import androidx.compose.material.icons.rounded.Lyrics
 import com.example.data.model.DamagedVideoAction
 import com.example.data.model.HOLD_TO_SPEED_STEPS
+import com.example.data.model.LyricsTextSize
 import com.example.data.model.SongsHomeRowType
 import com.example.data.model.SubtitleSizeOption
 import com.example.data.model.ThemeMode
@@ -217,6 +219,8 @@ fun SettingsScreen(
     onSetBackMinimizesVideo: (Boolean) -> Unit = {},
     onSelectVideoMiniPlayerStyle: (VideoMiniPlayerStyle) -> Unit = {},
     onSetPlayVideoAudioInBackground: (Boolean) -> Unit = {},
+    onSetFetchLyricsOnline: (Boolean) -> Unit = {},
+    onSetLyricsTextSize: (LyricsTextSize) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -320,6 +324,8 @@ fun SettingsScreen(
             onSetBackMinimizesVideo = onSetBackMinimizesVideo,
             onSelectVideoMiniPlayerStyle = onSelectVideoMiniPlayerStyle,
             onSetPlayVideoAudioInBackground = onSetPlayVideoAudioInBackground,
+            onSetFetchLyricsOnline = onSetFetchLyricsOnline,
+            onSetLyricsTextSize = onSetLyricsTextSize,
             bottomPadding = 24.dp,
             modifier = Modifier
                 .weight(1f)
@@ -382,6 +388,8 @@ fun SettingsContent(
     onSetBackMinimizesVideo: (Boolean) -> Unit = {},
     onSelectVideoMiniPlayerStyle: (VideoMiniPlayerStyle) -> Unit = {},
     onSetPlayVideoAudioInBackground: (Boolean) -> Unit = {},
+    onSetFetchLyricsOnline: (Boolean) -> Unit = {},
+    onSetLyricsTextSize: (LyricsTextSize) -> Unit = {},
     bottomPadding: Dp = 24.dp,
     headerContent: (@Composable () -> Unit)? = null,
     privateSectionContent: (@Composable () -> Unit)? = null,
@@ -685,6 +693,45 @@ fun SettingsContent(
                         onCheckedChange = onSetListeningHistoryEnabled,
                         testTag = "settings_listening_history_switch"
                     )
+
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.Lyrics,
+                        title = "Fetch lyrics online",
+                        subtitle = "Look up synced or plain lyrics via LRCLIB (lrclib.net). Sends the song title and artist.",
+                        checked = uiState.fetchLyricsOnline,
+                        onCheckedChange = onSetFetchLyricsOnline,
+                        testTag = "settings_fetch_lyrics_online_switch"
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Lyrics text size",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = glass.textSecondary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LyricsTextSize.entries.forEach { sizeOption ->
+                                val selected = uiState.lyricsTextSize == sizeOption
+                                LiquidGlassPill(
+                                    selected = selected,
+                                    onClick = { onSetLyricsTextSize(sizeOption) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("settings_lyrics_size_${sizeOption.name.lowercase()}")
+                                ) {
+                                    Text(
+                                        text = sizeOption.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (selected) glass.onSelectedContainer else glass.textPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),

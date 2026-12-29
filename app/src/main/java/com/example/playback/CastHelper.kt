@@ -241,6 +241,31 @@ object CastHelper {
         }
     }
 
+    fun openSystemOutputSwitcher(context: Context): Boolean {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val opened = runCatching {
+                val mr2 = android.media.MediaRouter2.getInstance(context)
+                mr2.showSystemOutputSwitcher()
+            }.getOrDefault(false)
+            if (opened) return true
+        }
+        val btIntent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val castIntent = Intent(Settings.ACTION_CAST_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(castIntent)
+            true
+        }.getOrElse {
+            runCatching {
+                context.startActivity(btIntent)
+                true
+            }.getOrDefault(false)
+        }
+    }
+
     fun openSystemCastSettings(context: Context) {
         val castIntent = Intent(Settings.ACTION_CAST_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

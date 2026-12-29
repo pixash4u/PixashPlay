@@ -21,10 +21,14 @@ data class ParsedLrc(
     val album: String? = null,
     val offsetMs: Long = 0L,
     val lines: List<LrcLine> = emptyList(),
+    val plainText: String? = null,
     val sourceName: String? = null
 ) {
-    val hasLyrics: Boolean
+    val isSynced: Boolean
         get() = lines.any { it.text.isNotBlank() }
+
+    val hasLyrics: Boolean
+        get() = isSynced || !plainText.isNullOrBlank()
 }
 
 object LrcParser {
@@ -40,6 +44,18 @@ object LrcParser {
         """<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>"""
     )
 
+    fun fromPlainText(raw: String, sourceName: String? = null): ParsedLrc {
+        val cleaned = raw
+            .removePrefix("\uFEFF")
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+            .trim()
+        return ParsedLrc(
+            plainText = cleaned.ifBlank { null },
+            sourceName = sourceName
+        )
+    }
+
     suspend fun parseFromUri(
         context: Context,
         uri: Uri,
@@ -48,10 +64,15 @@ object LrcParser {
         runCatching {
             val content = context.contentResolver.openInputStream(uri)?.use { stream ->
                 BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).readText()
-            } ?: error("Unable to open LRC stream")
+            } ?: error("Unable to open lyrics stream")
             val parsed = parse(content, sourceName)
-            if (!parsed.hasLyrics) error("No synchronized lyric lines found")
-            parsed
+            if (parsed.isSynced) {
+                parsed
+            } else {
+                val plain = fromPlainText(content, sourceName)
+                if (!plain.hasLyrics) error("No lyrics found in file")
+                plain
+            }
         }
     }
 

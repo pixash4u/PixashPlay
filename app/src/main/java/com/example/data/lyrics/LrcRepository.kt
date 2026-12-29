@@ -8,13 +8,19 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import com.example.data.local.LyricsCacheEntity
+import com.example.data.local.PixashDao
 import com.example.data.model.MediaItemModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
-class LrcRepository(private val context: Context) {
+class LrcRepository(
+    private val context: Context,
+    private val dao: PixashDao? = null,
+    private val lrclibClient: LrclibClient = LrclibClient()
+) {
 
     private data class AudioLocationInfo(
         val parentDir: File?,
@@ -30,9 +36,10 @@ class LrcRepository(private val context: Context) {
 
     suspend fun findAndLoadLyrics(
         item: MediaItemModel,
-        linkedTreeUris: Set<String>
+        linkedTreeUris: Set<String>,
+        fetchOnline: Boolean = false
     ): ParsedLrc? = withContext(Dispatchers.IO) {
-        // 1. Check user-selected manual LRC override for this track in current session
+        // 1. Check user-selected manual LRC/TXT override for this track in current session
         manualTrackLrcUris[item.uri]?.let { manualUriStr ->
             val manualUri = Uri.parse(manualUriStr)
             val displayName = resolveDisplayName(manualUri) ?: "lyrics.lrc"
@@ -43,7 +50,7 @@ class LrcRepository(private val context: Context) {
 
         val location = resolveAudioLocation(item)
 
-        // 2. Direct filesystem search in the same folder as the audio track
+        // 2. Direct filesystem search in the same folder as the audio track (.lrc)
         location.parentDir?.let { dir ->
             findInDirectory(dir, location.baseName, item)?.let { lrcFile ->
                 val text = runCatching { lrcFile.readText(Charsets.UTF_8) }.getOrNull()
@@ -64,7 +71,112 @@ class LrcRepository(private val context: Context) {
             }
         }
 
+        // 5. Plain .txt sidecar file in the same folder
+        location.parentDir?.let { dir ->
+            findPlainTxtInDirectory(dir, location.baseName, item)?.let { txtFile ->
+                val text = runCatching { txtFile.readText(Charsets.UTF_8) }.getOrNull()
+                if (!text.isNullOrBlank()) {
+                    val parsed = LrcParser.fromPlainText(text, txtFile.name)
+                    if (parsed.hasLyrics) return@withContext parsed
+                }
+            }
+        }
+
+        // 6. Embedded ID3v2 SYLT (synced) or USLT (plain) lyrics tag
+        EmbeddedLyricsReader.readEmbeddedLyrics(context, item)?.let { embedded ->
+            if (embedded.hasLyrics) return@withContext embedded
+        }
+
+        // 7. Opt-in Room cache + LRCLIB online lookup
+        if (fetchOnline) {
+            loadFromCacheOrLrclib(item)?.let { return@withContext it }
+        } else {
+            // Still check existing Room cache in case user previously fetched lyrics for this track
+            loadCachedLyricsOnly(item.uri)?.let { return@withContext it }
+        }
+
         null
+    }
+
+    private suspend fun loadCachedLyricsOnly(mediaUri: String): ParsedLrc? {
+        val cached = runCatching { dao?.getLyricsCache(mediaUri) }.getOrNull() ?: return null
+        return cachedToParsedLrc(cached)
+    }
+
+    private suspend fun loadFromCacheOrLrclib(item: MediaItemModel): ParsedLrc? {
+        val cached = runCatching { dao?.getLyricsCache(item.uri) }.getOrNull()
+        val now = System.currentTimeMillis()
+        if (cached != null) {
+            if (!cached.notFound) {
+                cachedToParsedLrc(cached)?.let { return it }
+            } else if (now - cached.fetchedAtMs < NOT_FOUND_TTL_MS) {
+                return null
+            }
+        }
+
+        val fetched = lrclibClient.fetchLyrics(
+            title = item.title,
+            artist = item.artist,
+            durationMs = item.durationMs
+        )
+        val entity = if (fetched != null && fetched.hasAnyLyrics) {
+            LyricsCacheEntity(
+                mediaUri = item.uri,
+                title = item.title,
+                artist = item.artist,
+                syncedLyrics = fetched.syncedLyrics,
+                plainLyrics = fetched.plainLyrics,
+                sourceName = "LRCLIB",
+                notFound = false,
+                fetchedAtMs = now
+            )
+        } else {
+            LyricsCacheEntity(
+                mediaUri = item.uri,
+                title = item.title,
+                artist = item.artist,
+                sourceName = "LRCLIB",
+                notFound = true,
+                fetchedAtMs = now
+            )
+        }
+        runCatching { dao?.upsertLyricsCache(entity) }
+        return cachedToParsedLrc(entity)
+    }
+
+    private fun cachedToParsedLrc(cached: LyricsCacheEntity): ParsedLrc? {
+        if (cached.notFound) return null
+        val syncedRaw = cached.syncedLyrics
+        if (!syncedRaw.isNullOrBlank()) {
+            val parsed = LrcParser.parse(syncedRaw, sourceName = cached.sourceName)
+            if (parsed.isSynced) {
+                return parsed.copy(plainText = cached.plainLyrics?.takeIf { it.isNotBlank() })
+            }
+        }
+        val plainRaw = cached.plainLyrics
+        if (!plainRaw.isNullOrBlank()) {
+            return LrcParser.fromPlainText(plainRaw, sourceName = cached.sourceName)
+        }
+        return null
+    }
+
+    private fun findPlainTxtInDirectory(
+        dir: File,
+        audioBaseName: String?,
+        item: MediaItemModel
+    ): File? {
+        if (!dir.exists() || !dir.isDirectory) return null
+        val names = buildList {
+            if (!audioBaseName.isNullOrBlank()) {
+                add("$audioBaseName.txt")
+                add("$audioBaseName.TXT")
+            }
+            if (item.title.isNotBlank()) {
+                add("${item.title}.txt")
+            }
+        }.distinct()
+        return names.map { File(dir, it) }
+            .firstOrNull { it.exists() && it.isFile && it.canRead() }
     }
 
     suspend fun loadFromUri(uri: Uri): Result<ParsedLrc> {
@@ -345,6 +457,8 @@ class LrcRepository(private val context: Context) {
     }
 
     companion object {
+        private const val NOT_FOUND_TTL_MS = 7L * 24L * 3600L * 1000L // 7 days
+
         internal fun scoreCandidate(
             lrcBaseName: String,
             audioBaseName: String?,

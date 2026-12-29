@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.lyrics.LrcParser
 import com.example.data.lyrics.LrcRepository
 import com.example.data.lyrics.ParsedLrc
+import com.example.data.model.LyricsTextSize
 import com.example.data.model.MediaItemModel
 import com.example.data.repository.PreferencesRepository
 import com.example.playback.AudioPlaybackState
@@ -36,6 +37,8 @@ data class LyricsUiState(
     val activeLineIndex: Int = -1,
     val syncDelayMs: Long = 0L,
     val hasLinkedFolders: Boolean = false,
+    val lyricsTextSize: LyricsTextSize = LyricsTextSize.MEDIUM,
+    val fetchLyricsOnline: Boolean = false,
     val errorMessage: String? = null
 )
 
@@ -58,9 +61,9 @@ class AudioPlayerViewModel(
         positionMs,
         _lyricsBaseState,
         preferencesRepository.preferencesFlow
-            .map { it.linkedLyricTreeUris.isNotEmpty() }
+            .map { Triple(it.linkedLyricTreeUris.isNotEmpty(), it.lyricsTextSize, it.fetchLyricsOnline) }
             .distinctUntilChanged()
-    ) { posMs, base, hasLinkedFolders ->
+    ) { posMs, base, prefTriple ->
         val activeIndex = base.parsedLrc?.let { lrc ->
             LrcParser.findActiveLineIndex(
                 lines = lrc.lines,
@@ -70,7 +73,9 @@ class AudioPlayerViewModel(
         } ?: -1
         base.copy(
             activeLineIndex = activeIndex,
-            hasLinkedFolders = hasLinkedFolders
+            hasLinkedFolders = prefTriple.first,
+            lyricsTextSize = prefTriple.second,
+            fetchLyricsOnline = prefTriple.third
         )
     }
         .distinctUntilChanged()
@@ -94,6 +99,21 @@ class AudioPlayerViewModel(
                 .distinctUntilChanged { old, new -> old?.uri == new?.uri }
                 .collect { item ->
                     loadLyricsForItem(item)
+                }
+        }
+        viewModelScope.launch {
+            var lastFetchFlag: Boolean? = null
+            preferencesRepository.preferencesFlow
+                .map { it.fetchLyricsOnline }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    if (lastFetchFlag == false && enabled) {
+                        val current = playbackState.value.currentItem
+                        if (current != null && _lyricsBaseState.value.parsedLrc == null) {
+                            loadLyricsForItem(current)
+                        }
+                    }
+                    lastFetchFlag = enabled
                 }
         }
     }
@@ -159,6 +179,20 @@ class AudioPlayerViewModel(
 
     fun removeQueueItemAt(index: Int) {
         playbackController.removeQueueItemAt(index)
+    }
+
+    fun shuffleRemainingQueue() {
+        playbackController.shuffleRemainingQueue()
+    }
+
+    fun clearQueueKeepingCurrent() {
+        playbackController.clearQueueKeepingCurrent()
+    }
+
+    fun setLyricsTextSize(size: LyricsTextSize) {
+        viewModelScope.launch {
+            preferencesRepository.setLyricsTextSize(size)
+        }
     }
 
     fun pauseForVideo() {
@@ -305,7 +339,11 @@ class AudioPlayerViewModel(
                 syncDelayMs = 0L
             )
             val prefs = preferencesRepository.preferencesFlow.first()
-            val parsed = lrcRepository.findAndLoadLyrics(item, prefs.linkedLyricTreeUris)
+            val parsed = lrcRepository.findAndLoadLyrics(
+                item = item,
+                linkedTreeUris = prefs.linkedLyricTreeUris,
+                fetchOnline = prefs.fetchLyricsOnline
+            )
             _lyricsBaseState.update {
                 if (it.trackUri == item.uri) {
                     it.copy(

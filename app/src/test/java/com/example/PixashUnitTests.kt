@@ -2537,4 +2537,105 @@ class PixashUnitTests {
         assertTrue(com.example.online.OnlineLinkUtils.mapHttpStatusToError(429, "").contains("quota"))
         assertTrue(com.example.online.OnlineLinkUtils.mapHttpStatusToError(200, "text/html; charset=utf-8").contains("web page"))
     }
+
+    @Test
+    fun lrcParser_fromPlainText_buildsUnsyncedLyrics() {
+        val parsed = com.example.data.lyrics.LrcParser.fromPlainText("Line one\n\nLine two\nLine three")
+        assertTrue(parsed.hasLyrics)
+        assertFalse(parsed.isSynced)
+        assertTrue(parsed.lines.isEmpty())
+        assertEquals("Line one\n\nLine two\nLine three", parsed.plainText)
+
+        val empty = com.example.data.lyrics.LrcParser.fromPlainText("   \n  ")
+        assertFalse(empty.hasLyrics)
+    }
+
+    @Test
+    fun findMatchingVideoForAudio_enforces3SecondToleranceAndMatchesByFilenameAndArtist() {
+        val audio = MediaItemModel(
+            id = 1L,
+            uri = "content://media/external/audio/media/1",
+            title = "Midnight City",
+            artist = "M83",
+            album = "Hurry Up",
+            albumArtUri = null,
+            durationMs = 243_000L,
+            sizeBytes = 5_000_000L,
+            dateAddedSec = 100L,
+            folderName = "Music",
+            folderPath = "/Music",
+            mimeType = "audio/mpeg",
+            isVideo = false,
+            formatLabel = "MP3",
+            displayName = "m83_midnight_city.mp3"
+        )
+        val tooLong = audio.copy(
+            id = 2L,
+            uri = "content://media/external/video/media/2",
+            isVideo = true,
+            durationMs = 248_500L,
+            displayName = "m83_midnight_city.mp4"
+        )
+        val exactMatch = audio.copy(
+            id = 3L,
+            uri = "content://media/external/video/media/3",
+            isVideo = true,
+            title = "Midnight City (Official Video)",
+            durationMs = 245_000L,
+            displayName = "m83_midnight_city.mp4"
+        )
+        assertNull(com.example.ui.viewmodel.findMatchingVideoForAudio(audio, listOf(tooLong)))
+        assertEquals(exactMatch, com.example.ui.viewmodel.findMatchingVideoForAudio(audio, listOf(tooLong, exactMatch)))
+    }
+
+    @Test
+    fun songCollectionsBuilder_excludesNotInterestedFromHomeSuggestionsAndKeepsAlbums() {
+        val s1 = MediaItemModel(
+            id = 1L,
+            uri = "content://audio/1",
+            title = "Keep Song",
+            artist = "Artist A",
+            album = "Album A",
+            albumArtUri = null,
+            durationMs = 200_000L,
+            sizeBytes = 4_000_000L,
+            dateAddedSec = 1_700_000_100L,
+            folderName = "Music",
+            folderPath = "/Music",
+            mimeType = "audio/mpeg",
+            isVideo = false,
+            formatLabel = "MP3"
+        )
+        val s2 = s1.copy(id = 2L, uri = "content://audio/2", title = "Keep Song 2", dateAddedSec = 1_700_000_120L)
+        val s3 = s1.copy(id = 3L, uri = "content://audio/3", title = "Keep Song 3", dateAddedSec = 1_700_000_140L)
+        val s4 = s1.copy(id = 4L, uri = "content://audio/4", title = "Keep Song 4", dateAddedSec = 1_700_000_160L)
+        val skip = s1.copy(id = 5L, uri = "content://audio/5", title = "Skip Song", dateAddedSec = 1_700_000_200L)
+        val allSongs = listOf(s1, s2, s3, s4, skip)
+        val built = com.example.ui.viewmodel.SongCollectionsBuilder.build(
+            songs = allSongs,
+            stats = allSongs.mapIndexed { idx, s ->
+                com.example.data.local.SongPlayStatsEntity(
+                    mediaUri = s.uri,
+                    playCount = if (s.uri == skip.uri) 20 else 5 + idx,
+                    lastPlayedAt = 1_000L + idx
+                )
+            },
+            events = emptyList(),
+            audioPlaybackHistory = emptyList(),
+            favoriteUris = emptySet(),
+            continueListeningQueue = emptyList(),
+            folderPrefs = emptyMap(),
+            homeRowOrder = com.example.data.model.SongsHomeRowType.entries,
+            hiddenHomeRows = emptySet(),
+            topTracksMinPlays = 1,
+            notInterestedUris = setOf(skip.uri)
+        )
+        val suggestionUris = built.homeRows.flatMap { it.allSongs }.map { it.uri }.toSet()
+        assertTrue(s1.uri in suggestionUris)
+        assertFalse(skip.uri in suggestionUris)
+        val mixUris = built.autoMixes.flatMap { it.songs }.map { it.uri }.toSet()
+        assertFalse(skip.uri in mixUris)
+        // Albums still retain the full library item list
+        assertEquals(5, built.albums.flatMap { it.songs }.size)
+    }
 }

@@ -52,7 +52,10 @@ class PixashApplication : Application(), ImageLoaderFactory {
     }
 
     val lrcRepository: LrcRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        LrcRepository(this)
+        LrcRepository(
+            context = this,
+            dao = database.pixashDao()
+        )
     }
 
     val audioEffectsManager: AudioEffectsManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {

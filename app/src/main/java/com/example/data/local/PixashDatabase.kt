@@ -28,9 +28,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TmdbCacheEntity::class,
         PrivateItemEntity::class,
         PrivateFolderRuleEntity::class,
-        OnlinePostCacheEntity::class
+        OnlinePostCacheEntity::class,
+        LyricsCacheEntity::class
     ],
-    version = 21,
+    version = 22,
     exportSchema = false
 )
 abstract class PixashDatabase : RoomDatabase() {
@@ -607,6 +608,26 @@ abstract class PixashDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_21_22 = object : Migration(21, 22) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `lyrics_cache` (
+                        `mediaUri` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `artist` TEXT NOT NULL,
+                        `syncedLyrics` TEXT,
+                        `plainLyrics` TEXT,
+                        `sourceName` TEXT NOT NULL,
+                        `notFound` INTEGER NOT NULL,
+                        `fetchedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`mediaUri`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): PixashDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -634,7 +655,8 @@ abstract class PixashDatabase : RoomDatabase() {
                         MIGRATION_17_18,
                         MIGRATION_18_19,
                         MIGRATION_19_20,
-                        MIGRATION_20_21
+                        MIGRATION_20_21,
+                        MIGRATION_21_22
                     )
                     .build()
                     .also { INSTANCE = it }

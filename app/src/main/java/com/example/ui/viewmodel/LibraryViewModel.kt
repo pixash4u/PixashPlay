@@ -286,7 +286,10 @@ data class LibraryUiState(
     val playVideoAudioInBackground: Boolean = false,
     val hidePrivateFolder: Boolean = false,
     val allowScreenshotsInPrivate: Boolean = false,
-    val vaultAutoLock: VaultAutoLockOption = VaultAutoLockOption.IMMEDIATELY
+    val vaultAutoLock: VaultAutoLockOption = VaultAutoLockOption.IMMEDIATELY,
+    val fetchLyricsOnline: Boolean = false,
+    val lyricsTextSize: com.example.data.model.LyricsTextSize = com.example.data.model.LyricsTextSize.MEDIUM,
+    val notInterestedUris: Set<String> = emptySet()
 )
 
 @OptIn(FlowPreview::class)
@@ -684,8 +687,22 @@ class LibraryViewModel(
         .flowOn(defaultDispatcher)
         .distinctUntilChanged()
 
+    private data class SongsCollectionPrefsBundle(
+        val rowOrder: List<SongsHomeRowType>,
+        val hiddenRows: Set<SongsHomeRowType>,
+        val minPlays: Int,
+        val notInterestedUris: Set<String>
+    )
+
     private val songsCollectionPrefsFlow = preferencesRepository.preferencesFlow
-        .map { Triple(it.songsHomeRowOrder, it.hiddenSongsHomeRows, it.topTracksMinPlays) }
+        .map {
+            SongsCollectionPrefsBundle(
+                rowOrder = it.songsHomeRowOrder,
+                hiddenRows = it.hiddenSongsHomeRows,
+                minPlays = it.topTracksMinPlays,
+                notInterestedUris = it.notInterestedUris
+            )
+        }
         .distinctUntilChanged()
 
     private val songsCollectionsFlow = combine(
@@ -706,8 +723,7 @@ class LibraryViewModel(
         val allHistory = vals[3] as List<PlaybackHistoryEntity>
         @Suppress("UNCHECKED_CAST")
         val continueQueue = vals[4] as List<MediaItemModel>
-        @Suppress("UNCHECKED_CAST")
-        val colPrefs = vals[5] as Triple<List<SongsHomeRowType>, Set<SongsHomeRowType>, Int>
+        val colPrefs = vals[5] as SongsCollectionPrefsBundle
 
         SongCollectionsBuilder.build(
             songs = data.songs,
@@ -717,9 +733,10 @@ class LibraryViewModel(
             favoriteUris = data.favoriteUris,
             continueListeningQueue = continueQueue,
             folderPrefs = data.folderPrefs,
-            homeRowOrder = colPrefs.first,
-            hiddenHomeRows = colPrefs.second,
-            topTracksMinPlays = colPrefs.third
+            homeRowOrder = colPrefs.rowOrder,
+            hiddenHomeRows = colPrefs.hiddenRows,
+            topTracksMinPlays = colPrefs.minPlays,
+            notInterestedUris = colPrefs.notInterestedUris
         )
     }
         .flowOn(defaultDispatcher)
@@ -991,7 +1008,10 @@ class LibraryViewModel(
             playVideoAudioInBackground = prefs.playVideoAudioInBackground,
             hidePrivateFolder = prefs.hidePrivateFolder,
             allowScreenshotsInPrivate = prefs.allowScreenshotsInPrivate,
-            vaultAutoLock = prefs.vaultAutoLock
+            vaultAutoLock = prefs.vaultAutoLock,
+            fetchLyricsOnline = prefs.fetchLyricsOnline,
+            lyricsTextSize = prefs.lyricsTextSize,
+            notInterestedUris = prefs.notInterestedUris
         )
     }
         .flowOn(defaultDispatcher)
@@ -1764,6 +1784,30 @@ class LibraryViewModel(
     fun rebuildCollections() {
         rebuildCollectionsTrigger.value += 1
         statusMessage.value = "Collections rebuilt"
+    }
+
+    fun setFetchLyricsOnline(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setFetchLyricsOnline(enabled)
+        }
+    }
+
+    fun setLyricsTextSize(size: com.example.data.model.LyricsTextSize) {
+        viewModelScope.launch {
+            preferencesRepository.setLyricsTextSize(size)
+        }
+    }
+
+    fun markNotInterested(mediaUri: String) {
+        viewModelScope.launch {
+            preferencesRepository.addNotInterestedUri(mediaUri)
+        }
+    }
+
+    fun undoNotInterested(mediaUri: String) {
+        viewModelScope.launch {
+            preferencesRepository.removeNotInterestedUri(mediaUri)
+        }
     }
 
     fun setFolderViewVideos(enabled: Boolean) {
@@ -2816,15 +2860,67 @@ fun findMatchingVideoForAudio(
     if (audioItem.isVideo) {
         return videos.firstOrNull { it.uri == audioItem.uri } ?: audioItem
     }
-    val cleanTitle = audioItem.title.trim()
     val exactUri = videos.firstOrNull { it.uri == audioItem.uri }
     if (exactUri != null) return exactUri
-    if (cleanTitle.isBlank()) return null
-    val baseAudioName = cleanTitle.substringBeforeLast(" (").substringBeforeLast(" [").trim()
-    return videos.firstOrNull { vid ->
-        val vidTitle = vid.title.trim()
-        val baseVidName = vidTitle.substringBeforeLast(" (").substringBeforeLast(" [").trim()
-        vidTitle.equals(cleanTitle, ignoreCase = true) ||
-            (baseAudioName.length >= 3 && baseVidName.equals(baseAudioName, ignoreCase = true))
+
+    val cleanTitle = audioItem.title.trim()
+    val audioArtist = audioItem.artist.trim().takeIf {
+        it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true)
     }
+    val audioFileBase = audioItem.displayName.substringBeforeLast('.', "")
+        .ifBlank { audioItem.filePath.substringAfterLast('/').substringBeforeLast('.', "") }
+        .trim()
+    val baseAudioTitle = cleanTitle.substringBeforeLast(" (").substringBeforeLast(" [").trim()
+
+    fun durationCompatible(video: MediaItemModel): Boolean {
+        val aDur = audioItem.durationMs
+        val vDur = video.durationMs
+        return aDur <= 0L || vDur <= 0L || kotlin.math.abs(aDur - vDur) <= 3_000L
+    }
+
+    fun norm(s: String): String = s.lowercase().replace(Regex("""[^\p{L}\p{N}]"""), "")
+
+    val normAudioFile = norm(audioFileBase)
+    val normAudioTitle = norm(baseAudioTitle)
+    val normAudioArtist = audioArtist?.let(::norm).orEmpty()
+
+    var bestVideo: MediaItemModel? = null
+    var bestScore = 0
+
+    for (vid in videos) {
+        if (!durationCompatible(vid)) continue
+        val vidTitle = vid.title.trim()
+        val baseVidTitle = vidTitle.substringBeforeLast(" (").substringBeforeLast(" [").trim()
+        val vidFileBase = vid.displayName.substringBeforeLast('.', "")
+            .ifBlank { vid.filePath.substringAfterLast('/').substringBeforeLast('.', "") }
+            .trim()
+        val normVidFile = norm(vidFileBase)
+        val normVidTitle = norm(baseVidTitle)
+        val vidArtist = vid.artist.trim().takeIf {
+            it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true)
+        }
+        val normVidArtist = vidArtist?.let(::norm).orEmpty()
+
+        var score = 0
+        if (normAudioFile.length >= 3 && normVidFile == normAudioFile) {
+            score = maxOf(score, 100)
+        }
+        if (cleanTitle.isNotBlank() && vidTitle.equals(cleanTitle, ignoreCase = true)) {
+            score = maxOf(score, 90)
+        } else if (baseAudioTitle.length >= 3 && baseVidTitle.equals(baseAudioTitle, ignoreCase = true)) {
+            score = maxOf(score, 80)
+        } else if (normAudioTitle.length >= 3 && normVidTitle == normAudioTitle) {
+            score = maxOf(score, 75)
+        }
+        if (score > 0 && normAudioArtist.length >= 2) {
+            if (normVidArtist == normAudioArtist || normVidTitle.contains(normAudioArtist) || normVidFile.contains(normAudioArtist)) {
+                score += 15
+            }
+        }
+        if (score > bestScore) {
+            bestScore = score
+            bestVideo = vid
+        }
+    }
+    return bestVideo
 }

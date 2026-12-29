@@ -639,6 +639,61 @@ class PlaybackController(
         }
     }
 
+    fun shuffleRemainingQueue() {
+        if (queueItems.size <= 2) return
+        val curIdx = _state.value.currentIndex.coerceIn(0, queueItems.lastIndex)
+        if (curIdx >= queueItems.lastIndex - 1) return
+        val tail = queueItems.subList(curIdx + 1, queueItems.size).shuffled()
+        val reordered = queueItems.subList(0, curIdx + 1) + tail
+        queueItems = reordered
+
+        val controller = mediaController
+        if (controller != null) {
+            runCatching {
+                val startAfterCurrent = curIdx + 1
+                val removeCount = controller.mediaItemCount - startAfterCurrent
+                if (removeCount > 0) {
+                    controller.removeMediaItems(startAfterCurrent, controller.mediaItemCount)
+                    val tailItems = tail.map { it.toPlayableMedia3AudioItem(isPrivate = _state.value.isPrivate) }
+                    controller.addMediaItems(startAfterCurrent, tailItems)
+                }
+            }
+            syncStateFromPlayer(controller)
+        } else {
+            _state.update { it.copy(queue = reordered) }
+        }
+        schedulePersistSession()
+    }
+
+    fun clearQueueKeepingCurrent() {
+        if (queueItems.size <= 1) return
+        val curIdx = _state.value.currentIndex.coerceIn(0, queueItems.lastIndex)
+        val current = queueItems[curIdx]
+        queueItems = listOf(current)
+
+        val controller = mediaController
+        if (controller != null) {
+            runCatching {
+                if (curIdx < controller.mediaItemCount - 1) {
+                    controller.removeMediaItems(curIdx + 1, controller.mediaItemCount)
+                }
+                if (curIdx > 0) {
+                    controller.removeMediaItems(0, curIdx)
+                }
+            }
+            syncStateFromPlayer(controller)
+        } else {
+            _state.update {
+                it.copy(
+                    queue = listOf(current),
+                    currentIndex = 0,
+                    currentItem = current
+                )
+            }
+        }
+        schedulePersistSession()
+    }
+
     fun pauseForVideo() {
         pauseAndClearForVideo()
     }
@@ -1044,7 +1099,7 @@ class PlaybackController(
                 } else {
                     break
                 }
-                delay(500L)
+                delay(250L)
             }
             positionTickerJob = null
         }
