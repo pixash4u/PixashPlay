@@ -140,17 +140,18 @@ enum class NowPlayingSheetTab(val label: String) {
     RELATED("RELATED")
 }
 
-val DefaultNowPlayingBackdropColor = Color(0xFF1A1614)
+val DefaultNowPlayingBackdropColor = Color(0xFF141110)
 
 /**
- * Darkens a Palette-extracted RGB color to ~12%–18% HSL lightness so white
- * typography and translucent controls always remain crisp and high-contrast.
+ * Mixes a Palette-extracted RGB color into near-black (~8%–12% HSL lightness,
+ * ~30%–40% saturation for chromatic artwork; keeps neutral grays unsaturated)
+ * so white typography and subtle translucent controls always read crisply.
  */
 fun darkenForNowPlayingBackdrop(rgb: Int): Color {
     val hsl = FloatArray(3)
     ColorUtils.colorToHSL(rgb, hsl)
-    hsl[1] = hsl[1].coerceIn(0.18f, 0.58f)
-    hsl[2] = hsl[2].coerceIn(0.12f, 0.18f)
+    hsl[1] = if (hsl[1] < 0.08f) hsl[1].coerceAtMost(0.08f) else hsl[1].coerceIn(0.30f, 0.40f)
+    hsl[2] = hsl[2].coerceIn(0.08f, 0.12f)
     val darkened = ColorUtils.HSLToColor(hsl)
     return Color(
         red = AndroidColor.red(darkened),

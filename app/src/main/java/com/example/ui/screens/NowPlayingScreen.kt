@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -26,9 +28,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +46,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -51,42 +57,44 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
+import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.Bedtime
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Equalizer
-import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.PlaylistAdd
-import androidx.compose.material.icons.outlined.PlaylistPlay
-import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.outlined.ThumbDown
-import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SmartDisplay
+import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -96,6 +104,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -120,14 +129,17 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import androidx.palette.graphics.Palette
@@ -276,19 +288,38 @@ fun NowPlayingScreen(
         }
     }
 
+    // Keep status and navigation bar icons light over the dark-tinted Now Playing screen
+    // even when the app is using Light theme.
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = generateSequence(view.context) { ctx ->
+            if (ctx is ContextWrapper) ctx.baseContext else null
+        }.filterIsInstance<Activity>().firstOrNull()?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        val prevLightStatus = controller?.isAppearanceLightStatusBars
+        val prevLightNav = controller?.isAppearanceLightNavigationBars
+        controller?.isAppearanceLightStatusBars = false
+        controller?.isAppearanceLightNavigationBars = false
+        onDispose {
+            if (prevLightStatus != null) controller.isAppearanceLightStatusBars = prevLightStatus
+            if (prevLightNav != null) controller.isAppearanceLightNavigationBars = prevLightNav
+        }
+    }
+
     // Dominant color extracted from a tiny 96x96 scaled bitmap of the already-loaded Coil drawable
     var targetBackdropColor by remember { mutableStateOf(DefaultNowPlayingBackdropColor) }
     val backdropColor by animateColorAsState(
         targetValue = targetBackdropColor,
-        animationSpec = tween(durationMillis = 380),
+        animationSpec = tween(durationMillis = 320),
         label = "now_playing_backdrop_color"
     )
-    val lowerBackdropColor = remember(backdropColor) {
+    // Pill selection tint: uses the dark artwork color so it blends with the cover palette
+    val pillSelectedTint = remember(backdropColor) {
         Color(
-            red = (backdropColor.red * 0.56f).coerceAtLeast(0.03f),
-            green = (backdropColor.green * 0.56f).coerceAtLeast(0.03f),
-            blue = (backdropColor.blue * 0.56f).coerceAtLeast(0.04f),
-            alpha = 1f
+            red = (backdropColor.red * 1.25f).coerceIn(0f, 1f),
+            green = (backdropColor.green * 1.25f).coerceIn(0f, 1f),
+            blue = (backdropColor.blue * 1.25f).coerceIn(0f, 1f),
+            alpha = 0.92f
         )
     }
 
@@ -394,11 +425,7 @@ fun NowPlayingScreen(
         modifier = Modifier
             .fillMaxSize()
             .offset { IntOffset(0, collapseDragY.roundToInt().coerceAtLeast(0)) }
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(backdropColor, lowerBackdropColor)
-                )
-            )
+            .background(backdropColor)
             .pointerInput(queueSheetOpen, showLyricsFullScreen) {
                 if (queueSheetOpen || showLyricsFullScreen) return@pointerInput
                 detectVerticalDragGestures(
@@ -428,15 +455,23 @@ fun NowPlayingScreen(
     ) {
         val isLandscape = maxWidth > maxHeight
         val isShortScreen = maxHeight < 700.dp
+        val screenWidth = maxWidth
+        val screenHeight = maxHeight
+        val sideMargin = screenWidth * 0.05f
+        val accentColor = MaterialTheme.colorScheme.primary
 
         if (isLandscape) {
+            val pillWidth = (screenHeight * 0.25f).coerceIn(88.dp, 116.dp)
+            val pillHeight = (screenHeight * 0.09f).coerceIn(34.dp, 40.dp)
+            val chipHeight = (screenHeight * 0.093f).coerceIn(36.dp, 40.dp)
+            val playCircleSize = (screenHeight * 0.19f).coerceIn(60.dp, 76.dp)
             // Landscape: square centered artwork on left half; title, chips, seek, controls on right half
             Row(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(20.dp)
             ) {
@@ -479,7 +514,9 @@ fun NowPlayingScreen(
                 ) {
                     NowPlayingTopBar(
                         hasMatchingVideo = matchingVideoItem != null || !onlineTrackMeta?.videoVersionUrl.isNullOrBlank(),
-                        item = item,
+                        pillWidth = pillWidth,
+                        pillHeight = pillHeight,
+                        selectedPillTint = pillSelectedTint,
                         onCollapse = onBack,
                         onSwitchVideo = handleVideoSwitch,
                         onCast = handleCastClick,
@@ -502,6 +539,8 @@ fun NowPlayingScreen(
 
                     NowPlayingTitleBlock(
                         item = item,
+                        titleFontSizeSp = (screenHeight.value * 0.068f).coerceIn(22f, 28f),
+                        artistFontSizeSp = (screenHeight.value * 0.042f).coerceIn(15f, 18f),
                         onTitleClick = handleTitleClick,
                         onArtistClick = handleArtistClick
                     )
@@ -512,6 +551,8 @@ fun NowPlayingScreen(
                         onlineMeta = onlineTrackMeta,
                         sleepTimerActive = audioState.sleepTimerOption != SleepTimerOption.OFF,
                         equalizerActive = equalizerState.isEnabled,
+                        chipHeight = chipHeight,
+                        startPadding = 0.dp,
                         onLike = handleLikeClick,
                         onDislike = handleDislikeClick,
                         onOpenLyrics = { showLyricsFullScreen = true },
@@ -532,7 +573,8 @@ fun NowPlayingScreen(
                         isPlaying = audioState.isPlaying,
                         shuffleEnabled = audioState.shuffleEnabled,
                         repeatMode = audioState.repeatMode,
-                        playButtonSize = 72.dp,
+                        playButtonSize = playCircleSize,
+                        accentColor = accentColor,
                         onToggleShuffle = onToggleShuffle,
                         onPrevious = {
                             lastSlideDirection = -1
@@ -556,13 +598,22 @@ fun NowPlayingScreen(
                 }
             }
         } else {
-            // Portrait: full-bleed upper ~58% edge-to-edge artwork fading into darkened Palette background
-            val maxArtFraction = if (isShortScreen) 0.44f else 0.56f
-            val artHeight = (maxHeight * maxArtFraction).coerceIn(200.dp, 520.dp)
-            val playCircleSize = if (isShortScreen) 76.dp else 94.dp
+            // Portrait proportions relative to screen size
+            val pillWidth = (screenWidth * 0.25f).coerceIn(88.dp, 120.dp)
+            val pillHeight = (screenWidth * 0.09f).coerceIn(34.dp, 42.dp)
+            val chipHeight = (screenWidth * 0.093f).coerceIn(36.dp, 42.dp)
+            val playCircleSize = (screenWidth * 0.19f).coerceIn(62.dp, 82.dp)
+            val titleFontSizeSp = (screenWidth.value * 0.075f).coerceIn(22f, 32f)
+            val artistFontSizeSp = (screenWidth.value * 0.044f).coerceIn(15f, 18f)
+
+            // Reserve enough lower space on short phones so nothing clips above the safe bottom margin.
+            val minControlsArea = if (isShortScreen) 304.dp else 328.dp
+            val artHeight = (screenHeight * 0.59f)
+                .coerceAtMost((screenHeight - minControlsArea).coerceAtLeast(180.dp))
+            val controlsContainerHeight = (screenHeight - artHeight).coerceAtLeast(minControlsArea)
 
             Box(modifier = Modifier.fillMaxSize()) {
-                // Full-bleed artwork behind status bar with smooth bottom 25% fade
+                // Full-bleed edge-to-edge artwork behind status bar with seamless fade
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -590,23 +641,23 @@ fun NowPlayingScreen(
                         modifier = Modifier.fillMaxSize()
                     )
 
-                    // Soft top gradient for readable overlay icons behind/below status bar
+                    // Soft dark scrim over top 14% of screen for readable status bar & top controls
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(110.dp)
+                            .height(screenHeight * 0.14f)
                             .align(Alignment.TopCenter)
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        Color.Black.copy(alpha = 0.55f),
+                                        Color.Black.copy(alpha = 0.40f),
                                         Color.Transparent
                                     )
                                 )
                             )
                     )
 
-                    // Smooth bottom fade (~25% of artwork height) into darkened background color
+                    // Single seamless vertical gradient over bottom 30% of artwork fading into exact backdropColor
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -616,7 +667,8 @@ fun NowPlayingScreen(
                                 Brush.verticalGradient(
                                     colorStops = arrayOf(
                                         0.0f to Color.Transparent,
-                                        0.65f to backdropColor.copy(alpha = 0.72f),
+                                        0.35f to backdropColor.copy(alpha = 0.22f),
+                                        0.68f to backdropColor.copy(alpha = 0.65f),
                                         1.0f to backdropColor
                                     )
                                 )
@@ -626,7 +678,9 @@ fun NowPlayingScreen(
                     // Top controls row overlaid on artwork
                     NowPlayingTopBar(
                         hasMatchingVideo = matchingVideoItem != null || !onlineTrackMeta?.videoVersionUrl.isNullOrBlank(),
-                        item = item,
+                        pillWidth = pillWidth,
+                        pillHeight = pillHeight,
+                        selectedPillTint = pillSelectedTint,
                         onCollapse = onBack,
                         onSwitchVideo = handleVideoSwitch,
                         onCast = handleCastClick,
@@ -648,25 +702,29 @@ fun NowPlayingScreen(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .statusBarsPadding()
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .padding(horizontal = 4.dp, vertical = 4.dp)
                     )
                 }
 
-                // Controls column anchored cleanly below the artwork fade
+                // Lower controls sitting strictly on the solid backdropColor with zero visible seam
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(controlsContainerHeight)
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
-                        .padding(bottom = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (isShortScreen) 10.dp else 14.dp)
+                        .padding(bottom = 24.dp)
                 ) {
                     NowPlayingTitleBlock(
                         item = item,
+                        titleFontSizeSp = titleFontSizeSp,
+                        artistFontSizeSp = artistFontSizeSp,
                         onTitleClick = handleTitleClick,
                         onArtistClick = handleArtistClick,
-                        modifier = Modifier.padding(horizontal = 22.dp)
+                        modifier = Modifier.padding(horizontal = sideMargin)
                     )
+
+                    Spacer(modifier = Modifier.height(if (isShortScreen) 8.dp else 14.dp))
 
                     NowPlayingChipRow(
                         isFavorite = isFavorite,
@@ -674,6 +732,8 @@ fun NowPlayingScreen(
                         onlineMeta = onlineTrackMeta,
                         sleepTimerActive = audioState.sleepTimerOption != SleepTimerOption.OFF,
                         equalizerActive = equalizerState.isEnabled,
+                        chipHeight = chipHeight,
+                        startPadding = sideMargin,
                         onLike = handleLikeClick,
                         onDislike = handleDislikeClick,
                         onOpenLyrics = { showLyricsFullScreen = true },
@@ -684,18 +744,24 @@ fun NowPlayingScreen(
                         onEqualizer = { showEqualizer = true }
                     )
 
+                    Spacer(modifier = Modifier.height(if (isShortScreen) 6.dp else 12.dp))
+
                     NowPlayingSeekBar(
                         positionMs = livePositionMs,
                         durationMs = durationMs,
                         onSeekTo = onSeekTo,
-                        modifier = Modifier.padding(horizontal = 22.dp)
+                        modifier = Modifier.padding(horizontal = sideMargin)
                     )
+
+                    // Center the controls row vertically between the seek bar labels and the bottom handle
+                    Spacer(modifier = Modifier.weight(1f))
 
                     NowPlayingControlsRow(
                         isPlaying = audioState.isPlaying,
                         shuffleEnabled = audioState.shuffleEnabled,
                         repeatMode = audioState.repeatMode,
                         playButtonSize = playCircleSize,
+                        accentColor = accentColor,
                         onToggleShuffle = onToggleShuffle,
                         onPrevious = {
                             lastSlideDirection = -1
@@ -706,9 +772,10 @@ fun NowPlayingScreen(
                             lastSlideDirection = 1
                             onNext()
                         },
-                        onCycleRepeat = onCycleRepeat,
-                        modifier = Modifier.padding(horizontal = 18.dp)
+                        onCycleRepeat = onCycleRepeat
                     )
+
+                    Spacer(modifier = Modifier.weight(1f))
 
                     NowPlayingBottomHandle(
                         sourceLabel = audioState.sourceLabel,
@@ -950,7 +1017,9 @@ private fun ArtworkSwipeStage(
 @Composable
 private fun NowPlayingTopBar(
     hasMatchingVideo: Boolean,
-    item: MediaItemModel,
+    pillWidth: Dp,
+    pillHeight: Dp,
+    selectedPillTint: Color,
     onCollapse: () -> Unit,
     onSwitchVideo: () -> Unit,
     onCast: () -> Unit,
@@ -973,13 +1042,18 @@ private fun NowPlayingTopBar(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
+    // Box guarantees the Song | Video pill sits at the exact horizontal center of the screen
+    // regardless of asymmetric left (1 icon) vs right (2 icons) action counts.
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
     ) {
         IconButton(
             onClick = onCollapse,
-            modifier = Modifier.testTag("now_playing_collapse_button")
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .testTag("now_playing_collapse_button")
         ) {
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -989,44 +1063,42 @@ private fun NowPlayingTopBar(
             )
         }
 
-        Spacer(modifier = Modifier.weight(1f))
-
-        // Song | Video pill switch (always visible)
+        // Song | Video pill switch (exact center)
         Row(
             modifier = Modifier
-                .height(36.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(
-                    if (overlayOnArtwork) Color.Black.copy(alpha = 0.42f)
-                    else Color.White.copy(alpha = 0.12f)
-                )
-                .border(0.75.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(18.dp))
+                .align(Alignment.Center)
+                .width(pillWidth)
+                .height(pillHeight)
+                .clip(RoundedCornerShape(percent = 50))
+                .background(if (overlayOnArtwork) Color.Black.copy(alpha = 0.28f) else Color.Transparent)
+                .background(Color.White.copy(alpha = 0.14f))
+                .border(0.75.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(percent = 50))
                 .padding(3.dp)
                 .testTag("now_playing_song_video_switch"),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Song (selected)
+            // Song (selected) tinted with dark artwork color
             Box(
                 modifier = Modifier
-                    .width(44.dp)
+                    .weight(1f)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(15.dp))
-                    .background(Color.White.copy(alpha = 0.24f)),
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(selectedPillTint),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Headphones,
                     contentDescription = "Song mode",
                     tint = Color.White,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size((pillHeight * 0.50f).coerceIn(17.dp, 22.dp))
                 )
             }
-            // Video
+            // Video (unselected)
             Box(
                 modifier = Modifier
-                    .width(44.dp)
+                    .weight(1f)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(15.dp))
+                    .clip(RoundedCornerShape(percent = 50))
                     .clickable(onClick = onSwitchVideo)
                     .testTag("now_playing_switch_to_video"),
                 contentAlignment = Alignment.Center
@@ -1034,61 +1106,64 @@ private fun NowPlayingTopBar(
                 Icon(
                     imageVector = if (hasMatchingVideo) Icons.Rounded.SmartDisplay else Icons.Outlined.SmartDisplay,
                     contentDescription = "Switch to video",
-                    tint = if (hasMatchingVideo) Color.White else Color.White.copy(alpha = 0.6f),
-                    modifier = Modifier.size(18.dp)
+                    tint = Color.White.copy(alpha = 0.70f),
+                    modifier = Modifier.size((pillHeight * 0.50f).coerceIn(17.dp, 22.dp))
                 )
             }
         }
 
-        Spacer(modifier = Modifier.weight(1f))
-
-        IconButton(
-            onClick = onCast,
-            modifier = Modifier.testTag("now_playing_cast_button")
+        Row(
+            modifier = Modifier.align(Alignment.CenterEnd),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Cast,
-                contentDescription = "Cast / output device",
-                tint = Color.White,
-                modifier = Modifier.size(22.dp)
-            )
-        }
-
-        Box {
             IconButton(
-                onClick = { menuExpanded = true },
-                modifier = Modifier.testTag("now_playing_more_menu")
+                onClick = onCast,
+                modifier = Modifier.testTag("now_playing_cast_button")
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "More options",
+                    imageVector = Icons.Rounded.Cast,
+                    contentDescription = "Cast / output device",
                     tint = Color.White,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
-            DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false },
-                containerColor = Color(0xFF202024),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                NpMenuItem("Add to playlist", Icons.Outlined.PlaylistAdd) { menuExpanded = false; onAddToPlaylist() }
-                NpMenuItem("Add to queue", Icons.Outlined.QueueMusic) { menuExpanded = false; onAddToQueue() }
-                NpMenuItem("Play next", Icons.Outlined.PlaylistPlay) { menuExpanded = false; onPlayNext() }
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                NpMenuItem("Go to album", Icons.Outlined.Album) { menuExpanded = false; onGoToAlbum() }
-                NpMenuItem("Go to artist", Icons.Outlined.Person) { menuExpanded = false; onGoToArtist() }
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                NpMenuItem("Edit track info", Icons.Outlined.Edit) { menuExpanded = false; onEditTrackInfo() }
-                NpMenuItem("Change thumbnail", Icons.Outlined.Image) { menuExpanded = false; onChangeThumbnail() }
-                NpMenuItem("Sleep timer", Icons.Outlined.Bedtime) { menuExpanded = false; onOpenSleepTimer() }
-                NpMenuItem("Equalizer", Icons.Outlined.Equalizer) { menuExpanded = false; onOpenEqualizer() }
-                NpMenuItem("Playback speed", Icons.Outlined.Speed) { menuExpanded = false; onOpenSpeed() }
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                NpMenuItem("Share", Icons.Outlined.Share) { menuExpanded = false; onShare() }
-                NpMenuItem("Track details", Icons.Outlined.Info) { menuExpanded = false; onDetails() }
-                NpMenuItem("Make private", Icons.Outlined.Lock) { menuExpanded = false; onMakePrivate() }
-                NpMenuItem("Delete", Icons.Outlined.Delete, tint = Color(0xFFF87171)) { menuExpanded = false; onDelete() }
+
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.testTag("now_playing_more_menu")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "More options",
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                    containerColor = Color(0xFF202024),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    NpMenuItem("Add to playlist", Icons.AutoMirrored.Outlined.PlaylistAdd) { menuExpanded = false; onAddToPlaylist() }
+                    NpMenuItem("Add to queue", Icons.AutoMirrored.Outlined.QueueMusic) { menuExpanded = false; onAddToQueue() }
+                    NpMenuItem("Play next", Icons.AutoMirrored.Outlined.PlaylistPlay) { menuExpanded = false; onPlayNext() }
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    NpMenuItem("Go to album", Icons.Outlined.Album) { menuExpanded = false; onGoToAlbum() }
+                    NpMenuItem("Go to artist", Icons.Outlined.Person) { menuExpanded = false; onGoToArtist() }
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    NpMenuItem("Edit track info", Icons.Outlined.Edit) { menuExpanded = false; onEditTrackInfo() }
+                    NpMenuItem("Change thumbnail", Icons.Outlined.Image) { menuExpanded = false; onChangeThumbnail() }
+                    NpMenuItem("Sleep timer", Icons.Outlined.Bedtime) { menuExpanded = false; onOpenSleepTimer() }
+                    NpMenuItem("Equalizer", Icons.Outlined.Equalizer) { menuExpanded = false; onOpenEqualizer() }
+                    NpMenuItem("Playback speed", Icons.Outlined.Speed) { menuExpanded = false; onOpenSpeed() }
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    NpMenuItem("Share", Icons.Outlined.Share) { menuExpanded = false; onShare() }
+                    NpMenuItem("Track details", Icons.Outlined.Info) { menuExpanded = false; onDetails() }
+                    NpMenuItem("Make private", Icons.Outlined.Lock) { menuExpanded = false; onMakePrivate() }
+                    NpMenuItem("Delete", Icons.Outlined.Delete, tint = Color(0xFFF87171)) { menuExpanded = false; onDelete() }
+                }
             }
         }
     }
@@ -1111,6 +1186,8 @@ private fun NpMenuItem(
 @Composable
 private fun NowPlayingTitleBlock(
     item: MediaItemModel,
+    titleFontSizeSp: Float,
+    artistFontSizeSp: Float,
     onTitleClick: () -> Unit,
     onArtistClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -1127,22 +1204,22 @@ private fun NowPlayingTitleBlock(
             Text(
                 text = item.title,
                 style = MaterialTheme.typography.headlineMedium.copy(
-                    fontSize = 27.sp,
+                    fontSize = titleFontSizeSp.sp,
                     fontWeight = FontWeight.Bold,
-                    lineHeight = 33.sp
+                    lineHeight = (titleFontSizeSp * 1.18f).sp
                 ),
                 color = Color.White,
                 maxLines = 1,
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(1f, fill = false)
                     .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                     .drawWithContent {
                         drawContent()
                         drawRect(
                             brush = Brush.horizontalGradient(
                                 0.0f to Color.Transparent,
-                                0.03f to Color.Black,
-                                0.94f to Color.Black,
+                                0.02f to Color.Black,
+                                0.96f to Color.Black,
                                 1.0f to Color.Transparent
                             ),
                             blendMode = BlendMode.DstIn
@@ -1154,21 +1231,22 @@ private fun NowPlayingTitleBlock(
                         velocity = 28.dp
                     )
             )
+            Spacer(modifier = Modifier.width(4.dp))
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = "Go to album or details",
-                tint = Color.White.copy(alpha = 0.85f),
-                modifier = Modifier.size(28.dp)
+                tint = Color.White.copy(alpha = 0.88f),
+                modifier = Modifier.size((titleFontSizeSp * 0.92f).dp.coerceIn(22.dp, 28.dp))
             )
         }
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = item.artist.ifBlank { "Unknown Artist" },
             style = MaterialTheme.typography.titleMedium.copy(
-                fontSize = 18.sp,
+                fontSize = artistFontSizeSp.sp,
                 fontWeight = FontWeight.Normal
             ),
-            color = Color.White.copy(alpha = 0.72f),
+            color = Color.White.copy(alpha = 0.70f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
@@ -1187,6 +1265,8 @@ private fun NowPlayingChipRow(
     onlineMeta: OnlineTrackMeta?,
     sleepTimerActive: Boolean,
     equalizerActive: Boolean,
+    chipHeight: Dp,
+    startPadding: Dp,
     onLike: () -> Unit,
     onDislike: () -> Unit,
     onOpenLyrics: () -> Unit,
@@ -1196,124 +1276,138 @@ private fun NowPlayingChipRow(
     onSleepTimer: () -> Unit,
     onEqualizer: () -> Unit
 ) {
-    val chipBg = Color.White.copy(alpha = 0.13f)
+    val chipBg = Color.White.copy(alpha = 0.12f)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 22.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(start = startPadding, end = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // 1. Joined Like / Dislike chip (48dp height)
-        Row(
-            modifier = Modifier
-                .height(48.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(chipBg)
-                .testTag("now_playing_like_dislike_chip"),
-            verticalAlignment = Alignment.CenterVertically
+        // 1. Joined Like / Dislike chip (visual ~38dp pill inside 48dp min touch height)
+        Box(
+            modifier = Modifier.heightIn(min = 48.dp),
+            contentAlignment = Alignment.Center
         ) {
             Row(
                 modifier = Modifier
-                    .fillMaxHeight()
-                    .clickable(onClick = onLike)
-                    .padding(start = 16.dp, end = 12.dp)
-                    .testTag("now_playing_like_button"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .height(chipHeight)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(chipBg)
+                    .testTag("now_playing_like_dislike_chip"),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = if (isFavorite) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
-                    contentDescription = if (isFavorite) "Unlike" else "Like",
-                    tint = Color.White,
+                Row(
                     modifier = Modifier
-                        .size(20.dp)
-                        .graphicsLayer {
-                            scaleX = likeScale
-                            scaleY = likeScale
-                        }
+                        .fillMaxHeight()
+                        .clickable(onClick = onLike)
+                        .padding(start = 16.dp, end = 14.dp)
+                        .testTag("now_playing_like_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ThumbUp,
+                        contentDescription = if (isFavorite) "Unlike" else "Like",
+                        tint = if (isFavorite) Color.White else Color.White.copy(alpha = 0.90f),
+                        modifier = Modifier
+                            .size(22.dp)
+                            .graphicsLayer {
+                                scaleX = likeScale
+                                scaleY = likeScale
+                            }
+                    )
+                    if (onlineMeta != null && onlineMeta.likeCount > 0) {
+                        Text(
+                            text = onlineMeta.likeCount.toString(),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = Color.White
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(chipHeight * 0.50f)
+                        .background(Color.White.copy(alpha = 0.24f))
                 )
-                if (onlineMeta != null && onlineMeta.likeCount > 0) {
-                    Text(
-                        text = onlineMeta.likeCount.toString(),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color.White
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .clickable(onClick = onDislike)
+                        .padding(start = 14.dp, end = 16.dp)
+                        .testTag("now_playing_dislike_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ThumbDown,
+                        contentDescription = "Not interested",
+                        tint = Color.White.copy(alpha = 0.90f),
+                        modifier = Modifier.size(22.dp)
                     )
                 }
-            }
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(22.dp)
-                    .background(Color.White.copy(alpha = 0.2f))
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .clickable(onClick = onDislike)
-                    .padding(start = 12.dp, end = 16.dp)
-                    .testTag("now_playing_dislike_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.ThumbDown,
-                    contentDescription = "Not interested",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
-                )
             }
         }
 
         // 2. Lyrics
         ActionChip(
-            icon = Icons.Outlined.Lyrics,
+            icon = Icons.Rounded.Lyrics,
             label = "Lyrics",
+            chipHeight = chipHeight,
             onClick = onOpenLyrics,
             testTag = "now_playing_lyrics_chip"
         )
 
-        // 3. Comments (online items only)
+        // 3. Save
+        ActionChip(
+            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+            label = "Save",
+            chipHeight = chipHeight,
+            onClick = onSave,
+            testTag = "now_playing_save_chip"
+        )
+
+        // 4. Share
+        ActionChip(
+            icon = Icons.Rounded.Share,
+            label = "Share",
+            chipHeight = chipHeight,
+            onClick = onShare,
+            testTag = "now_playing_share_chip"
+        )
+
+        // 5. Comments (online items only)
         if (onlineMeta != null) {
             ActionChip(
-                icon = Icons.Outlined.ChatBubbleOutline,
+                icon = Icons.Rounded.ChatBubble,
                 label = onlineMeta.commentCount.toString(),
+                chipHeight = chipHeight,
                 onClick = onOpenComments,
                 testTag = "now_playing_comments_chip"
             )
         }
 
-        // 4. Save
-        ActionChip(
-            icon = Icons.Outlined.PlaylistAdd,
-            label = "Save",
-            onClick = onSave,
-            testTag = "now_playing_save_chip"
-        )
-
-        // 5. Share
-        ActionChip(
-            icon = Icons.Outlined.Share,
-            label = "Share",
-            onClick = onShare,
-            testTag = "now_playing_share_chip"
-        )
-
         // 6. Sleep timer
         ActionChip(
-            icon = Icons.Outlined.Bedtime,
+            icon = Icons.Rounded.Bedtime,
             label = if (sleepTimerActive) "Timer on" else "Sleep timer",
             highlighted = sleepTimerActive,
+            chipHeight = chipHeight,
             onClick = onSleepTimer,
             testTag = "now_playing_sleep_chip"
         )
 
         // 7. Equalizer
         ActionChip(
-            icon = Icons.Outlined.Equalizer,
+            icon = Icons.Rounded.Equalizer,
             label = "Equalizer",
             highlighted = equalizerActive,
+            chipHeight = chipHeight,
             onClick = onEqualizer,
             testTag = "now_playing_eq_chip"
         )
@@ -1324,33 +1418,42 @@ private fun NowPlayingChipRow(
 private fun ActionChip(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
+    chipHeight: Dp,
     highlighted: Boolean = false,
     onClick: () -> Unit,
     testTag: String
 ) {
-    Row(
-        modifier = Modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(if (highlighted) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.13f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    Box(
+        modifier = Modifier.heightIn(min = 48.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = Color.White,
-            modifier = Modifier.size(20.dp)
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-            color = Color.White,
-            maxLines = 1
-        )
+        Row(
+            modifier = Modifier
+                .height(chipHeight)
+                .clip(RoundedCornerShape(percent = 50))
+                .background(if (highlighted) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.12f))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp)
+                .testTag(testTag),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = Color.White,
+                modifier = Modifier.size(22.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                color = Color.White,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -1361,6 +1464,7 @@ private fun NowPlayingSeekBar(
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var isTouching by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
 
@@ -1370,8 +1474,9 @@ private fun NowPlayingSeekBar(
 
     val activeFraction = if (isDragging) dragFraction else progressFraction
     val displayPosMs = if (isDragging) (dragFraction * durationMs).toLong() else positionMs
+    val showThumb = isTouching || isDragging
     val thumbRadiusDp by animateDpAsState(
-        targetValue = if (isDragging) 8.5.dp else 6.dp,
+        targetValue = if (showThumb) 7.dp else 0.dp,
         animationSpec = tween(120),
         label = "seek_thumb_radius"
     )
@@ -1383,7 +1488,15 @@ private fun NowPlayingSeekBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(36.dp)
+                .height(28.dp)
+                .pointerInput(durationMs) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        isTouching = true
+                        waitForUpOrCancellation()
+                        isTouching = false
+                    }
+                }
                 .pointerInput(durationMs) {
                     detectTapGestures { offset ->
                         if (durationMs > 0L && size.width > 0) {
@@ -1421,43 +1534,53 @@ private fun NowPlayingSeekBar(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val centerY = size.height / 2f
                 val trackTop = centerY - trackHeightPx / 2f
-                // Background translucent track
+                // Remaining translucent white track (30%)
                 drawRoundRect(
-                    color = Color.White.copy(alpha = 0.25f),
+                    color = Color.White.copy(alpha = 0.30f),
                     topLeft = Offset(0f, trackTop),
                     size = Size(size.width, trackHeightPx),
                     cornerRadius = CornerRadius(trackHeightPx / 2f, trackHeightPx / 2f)
                 )
-                // Active white track
+                // Played solid white track
                 val activeW = (size.width * activeFraction).coerceIn(0f, size.width)
-                drawRoundRect(
-                    color = Color.White,
-                    topLeft = Offset(0f, trackTop),
-                    size = Size(activeW, trackHeightPx),
-                    cornerRadius = CornerRadius(trackHeightPx / 2f, trackHeightPx / 2f)
-                )
-                // Round white thumb
-                drawCircle(
-                    color = Color.White,
-                    radius = thumbRadiusPx,
-                    center = Offset(activeW.coerceIn(thumbRadiusPx, (size.width - thumbRadiusPx).coerceAtLeast(thumbRadiusPx)), centerY)
-                )
+                if (activeW > 0f) {
+                    drawRoundRect(
+                        color = Color.White,
+                        topLeft = Offset(0f, trackTop),
+                        size = Size(activeW, trackHeightPx),
+                        cornerRadius = CornerRadius(trackHeightPx / 2f, trackHeightPx / 2f)
+                    )
+                }
+                // Round white thumb (14dp diameter) visible only while touching or dragging
+                if (thumbRadiusPx > 0.5f) {
+                    drawCircle(
+                        color = Color.White,
+                        radius = thumbRadiusPx,
+                        center = Offset(
+                            activeW.coerceIn(thumbRadiusPx, (size.width - thumbRadiusPx).coerceAtLeast(thumbRadiusPx)),
+                            centerY
+                        )
+                    )
+                }
             }
         }
 
+        // Keep the time labels visually ~8dp below the 4dp track line.
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset(y = (-4).dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
                 text = formatDuration(displayPosMs),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.72f)
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
+                color = Color.White.copy(alpha = 0.70f)
             )
             Text(
                 text = formatDuration(durationMs),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.72f)
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
+                color = Color.White.copy(alpha = 0.70f)
             )
         }
     }
@@ -1468,7 +1591,8 @@ private fun NowPlayingControlsRow(
     isPlaying: Boolean,
     shuffleEnabled: Boolean,
     repeatMode: Int,
-    playButtonSize: androidx.compose.ui.unit.Dp,
+    playButtonSize: Dp,
+    accentColor: Color,
     onToggleShuffle: () -> Unit,
     onPrevious: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -1476,37 +1600,77 @@ private fun NowPlayingControlsRow(
     onCycleRepeat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+    // Positions relative to full width:
+    // Shuffle at 8% (-42% from center), Previous at 23% (-27%), Play at 50%,
+    // Next at 77% (+27%), Repeat at 92% (+42%).
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(playButtonSize.coerceAtLeast(56.dp))
     ) {
-        IconButton(
-            onClick = onToggleShuffle,
-            modifier = Modifier.size(48.dp).testTag("now_playing_shuffle_button")
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Shuffle,
-                contentDescription = "Shuffle",
-                tint = if (shuffleEnabled) Color.White else Color.White.copy(alpha = 0.55f),
-                modifier = Modifier.size(26.dp)
-            )
-        }
+        val prevNextOffset = maxWidth * 0.27f
+        val edgeOffset = maxWidth * 0.42f
 
-        IconButton(
-            onClick = onPrevious,
-            modifier = Modifier.size(52.dp).testTag("now_playing_previous_button")
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.SkipPrevious,
-                contentDescription = "Previous",
-                tint = Color.White,
-                modifier = Modifier.size(38.dp)
-            )
-        }
-
+        // Shuffle (8% of width)
         Box(
             modifier = Modifier
+                .align(Alignment.Center)
+                .offset(x = -edgeOffset)
+        ) {
+            IconButton(
+                onClick = onToggleShuffle,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("now_playing_shuffle_button")
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Shuffle,
+                        contentDescription = "Shuffle",
+                        tint = if (shuffleEnabled) accentColor else Color.White,
+                        modifier = Modifier.size(26.dp)
+                    )
+                    if (shuffleEnabled) {
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(4.dp)
+                                .clip(CircleShape)
+                                .background(accentColor)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Previous (-27% from center)
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .offset(x = -prevNextOffset)
+        ) {
+            IconButton(
+                onClick = onPrevious,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("now_playing_previous_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SkipPrevious,
+                    contentDescription = "Previous",
+                    tint = Color.White,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
+        }
+
+        // Play / Pause circle (center, ~19% of screen width, icon ~40% of circle)
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
                 .size(playButtonSize)
                 .clip(CircleShape)
                 .background(Color.White)
@@ -1518,38 +1682,70 @@ private fun NowPlayingControlsRow(
                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 contentDescription = if (isPlaying) "Pause" else "Play",
                 tint = Color(0xFF111113),
-                modifier = Modifier.size(playButtonSize * 0.52f)
+                modifier = Modifier.size(playButtonSize * 0.40f)
             )
         }
 
-        IconButton(
-            onClick = onNext,
-            modifier = Modifier.size(52.dp).testTag("now_playing_next_button")
+        // Next (+27% from center)
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .offset(x = prevNextOffset)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.SkipNext,
-                contentDescription = "Next",
-                tint = Color.White,
-                modifier = Modifier.size(38.dp)
-            )
+            IconButton(
+                onClick = onNext,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("now_playing_next_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SkipNext,
+                    contentDescription = "Next",
+                    tint = Color.White,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
         }
 
-        IconButton(
-            onClick = onCycleRepeat,
-            modifier = Modifier.size(48.dp).testTag("now_playing_repeat_button")
+        // Repeat (92% of width)
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .offset(x = edgeOffset)
         ) {
             val isRepeatOne = repeatMode == Player.REPEAT_MODE_ONE
             val isRepeatOn = repeatMode != Player.REPEAT_MODE_OFF
-            Icon(
-                imageVector = if (isRepeatOne) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                contentDescription = when (repeatMode) {
-                    Player.REPEAT_MODE_ONE -> "Repeat one"
-                    Player.REPEAT_MODE_ALL -> "Repeat all"
-                    else -> "Repeat off"
-                },
-                tint = if (isRepeatOn) Color.White else Color.White.copy(alpha = 0.55f),
-                modifier = Modifier.size(26.dp)
-            )
+            IconButton(
+                onClick = onCycleRepeat,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("now_playing_repeat_button")
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = if (isRepeatOne) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                        contentDescription = when (repeatMode) {
+                            Player.REPEAT_MODE_ONE -> "Repeat one"
+                            Player.REPEAT_MODE_ALL -> "Repeat all"
+                            else -> "Repeat off"
+                        },
+                        tint = if (isRepeatOn) accentColor else Color.White,
+                        modifier = Modifier.size(26.dp)
+                    )
+                    if (isRepeatOn) {
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(4.dp)
+                                .clip(CircleShape)
+                                .background(accentColor)
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1576,22 +1772,25 @@ private fun NowPlayingBottomHandle(
                     }
                 )
             }
-            .padding(top = 6.dp, bottom = 10.dp)
+            .padding(top = 6.dp, bottom = 4.dp)
             .testTag("now_playing_bottom_queue_handle"),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
             modifier = Modifier
-                .width(38.dp)
+                .width(40.dp)
                 .height(4.dp)
                 .clip(RoundedCornerShape(2.dp))
-                .background(Color.White.copy(alpha = 0.35f))
+                .background(Color.White.copy(alpha = 0.50f))
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = sourceLabel.ifBlank { "Up Next" },
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = Color.White.copy(alpha = 0.9f),
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            color = Color.White.copy(alpha = 0.90f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

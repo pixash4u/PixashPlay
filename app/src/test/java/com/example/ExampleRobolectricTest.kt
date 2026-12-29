@@ -5,8 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Paint
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
 import androidx.test.core.app.ApplicationProvider
 import com.example.ui.theme.defaultDarkAuroraPalette
@@ -2150,28 +2152,25 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun darkenForNowPlayingBackdrop_clampsLightnessInto12To18PercentBand() {
-    val brightYellow = com.example.ui.screens.darkenForNowPlayingBackdrop(android.graphics.Color.YELLOW)
+  fun darkenForNowPlayingBackdrop_mixesIntoNearBlackWithControlledSaturation() {
+    val brightGreen = com.example.ui.screens.darkenForNowPlayingBackdrop(android.graphics.Color.GREEN)
+    val brightOrange = com.example.ui.screens.darkenForNowPlayingBackdrop(android.graphics.Color.rgb(255, 140, 0))
     val pureBlack = com.example.ui.screens.darkenForNowPlayingBackdrop(android.graphics.Color.BLACK)
     val hsl = FloatArray(3)
+    listOf(brightGreen, brightOrange).forEach { c ->
+      androidx.core.graphics.ColorUtils.colorToHSL(
+        android.graphics.Color.rgb((c.red * 255).toInt(), (c.green * 255).toInt(), (c.blue * 255).toInt()),
+        hsl
+      )
+      assertTrue("Expected lightness in 0.07..0.13, got ${hsl[2]}", hsl[2] in 0.07f..0.13f)
+      assertTrue("Expected saturation in 0.27..0.44, got ${hsl[1]}", hsl[1] in 0.27f..0.44f)
+    }
     androidx.core.graphics.ColorUtils.colorToHSL(
-      android.graphics.Color.rgb(
-        (brightYellow.red * 255).toInt(),
-        (brightYellow.green * 255).toInt(),
-        (brightYellow.blue * 255).toInt()
-      ),
+      android.graphics.Color.rgb((pureBlack.red * 255).toInt(), (pureBlack.green * 255).toInt(), (pureBlack.blue * 255).toInt()),
       hsl
     )
-    assertTrue("Expected lightness in 0.11..0.19, got ${hsl[2]}", hsl[2] in 0.11f..0.19f)
-    androidx.core.graphics.ColorUtils.colorToHSL(
-      android.graphics.Color.rgb(
-        (pureBlack.red * 255).toInt(),
-        (pureBlack.green * 255).toInt(),
-        (pureBlack.blue * 255).toInt()
-      ),
-      hsl
-    )
-    assertTrue("Expected lightness in 0.11..0.19, got ${hsl[2]}", hsl[2] in 0.11f..0.19f)
+    assertTrue("Expected lightness in 0.07..0.13, got ${hsl[2]}", hsl[2] in 0.07f..0.13f)
+    assertTrue("Expected neutral gray low saturation <= 0.10, got ${hsl[1]}", hsl[1] <= 0.10f)
   }
 
   @Test
@@ -2274,5 +2273,173 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("sheet_tab_up_next").assertIsDisplayed()
     composeTestRule.onNodeWithTag("sheet_tab_lyrics").assertIsDisplayed()
     composeTestRule.onNodeWithTag("sheet_tab_related").assertIsDisplayed()
+  }
+
+  @Test
+  fun nowPlayingScreen_centersPillAndFitsSmallAndTallPhonesWithoutClipping() {
+    val longTrack = com.example.data.model.MediaItemModel(
+      id = 702L,
+      uri = "content://media/external/audio/media/702",
+      title = "An Extraordinarily Long Track Title That Scrolls Smoothly With Marquee Fade",
+      artist = "Midnight Symphony Orchestra",
+      album = "Late Night Sessions",
+      albumArtUri = null,
+      durationMs = 295_000L,
+      sizeBytes = 8_000_000L,
+      dateAddedSec = 1_740_000_000L,
+      folderName = "Music",
+      folderPath = "/Music",
+      mimeType = "audio/mpeg",
+      isVideo = false,
+      formatLabel = "MP3"
+    )
+    composeTestRule.setContent {
+      PixashTheme(themeMode = ThemeMode.DARK) {
+        androidx.compose.foundation.layout.Box(
+          modifier = androidx.compose.ui.Modifier.size(width = 360.dp, height = 640.dp)
+        ) {
+          com.example.ui.screens.NowPlayingScreen(
+            audioState = com.example.playback.AudioPlaybackState(
+              currentItem = longTrack,
+              queue = listOf(longTrack),
+              currentIndex = 0,
+              isPlaying = true,
+              shuffleEnabled = true,
+              repeatMode = androidx.media3.common.Player.REPEAT_MODE_ALL,
+              durationMs = longTrack.durationMs,
+              positionMs = 95_000L,
+              sourceLabel = "Late Night Sessions"
+            ),
+            equalizerState = com.example.playback.EqualizerUiState(),
+            lyricsState = com.example.ui.viewmodel.LyricsUiState(),
+            isFavorite = true,
+            onBack = {},
+            onTogglePlayPause = {},
+            onNext = {},
+            onPrevious = {},
+            onSeekTo = {},
+            onToggleShuffle = {},
+            onCycleRepeat = {},
+            onSetSpeed = {},
+            onToggleFavorite = {},
+            onAddToPlaylist = {},
+            onSetEqualizerEnabled = {},
+            onSelectPreset = {},
+            onSetBandLevel = { _, _ -> },
+            onSetBassBoost = {},
+            onSetSleepTimer = {},
+            onSetSleepTimerMinutes = {},
+            onSkipToQueueIndex = {},
+            onLoadManualLrc = {},
+            onLinkLyricsFolder = {},
+            onRescanLyrics = {},
+            onAdjustLyricSync = {},
+            onResetLyricSync = {}
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+    val screenBounds = composeTestRule.onNodeWithTag("now_playing_screen").fetchSemanticsNode().boundsInRoot
+    val pillBounds = composeTestRule.onNodeWithTag("now_playing_song_video_switch").fetchSemanticsNode().boundsInRoot
+    val handleBounds = composeTestRule.onNodeWithTag("now_playing_bottom_queue_handle").fetchSemanticsNode().boundsInRoot
+    val playBounds = composeTestRule.onNodeWithTag("now_playing_play_pause_button").fetchSemanticsNode().boundsInRoot
+
+    // Song | Video pill must sit exactly at screen center
+    assertTrue(
+      "Expected pill center (${pillBounds.center.x}) near screen center (${screenBounds.center.x})",
+      kotlin.math.abs(pillBounds.center.x - screenBounds.center.x) <= 2f
+    )
+    // Play circle must sit centered at screen center
+    assertTrue(
+      "Expected play center (${playBounds.center.x}) near screen center (${screenBounds.center.x})",
+      kotlin.math.abs(playBounds.center.x - screenBounds.center.x) <= 2f
+    )
+    // Bottom handle must fit inside the small 360x640 phone with safe bottom gap
+    assertTrue(
+      "Expected handle bottom (${handleBounds.bottom}) comfortably above screen bottom (${screenBounds.bottom})",
+      handleBounds.bottom <= screenBounds.bottom - 16f
+    )
+  }
+
+  @Test
+  fun nowPlayingScreen_tallPhoneLightTheme_centersPillAndControlsWithoutClipping() {
+    val track = com.example.data.model.MediaItemModel(
+      id = 703L,
+      uri = "content://media/external/audio/media/703",
+      title = "Echoes",
+      artist = "Aurora Trio",
+      album = "Glass",
+      albumArtUri = null,
+      durationMs = 240_000L,
+      sizeBytes = 6_000_000L,
+      dateAddedSec = 1_740_000_000L,
+      folderName = "Music",
+      folderPath = "/Music",
+      mimeType = "audio/mpeg",
+      isVideo = false,
+      formatLabel = "MP3"
+    )
+    composeTestRule.setContent {
+      PixashTheme(themeMode = ThemeMode.LIGHT) {
+        androidx.compose.foundation.layout.Box(
+          modifier = androidx.compose.ui.Modifier.size(width = 412.dp, height = 915.dp)
+        ) {
+          com.example.ui.screens.NowPlayingScreen(
+            audioState = com.example.playback.AudioPlaybackState(
+              currentItem = track,
+              queue = listOf(track),
+              currentIndex = 0,
+              isPlaying = false,
+              shuffleEnabled = false,
+              repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE,
+              durationMs = track.durationMs,
+              positionMs = 45_000L,
+              sourceLabel = "Glass"
+            ),
+            equalizerState = com.example.playback.EqualizerUiState(),
+            lyricsState = com.example.ui.viewmodel.LyricsUiState(),
+            isFavorite = false,
+            onBack = {},
+            onTogglePlayPause = {},
+            onNext = {},
+            onPrevious = {},
+            onSeekTo = {},
+            onToggleShuffle = {},
+            onCycleRepeat = {},
+            onSetSpeed = {},
+            onToggleFavorite = {},
+            onAddToPlaylist = {},
+            onSetEqualizerEnabled = {},
+            onSelectPreset = {},
+            onSetBandLevel = { _, _ -> },
+            onSetBassBoost = {},
+            onSetSleepTimer = {},
+            onSetSleepTimerMinutes = {},
+            onSkipToQueueIndex = {},
+            onLoadManualLrc = {},
+            onLinkLyricsFolder = {},
+            onRescanLyrics = {},
+            onAdjustLyricSync = {},
+            onResetLyricSync = {}
+          )
+        }
+      }
+    }
+    composeTestRule.waitForIdle()
+    val screenBounds = composeTestRule.onNodeWithTag("now_playing_screen").fetchSemanticsNode().boundsInRoot
+    val pillBounds = composeTestRule.onNodeWithTag("now_playing_song_video_switch").fetchSemanticsNode().boundsInRoot
+    val playBounds = composeTestRule.onNodeWithTag("now_playing_play_pause_button").fetchSemanticsNode().boundsInRoot
+    val handleBounds = composeTestRule.onNodeWithTag("now_playing_bottom_queue_handle").fetchSemanticsNode().boundsInRoot
+    val prevBounds = composeTestRule.onNodeWithTag("now_playing_previous_button").fetchSemanticsNode().boundsInRoot
+    val nextBounds = composeTestRule.onNodeWithTag("now_playing_next_button").fetchSemanticsNode().boundsInRoot
+
+    assertTrue(kotlin.math.abs(pillBounds.center.x - screenBounds.center.x) <= 2f)
+    assertTrue(kotlin.math.abs(playBounds.center.x - screenBounds.center.x) <= 2f)
+    // Previous and Next should sit symmetrically around the center
+    val prevDist = screenBounds.center.x - prevBounds.center.x
+    val nextDist = nextBounds.center.x - screenBounds.center.x
+    assertTrue("Expected symmetric prev/next ($prevDist vs $nextDist)", kotlin.math.abs(prevDist - nextDist) <= 2f)
+    assertTrue(handleBounds.bottom <= screenBounds.bottom - 16f)
   }
 }
